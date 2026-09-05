@@ -291,6 +291,37 @@ function main() {
                 await js(win, `(() => { const c = document.querySelector(
                     '#group-editor button[data-group="1"] .cnt');
                     return c && c.textContent.includes('2 架'); })()`));
+            // right-click renames the group
+            await js(win, `(() => { const b = document.querySelector(
+                '#group-editor button[data-group="1"]');
+                b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+                return true; })()`);
+            await waitFor(win, exists('.pop input'), 4000, 'rename popover');
+            check('right-click opens the rename popover', true);
+            await js(win, `(() => { const i = document.querySelector('.pop input');
+                i.value = 'waveB';
+                i.dispatchEvent(new KeyboardEvent('keydown',
+                    { key: 'Enter', bubbles: true }));
+                return true; })()`);
+            await waitFor(win,
+                `${textOf('#group-editor button[data-group="1"]')}.includes('waveB')`,
+                4000, 'renamed label');
+            check('renamed group shows its name on the button',
+                settings.load().groups['1'].name === 'waveB');
+            // clear the custom name again (empty input restores 组 1)
+            await js(win, `(() => { const b = document.querySelector(
+                '#group-editor button[data-group="1"]');
+                b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+                return true; })()`);
+            await waitFor(win, exists('.pop input'), 4000, 'rename popover 2');
+            await js(win, `(() => { const i = document.querySelector('.pop input');
+                i.value = '';
+                i.dispatchEvent(new KeyboardEvent('keydown',
+                    { key: 'Enter', bubbles: true }));
+                return true; })()`);
+            await waitFor(win,
+                `${textOf('#group-editor button[data-group="1"]')}.includes('组 1')`,
+                4000, 'name cleared');
             // theme switch from the settings modal: applies + persists
             await js(win, `document.querySelector(
                 '.theme-swatches button[data-theme="amber"]').click()`);

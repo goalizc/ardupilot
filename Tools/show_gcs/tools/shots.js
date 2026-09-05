@@ -139,6 +139,18 @@ app.whenReady().then(async () => {
     await js(win, `document.getElementById('b-settings').click()`);
     await waitFor(win, `document.querySelectorAll('#group-editor button[data-group]').length === 10`);
     await shot(win, '4-settings.png');
+    // right-click rename popover
+    await js(win, `(() => { const b = document.querySelector(
+        '#group-editor button[data-group="1"]');
+        b.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }));
+        return true; })()`);
+    await waitFor(win, '!!document.querySelector(".pop input")');
+    await shot(win, '4b-rename-popover.png');
+    await js(win, `document.querySelector('.pop input').value = 'waveA';
+        document.querySelector('.pop input').dispatchEvent(
+            new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+    await new Promise((r) => setTimeout(r, 300));
+    await shot(win, '4c-group-named.png');
     await js(win, `document.querySelector('#modal-root .head-actions .btn').click()`);
     await waitFor(win, `!document.querySelector('#modal-root .modal-overlay')`);
 

@@ -45,6 +45,7 @@
     --fs-section: 18px;
     --fs-read: 16px;      /* emphasis inline */
     --fs-body: 14px;
+    --fs-note: 13px;   /* hints / secondary labels */
     --fs-small: 12px;
     --fs-tiny: 11px;
     --lh-body: 1.45;

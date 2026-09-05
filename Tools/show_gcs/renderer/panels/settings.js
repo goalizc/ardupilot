@@ -1,10 +1,13 @@
-// panels/settings - ground-station settings modal: 外观 (accent theme
-// swatches) and a read-only group overview (groups are slots 1..9
-// filled with Ctrl+1..9 - naming was removed as meaningless).
+// panels/settings - ground-station settings modal: 外观 (theme
+// swatches) and a one-line group picker.  Group buttons show a custom
+// name when one exists (right-click to rename, persisted), otherwise
+// the slot label 组 N.  All visuals come from styles/ components.
 import * as ipc from '../core/ipc.js';
 import * as modal from '../components/modal.js';
 import * as themeMenu from '../widgets/theme_menu.js';
 import * as filterbar from '../widgets/filterbar.js';
+import * as toast from '../widgets/toast.js';
+import { openPop } from '../components/popover.js';
 
 let currentEl = null;
 export function isOpen() { return !!currentEl; }
@@ -13,32 +16,91 @@ function onClosed() {
     currentEl = null;
 }
 
-// renderGroupPicker - compact button row: 全队 + 组 1..9 with member
-// counts; clicking switches the fleet view to that group (and closes
-// the modal so the effect is visible).
+// visibleName - a real custom name overrides the slot label.
+function visibleName(n, g) {
+    const name = g && g.name;
+    return (name && name !== `组 ${n}`) ? name : `组 ${n}`;
+}
+
+// renameGroup - right-click on a group button opens the shared
+// popover with a name input; empty input clears the custom name.
+function renameGroup(n, anchor, refresh) {
+    const root = document.createElement('div');
+    root.className = 'stack';
+    root.style.gap = '4px';
+    root.innerHTML =
+        `<div class="pop-head"><span class="lbl">重命名 组 ${n}</span></div>
+         <input type="text" placeholder="组名（留空恢复 组 N）">`;
+    const input = root.querySelector('input');
+    const done = async () => {
+        const name = input.value.trim();
+        const r = await ipc.groupsUpdate(n, { name });
+        if (r && !r.ok) {
+            toast.show('组名保存失败：配置目录不可写');
+            return;
+        }
+        closePop();
+        refresh();
+    };
+    const row = document.createElement('div');
+    row.className = 'pop-actions';
+    const ok = document.createElement('button');
+    ok.className = 'btn primary';
+    ok.textContent = '保存';
+    const cancel = document.createElement('button');
+    cancel.className = 'btn ghost';
+    cancel.textContent = '取消';
+    cancel.addEventListener('click', () => closePop());
+    ok.addEventListener('click', done);
+    input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') done();
+    });
+    row.appendChild(ok);
+    row.appendChild(cancel);
+    root.appendChild(row);
+    const pop = openPop({ anchor, content: root });
+    currentPop = pop;
+}
+
+let currentPop = null;
+function closePop() {
+    if (currentPop) { currentPop.close(); currentPop = null; }
+}
+
+// renderGroupPicker - one line of buttons (scrolls, never wraps):
+// 全队 + 组 1..9, member counts on filled slots.
 async function renderGroupPicker(box, close) {
     const groups = await ipc.groupsList();
     box.innerHTML = '';
-    const make = (label, n, count) => {
-        const b = document.createElement('button');
-        b.className = 'btn secondary group-pick';
-        b.dataset.group = String(n);
-        if (n === 0) {
-            b.textContent = label;
-        } else {
-            b.innerHTML = `组 ${n} <span class="cnt">${count} 架</span>`;
-            b.classList.toggle('has', count > 0);
-        }
-        b.addEventListener('click', async () => {
-            await filterbar.selectGroup(n);
-            close();
-        });
-        box.appendChild(b);
-    };
-    make('全队', 0, null);
+    const mkAll = document.createElement('button');
+    mkAll.className = 'btn secondary group-pick';
+    mkAll.dataset.group = '0';
+    mkAll.textContent = '全队';
+    mkAll.title = '显示全队';
+    mkAll.addEventListener('click', async () => {
+        await filterbar.selectGroup(0);
+        close();
+    });
+    box.appendChild(mkAll);
     for (let i = 1; i <= 9; i++) {
         const g = groups[String(i)];
-        make('', i, (g && g.sysids || []).length);
+        const count = (g && g.sysids || []).length;
+        const btn = document.createElement('button');
+        btn.className = 'btn secondary group-pick' + (count ? ' has' : '');
+        btn.dataset.group = String(i);
+        btn.title = `组 ${i}（右键重命名）`;
+        btn.innerHTML = `<span class="gname">${visibleName(i, g)}</span>`
+            + (count ? `<span class="cnt">${count} 架</span>` : '');
+        btn.addEventListener('click', async () => {
+            await filterbar.selectGroup(i);
+            close();
+        });
+        btn.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            closePop();
+            renameGroup(i, btn, () => renderGroupPicker(box, close));
+        });
+        box.appendChild(btn);
     }
 }
 
@@ -59,9 +121,10 @@ export async function open() {
         </div>
       </section>
       <section>
-        <h4 class="section-title">分组（点击直接查看）</h4>
+        <h4 class="section-title">分组</h4>
         <div id="group-editor" class="btnrow group-picker"></div>
-        <p class="hint">选定后 Ctrl+1..9 存入对应组；数字键 1..9 快速切组，0 全队。</p>
+        <p class="hint">点击按钮切到该组；Ctrl+1..9 存入当前选定、数字键 1..9 快速切换、0 全队；
+          右键组按钮可重命名。</p>
       </section>`;
     const { el, close } = modal.openModal({
         title: '地面站设置',
