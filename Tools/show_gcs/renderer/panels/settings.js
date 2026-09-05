@@ -115,6 +115,17 @@ export async function open() {
         <div class="btnrow theme-swatches"></div>
       </section>
       <section>
+        <h4 class="section-title">舞步原点（二维/对位基准）</h4>
+        <div class="formrow origin-form">
+          <input id="origin-lat" type="number" step="any" placeholder="纬度">
+          <input id="origin-lng" type="number" step="any" placeholder="经度">
+          <input id="origin-ori" type="number" step="any" placeholder="朝向°">
+          <button id="b-origin-save" class="btn primary">保存原点</button>
+        </div>
+        <p class="hint">与机侧 SHOW_ORIGIN_LAT/LNG/ORIENTATION 设同一值；保存后二维视图按
+          它显示机队摆位。</p>
+      </section>
+      <section>
         <h4 class="section-title">分组</h4>
         <div id="group-editor" class="btnrow group-picker"></div>
         <p class="hint">点击按钮切到该组；Ctrl+1..9 存入当前选定、数字键 1..9 快速切换、0 全队；
@@ -126,6 +137,25 @@ export async function open() {
         onClose: onClosed,
     });
     currentEl = el;
+    ipc.settingsGet().then((d) => {
+        const o = d && d.planeOrigin;
+        if (o) {
+            host.querySelector('#origin-lat').value = o.lat;
+            host.querySelector('#origin-lng').value = o.lng;
+            host.querySelector('#origin-ori').value = o.orientation || 0;
+        }
+    }).catch(() => {});
+    host.querySelector('#b-origin-save').addEventListener('click', async () => {
+        const num = (sel) => Number(host.querySelector(sel).value);
+        const origin = { lat: num('#origin-lat'), lng: num('#origin-lng'),
+                         orientation: num('#origin-ori') || 0 };
+        if (!origin.lat || !origin.lng) {
+            toast.show('请输入纬度与经度');
+            return;
+        }
+        const r = await ipc.planeOriginSet(origin);
+        toast.show(r && r.ok ? '舞步原点已保存' : '原点保存失败');
+    });
     const swatches = host.querySelector('.theme-swatches');
     for (const [name, t] of Object.entries(theme.THEMES)) {
         const b = document.createElement('button');

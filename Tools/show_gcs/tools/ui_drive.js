@@ -179,6 +179,25 @@ function main() {
                 await js(win, `(() => ['b-ready','b-auth','b-start','b-estop']
                     .every((id) => document.getElementById(id).disabled))()`));
 
+            // ---- 二维 (plane) viewMode switching ----
+            await js(win, `document.querySelector(
+                '#filterbar [data-view="plane2d"]').click()`);
+            await waitFor(win, `(() => { const b = document.querySelector(
+                '#filterbar [data-view="plane2d"]');
+                return b && b.classList.contains('active'); })()`, 3000,
+                'plane view active');
+            check('二维 view switcher appears and activates', true);
+            check('plane viewbar controls exist',
+                await js(win, `document.querySelectorAll('#stage .viewbar button')
+                    .length >= 4`));
+            await js(win, `document.querySelector(
+                '#filterbar [data-view="points"]').click()`);
+            await waitFor(win, `(() => { const b = document.querySelector(
+                '#filterbar [data-view="points"]');
+                return b && b.classList.contains('active'); })()`, 3000,
+                'points active');
+            check('switching back to 点阵 keeps it functional', true);
+
             // ---- inject fleet, readouts, buttons enable ----
             seedFleet(inst);
             await waitFor(win, `${textOf('#r-online')} === '3'`, 6000,
@@ -294,6 +313,21 @@ function main() {
             await waitFor(win,
                 `document.querySelectorAll('#group-editor button[data-group]')
                     .length === 10`, 5000, 'group picker buttons');
+            await waitFor(win, exists('#origin-lat'), 4000, 'origin inputs');
+            await js(win, `(() => {
+                document.getElementById('origin-lat').value = '-35.363261';
+                document.getElementById('origin-lng').value = '149.165230';
+                document.getElementById('origin-ori').value = '0';
+                document.getElementById('b-origin-save').click();
+                return true; })()`);
+            for (let i = 0; i < 40; i++) {
+                const o = settings.load().display.planeOrigin;
+                if (o && o.lat === -35.363261) break;
+                await sleep(100);
+            }
+            check('show origin saves and persists',
+                settings.load().display.planeOrigin
+                    && settings.load().display.planeOrigin.lat === -35.363261);
             check('settings opens with theme swatches and group buttons',
                 await js(win, `${textOf('#modal-root')}.includes('地面站设置')
                     && ${exists('.theme-swatches button[data-theme="amber"]')}
