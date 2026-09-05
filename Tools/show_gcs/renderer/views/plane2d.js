@@ -151,13 +151,39 @@ export function draw(ctx) {
         }
         ctx.fill();
         ctx.globalAlpha = 1;
-        // heading arrow (plane frame heading = v.heading)
+        // heading indicator: bold shaft + large outlined arrowhead
+        // (outline in the page colour keeps it visible on any theme)
         if (typeof v.heading === 'number') {
             const ha = v.heading * Math.PI / 180;
-            const len = rad * 2.2;
+            const col = alertColor(v.alert);
+            const len = rad * 3.4;
             const tip = { x: p.x + len * Math.sin(ha),
                           y: p.y - len * Math.cos(ha) };
-            drawArrow(ctx, p.x, p.y, tip.x, tip.y, alertColor(v.alert));
+            const start = { x: p.x + 3 * Math.sin(ha),
+                            y: p.y - 3 * Math.cos(ha) };
+            ctx.strokeStyle = col;
+            ctx.lineWidth = 2.4;
+            ctx.lineCap = 'round';
+            ctx.beginPath();
+            ctx.moveTo(start.x, start.y);
+            ctx.lineTo(tip.x, tip.y);
+            ctx.stroke();
+            ctx.lineCap = 'butt';
+            const hs = 13;
+            const bx = tip.x - hs * Math.cos(ha - 0.42);
+            const by = tip.y - hs * Math.sin(ha - 0.42);
+            const cx2 = tip.x - hs * Math.cos(ha + 0.42);
+            const cy2 = tip.y - hs * Math.sin(ha + 0.42);
+            ctx.fillStyle = col;
+            ctx.beginPath();
+            ctx.moveTo(tip.x, tip.y);
+            ctx.lineTo(bx, by);
+            ctx.lineTo(cx2, cy2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = color('bg-page');
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
         }
         const selected = state.selectedSysids.has(v.sysid)
             || v.sysid === state.selected;
