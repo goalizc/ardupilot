@@ -312,6 +312,21 @@ document.addEventListener('keydown', (e) => {
         else actions.clearSelection();
         return;
     }
+    // Q/E rotate the 二维 view (only when it is the active view and no
+    // text field has focus).
+    if (state.view === 'plane2d' && !e.ctrlKey && !e.metaKey
+        && !/input|textarea|select/i.test(document.activeElement.tagName)) {
+        if (e.key === 'q' || e.key === 'Q') {
+            e.preventDefault();
+            plane2d.rotBy(-15);       // rotate left (counter-clockwise)
+            return;
+        }
+        if (e.key === 'e' || e.key === 'E') {
+            e.preventDefault();
+            plane2d.rotBy(15);        // rotate right (clockwise)
+            return;
+        }
+    }
     if (!e.ctrlKey && /^[0-9]$/.test(e.key)) {
         filterbar.selectGroup(Number(e.key));
         return;

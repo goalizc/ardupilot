@@ -332,23 +332,23 @@ export function draw(ctx, live) {
 // make it read as a fixed bearing indicator, not tied to the origin.
 function drawCompass(ctx, x, y, phi) {
     const nd = headingDir(0, phi);          // screen dir of world north
-    const r = 11;
+    const r = 16;
     // outer ring
     ctx.strokeStyle = color('line-strong');
-    ctx.lineWidth = 1;
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.stroke();
     // north needle
-    const tip = { x: x + nd.x * (r - 1), y: y + nd.y * (r - 1) };
-    const base = { x: x - nd.x * (r - 1), y: y - nd.y * (r - 1) };
+    const tip = { x: x + nd.x * (r - 2), y: y + nd.y * (r - 2) };
+    const base = { x: x - nd.x * (r - 2), y: y - nd.y * (r - 2) };
     drawArrow(ctx, base.x, base.y, tip.x, tip.y, color('accent'));
     // "N" label beyond the ring on the north side
-    const lx = x + nd.x * (r + 8);
-    const ly = y + nd.y * (r + 8);
+    const lx = x + nd.x * (r + 7);
+    const ly = y + nd.y * (r + 7);
     ctx.fillStyle = color('text-dim');
-    ctx.font = `10px ${mono()}`;
-    ctx.fillText('N', lx, ly + 3);
+    ctx.font = `11px ${mono()}`;
+    ctx.fillText('N', lx, ly + 4);
 }
 
 function drawArrow(ctx, x0, y0, x1, y1, fill) {
