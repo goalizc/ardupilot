@@ -43,8 +43,10 @@ function serveStatic(req, res, urlPath) {
             res.writeHead(404); res.end('not found');
             return;
         }
-        res.writeHead(200, { 'content-type':
-            MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' });
+        res.writeHead(200, {
+            'content-type': MIME[path.extname(file).toLowerCase()]
+                || 'application/octet-stream',
+            'cache-control': 'no-store' });
         res.end(data);
     });
 }

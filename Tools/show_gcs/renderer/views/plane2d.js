@@ -235,6 +235,10 @@ export function onDown(e) {
     suppressClick = false;
 }
 export function onMove(e) {
+    if (e.buttons === 0) {           // pointer not pressed: never pan
+        if (gesture && !gesture.moved) gesture = null;
+        return;
+    }
     if (!gesture) return;
     const r = cv().getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
