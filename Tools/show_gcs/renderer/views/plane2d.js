@@ -265,21 +265,24 @@ export function draw(ctx, live) {
         ctx.globalAlpha = 1;
         const selected = state.selectedSysids.has(v.sysid)
             || v.sysid === state.selected;
-        // selection marker: a small dot at the dart tail (same colour as
-        // the icon), so selection does not draw a detached ring around
-        // the symbol.  pts[2] is the tail vertex; scale by `size`.
-        const tailX = p.x + pts[2][0] * size;
-        const tailY = p.y + pts[2][1] * size;
+        // selection marker: a small dot just outside the dart tail (same
+        // colour as the icon), so a selected vehicle reads as its own
+        // dart plus a nudge behind it rather than a wrapped ring.  The
+        // dot sits along the heading-reverse direction, clear of the
+        // silhouette (the tail edge is ~0.31*size behind centre).
+        const gap = size * 0.55;               // behind the tail, outside
+        const tailX = p.x - dir.x * gap;
+        const tailY = p.y - dir.y * gap;
         if (selected || (liveSet && liveSet.has(v.sysid))) {
             ctx.fillStyle = col;               // same colour as the icon
             ctx.beginPath();
-            ctx.arc(tailX, tailY, 2, 0, Math.PI * 2);   // 4px diameter
+            ctx.arc(tailX, tailY, 3, 0, Math.PI * 2);   // 6px diameter
             ctx.fill();
         } else if (liveSet && state.selectedSysids.has(v.sysid)) {
             // old member about to be dropped by the marquee -> dimmed
             ctx.fillStyle = color('off');
             ctx.beginPath();
-            ctx.arc(tailX, tailY, 2, 0, Math.PI * 2);
+            ctx.arc(tailX, tailY, 3, 0, Math.PI * 2);
             ctx.fill();
         }
         // sysid directly below the icon (the dart fill colour already
