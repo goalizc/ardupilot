@@ -263,27 +263,37 @@ export function draw(ctx, live) {
             }
             ctx.closePath();
         };
-        // selection is a high-contrast accent dart drawn one pixel larger
-        // underneath the vehicle, so it shows as a thin rim around the
-        // original silhouette (the dart itself stays the subject).
+        // selection: a slightly larger accent dart drawn first as a rim,
+        // then the vehicle dart on top (which keeps its colour), so the
+        // accent shows as a ~2px band around the silhouette without
+        // covering the subject.  The marquee drop case is dimmed.
         if (selected || liveIn || dropSel) {
-            const rim = dropSel ? color('off') : color('accent');
-            ctx.fillStyle = rim;
+            const rimCol = dropSel ? color('off') : color('accent');
+            ctx.fillStyle = rimCol;
             ctx.globalAlpha = 0.96;
-            path(size + 2);                    // ~1px outward rim
+            path(size + 4);                    // ~2px outward accent rim
             ctx.fill();
             ctx.globalAlpha = 1;
+            ctx.fillStyle = col;               // subject stays on top
+            ctx.globalAlpha = 0.96;
+            path(size);
+            ctx.fill();
+            ctx.strokeStyle = color('bg-page');
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.globalAlpha = 1;
+        } else {
+            // the vehicle dart (fills the subject)
+            ctx.fillStyle = col;
+            ctx.globalAlpha = 0.96;
+            path(size);
+            ctx.fill();
+            // page-colour outline keeps the dart legible on any theme/grid
+            ctx.strokeStyle = color('bg-page');
+            ctx.lineWidth = 1.5;
+            ctx.stroke();
+            ctx.globalAlpha = 1;
         }
-        // the vehicle dart on top (fills the subject)
-        ctx.fillStyle = col;
-        ctx.globalAlpha = 0.96;
-        path(size);
-        ctx.fill();
-        // page-colour outline keeps the dart legible on any theme/grid
-        ctx.strokeStyle = color('bg-page');
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
-        ctx.globalAlpha = 1;
         // sysid directly below the icon (the dart fill colour already
         // encodes status, so there is no separate status dot).
         ctx.fillStyle = color('text-dim');
