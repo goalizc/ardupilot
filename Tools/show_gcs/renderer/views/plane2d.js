@@ -240,6 +240,26 @@ export function draw(ctx, live) {
     }
     ctx.stroke();
 
+    // brighter axes through the origin (world x=0 and y=0) so the show
+    // frame's reference lines stand out from the regular grid.  Drawn over
+    // the grid so they read even where they coincide with a grid line.
+    ctx.strokeStyle = color('accent');
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (minX <= 0 && maxX >= 0) {
+        const a = project(w, h, 0, minY);
+        const b = project(w, h, 0, maxY);
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);   // north-south axis (y)
+    }
+    if (minY <= 0 && maxY >= 0) {
+        const a = project(w, h, minX, 0);
+        const b = project(w, h, maxX, 0);
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);   // east-west axis (x)
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
     // origin marker: a small cross with the 「原点」 label set away from
     // any vehicle so it never sits on a symbol.  (The north direction is
     // shown by the fixed compass in the corner, not here.)
