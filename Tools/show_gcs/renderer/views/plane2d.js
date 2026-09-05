@@ -265,20 +265,28 @@ export function draw(ctx, live) {
         ctx.globalAlpha = 1;
         const selected = state.selectedSysids.has(v.sysid)
             || v.sysid === state.selected;
-        if (selected || (liveSet && liveSet.has(v.sysid))) {
-            ctx.strokeStyle = liveSet && liveSet.has(v.sysid)
-                ? color('accent') : color('accent');
-            ctx.lineWidth = 1.5;
+        // selection is shown as a bolder outline on the dart itself (an
+        // accent ring around it felt detached from the symbol).
+        const outline = (colorName, width) => {
+            ctx.strokeStyle = color(colorName);
+            ctx.lineWidth = width;
             ctx.beginPath();
-            ctx.arc(p.x, p.y, size * 0.7, 0, Math.PI * 2);
+            for (let i = 0; i < pts.length; i++) {
+                const x = p.x + pts[i][0] * size;
+                const y = p.y + pts[i][1] * size;
+                if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            }
+            ctx.closePath();
             ctx.stroke();
-        } else if (liveSet && state.selectedSysids.has(v.sysid)) {
-            // old member about to be dropped by the marquee -> dimmed
-            ctx.strokeStyle = color('off');
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.arc(p.x, p.y, size * 0.7, 0, Math.PI * 2);
-            ctx.stroke();
+        };
+        if (liveSet) {
+            if (liveSet.has(v.sysid)) {
+                outline('accent', 2.5);           // live box member
+            } else if (state.selectedSysids.has(v.sysid)) {
+                outline('off', 1.5);              // about to be dropped
+            }
+        } else if (selected) {
+            outline('accent', 2.5);
         }
         // sysid directly below the icon (the dart fill colour already
         // encodes status, so there is no separate status dot).
