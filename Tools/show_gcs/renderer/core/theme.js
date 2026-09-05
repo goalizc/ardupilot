@@ -30,6 +30,30 @@ export const THEMES = {
         focus: 'rgba(226, 85, 200, 0.28)',
         inverse: '#1C0618',
     },
+    'light-day': {
+        label: '白昼',
+        swatch: '#2563EB',
+        accent: '#2563EB',
+        hover: '#1D4ED8',
+        focus: 'rgba(37, 99, 235, 0.22)',
+        inverse: '#FFFFFF',
+    },
+    'light-paper': {
+        label: '暖纸',
+        swatch: '#C2571A',
+        accent: '#C2571A',
+        hover: '#A94A14',
+        focus: 'rgba(194, 87, 26, 0.22)',
+        inverse: '#FFFFFF',
+    },
+    'light-frost': {
+        label: '冰蓝',
+        swatch: '#0E7490',
+        accent: '#0E7490',
+        hover: '#155E75',
+        focus: 'rgba(14, 116, 144, 0.22)',
+        inverse: '#FFFFFF',
+    },
 };
 
 // resolveThemeName - pick a valid theme from persisted display

@@ -171,7 +171,10 @@ app.whenReady().then(async () => {
 
     // theme variants (points + log)
     for (const [name, file] of [['amber', '6-theme-amber.png'],
-        ['magenta', '7-theme-magenta.png']]) {
+        ['magenta', '7-theme-magenta.png'],
+        ['light-day', '10-theme-light-day.png'],
+        ['light-paper', '11-theme-light-paper.png'],
+        ['light-frost', '12-theme-light-frost.png']]) {
         await js(win, `(() => { const d = document.documentElement;
             d.dataset.theme = '${name}'; return true; })()`);
         await sleep(300);

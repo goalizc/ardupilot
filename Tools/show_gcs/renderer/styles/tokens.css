@@ -103,3 +103,77 @@ html[data-theme='magenta'] {
     --accent-focus: rgba(226, 85, 200, 0.30);
     --accent-inverse: #220A1D;
 }
+
+/* Light themes: professional light-mode surfaces keep the console
+   density; status colours darken for contrast on light backgrounds.
+   Palettes follow the popular light-dashboard recipes (cool white +
+   deep blue accent; warm paper + terracotta; ice-blue minimal). */
+html[data-theme='light-day'] {
+    color-scheme: light;
+    --bg-page: #F4F7FB;
+    --bg-panel: #FFFFFF;
+    --bg-raised: #E9EEF5;
+    --bg-inset: #E1E7EF;
+    --line: rgba(16, 36, 64, 0.10);
+    --line-strong: rgba(16, 36, 64, 0.20);
+    --text: #182230;
+    --text-dim: #5A6B7C;
+    --text-faint: #93A2B3;
+    --ok: #0E8A5A;
+    --warn: #B45309;
+    --danger: #C81E30;
+    --off: #7C8A9A;
+    --accent: #2563EB;
+    --accent-hover: #1D4ED8;
+    --accent-focus: rgba(37, 99, 235, 0.22);
+    --accent-inverse: #FFFFFF;
+    --shadow-1: 0 1px 2px rgba(16, 36, 64, 0.10);
+    --shadow-2: 0 10px 30px rgba(16, 36, 64, 0.16);
+    --overlay: rgba(16, 24, 40, 0.45);
+}
+html[data-theme='light-paper'] {
+    color-scheme: light;
+    --bg-page: #FAF5EC;
+    --bg-panel: #FFFDF7;
+    --bg-raised: #F1E8D7;
+    --bg-inset: #E7DCC7;
+    --line: rgba(80, 60, 25, 0.12);
+    --line-strong: rgba(80, 60, 25, 0.22);
+    --text: #33291C;
+    --text-dim: #8A7A63;
+    --text-faint: #B3A387;
+    --ok: #0F7A4E;
+    --warn: #9A5B0E;
+    --danger: #C0392B;
+    --off: #9A8B76;
+    --accent: #C2571A;
+    --accent-hover: #A94A14;
+    --accent-focus: rgba(194, 87, 26, 0.22);
+    --accent-inverse: #FFFFFF;
+    --shadow-1: 0 1px 2px rgba(80, 60, 25, 0.12);
+    --shadow-2: 0 10px 30px rgba(80, 60, 25, 0.18);
+    --overlay: rgba(50, 38, 20, 0.45);
+}
+html[data-theme='light-frost'] {
+    color-scheme: light;
+    --bg-page: #EFF6F8;
+    --bg-panel: #FFFFFF;
+    --bg-raised: #E3EEF1;
+    --bg-inset: #D7E5EA;
+    --line: rgba(10, 45, 60, 0.10);
+    --line-strong: rgba(10, 45, 60, 0.20);
+    --text: #16303C;
+    --text-dim: #52707F;
+    --text-faint: #8FA6B2;
+    --ok: #0D7C5B;
+    --warn: #8A6208;
+    --danger: #C11F3A;
+    --off: #78909C;
+    --accent: #0E7490;
+    --accent-hover: #155E75;
+    --accent-focus: rgba(14, 116, 144, 0.22);
+    --accent-inverse: #FFFFFF;
+    --shadow-1: 0 1px 2px rgba(10, 45, 60, 0.10);
+    --shadow-2: 0 10px 30px rgba(10, 45, 60, 0.16);
+    --overlay: rgba(10, 30, 40, 0.40);
+}

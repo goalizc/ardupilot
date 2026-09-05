@@ -55,9 +55,9 @@
 .btn.danger:hover:not(:disabled) { background: #FF6B7A; }
 /* armed: second-step confirm state (spec v2 §5 graded confirmation) */
 .btn.armed {
-    background: rgba(255, 77, 94, 0.18);
+    background: color-mix(in srgb, var(--danger) 15%, transparent);
     border: 1px solid var(--danger);
-    color: #FF8A97;
+    color: var(--danger);
     animation: armed-pulse 1.2s ease-in-out infinite;
 }
 @keyframes armed-pulse {
@@ -117,12 +117,15 @@
     background: var(--bg-raised); border: 1px solid var(--line);
     color: var(--text-dim); font-size: var(--fs-small); line-height: 1;
 }
-.chip.ok   { color: #7FE8BC; background: rgba(47, 217, 138, 0.10);
-             border-color: rgba(47, 217, 138, 0.35); }
-.chip.warn { color: #FFD27A; background: rgba(245, 184, 46, 0.10);
-             border-color: rgba(245, 184, 46, 0.35); }
-.chip.err  { color: #FF8A97; background: rgba(255, 77, 94, 0.12);
-             border-color: rgba(255, 77, 94, 0.40); }
+.chip.ok   { color: var(--ok); background: color-mix(in srgb,
+                 var(--ok) 12%, transparent);
+             border-color: color-mix(in srgb, var(--ok) 35%, transparent); }
+.chip.warn { color: var(--warn); background: color-mix(in srgb,
+                 var(--warn) 12%, transparent);
+             border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.chip.err  { color: var(--danger); background: color-mix(in srgb,
+                 var(--danger) 12%, transparent);
+             border-color: color-mix(in srgb, var(--danger) 40%, transparent); }
 .chip.off  { color: var(--text-faint); }
 
 /* ---- forms -------------------------------------------------------- */
@@ -306,9 +309,10 @@ tbody tr:last-child td { border-bottom: 0; }
     font-size: 11px; }
 .info-table td.num, .info-table th.num { text-align: right;
     font-family: var(--font-mono); }
-.info-table tr.row-notready td { background: rgba(255, 77, 94, 0.05); }
-.info-table tr.row-notready:hover td {
-    background: rgba(255, 77, 94, 0.10); }
+.info-table tr.row-notready td { background: color-mix(in srgb,
+    var(--danger) 6%, transparent); }
+.info-table tr.row-notready:hover td { background: color-mix(in srgb,
+    var(--danger) 12%, transparent); }
 .info-table .st { display: inline-flex; align-items: center; gap: 6px; }
 .info-table .st .dot { width: 8px; height: 8px; }
 .info-table .st.ok { color: var(--ok); }

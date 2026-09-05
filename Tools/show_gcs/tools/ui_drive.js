@@ -338,6 +338,18 @@ function main() {
             check('theme choice persists to settings',
                 (await new Promise((res) => setTimeout(res, 150)),
                     settings.load().display.theme === 'amber'));
+            // light theme re-skins the page to a light surface
+            await js(win, `document.querySelector(
+                '.theme-swatches button[data-theme="light-day"]').click()`);
+            await waitFor(win,
+                `document.documentElement.dataset.theme === 'light-day'`,
+                3000, 'light day');
+            check('light theme swaps the surface palette',
+                await js(win, `(() => {
+                    const cs = getComputedStyle(document.documentElement);
+                    return cs.getPropertyValue('--bg-page').trim() === '#F4F7FB'
+                        && cs.colorScheme === 'light';
+                })()`));
             await js(win, `document.querySelector(
                 '.theme-swatches button[data-theme="night-cyan"]').click()`);
             await waitFor(win,

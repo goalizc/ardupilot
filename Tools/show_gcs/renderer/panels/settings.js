@@ -5,6 +5,7 @@
 import * as ipc from '../core/ipc.js';
 import * as modal from '../components/modal.js';
 import * as themeMenu from '../widgets/theme_menu.js';
+import * as theme from '../core/theme.js';
 import * as filterbar from '../widgets/filterbar.js';
 import * as toast from '../widgets/toast.js';
 import { openPop } from '../components/popover.js';
@@ -111,14 +112,7 @@ export async function open() {
     host.innerHTML = `
       <section>
         <h4 class="section-title">外观 · 主题</h4>
-        <div class="btnrow theme-swatches">
-          <button class="btn secondary" data-theme="night-cyan"
-            title="夜空电青">夜空电青</button>
-          <button class="btn secondary" data-theme="amber"
-            title="控台琥珀">控台琥珀</button>
-          <button class="btn secondary" data-theme="magenta"
-            title="品红紫">品红紫</button>
-        </div>
+        <div class="btnrow theme-swatches"></div>
       </section>
       <section>
         <h4 class="section-title">分组</h4>
@@ -132,12 +126,19 @@ export async function open() {
         onClose: onClosed,
     });
     currentEl = el;
-    host.querySelectorAll('.theme-swatches button').forEach((b) => {
+    const swatches = host.querySelector('.theme-swatches');
+    for (const [name, t] of Object.entries(theme.THEMES)) {
+        const b = document.createElement('button');
+        b.className = 'btn secondary';
+        b.dataset.theme = name;
+        b.title = t.label;
+        b.textContent = t.label;
         b.addEventListener('click', () => {
-            themeMenu.switchTheme(b.dataset.theme);
-            host.querySelectorAll('.theme-swatches button')
+            themeMenu.switchTheme(name);
+            swatches.querySelectorAll('button')
                 .forEach((x) => x.classList.toggle('active', x === b));
         });
-    });
+        swatches.appendChild(b);
+    }
     renderGroupPicker(host.querySelector('#group-editor'), close);
 }

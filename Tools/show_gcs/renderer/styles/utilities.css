@@ -8,9 +8,12 @@
 /* status dots (colour chips; canvas keeps the shape double-encoding) */
 .dot { display: inline-block; width: 9px; height: 9px;
        border-radius: 50%; flex-shrink: 0; }
-.dot.ok { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
-.dot.warn { background: var(--warn); box-shadow: 0 0 6px var(--warn); }
-.dot.error { background: var(--danger); box-shadow: 0 0 6px var(--danger); }
+.dot.ok { background: var(--ok); box-shadow: 0 0 6px
+    color-mix(in srgb, var(--ok) 45%, transparent); }
+.dot.warn { background: var(--warn);
+    box-shadow: 0 0 6px color-mix(in srgb, var(--warn) 45%, transparent); }
+.dot.error { background: var(--danger); box-shadow: 0 0 6px
+    color-mix(in srgb, var(--danger) 45%, transparent); }
 .dot.off { background: var(--off); }
 
 /* alert banner strip (global latest error/warn) */
@@ -20,10 +23,10 @@
     font-size: var(--fs-small);
     border-bottom: 1px solid var(--line);
 }
-#alertbar.error { background: rgba(255, 77, 94, 0.10);
-    color: #FF8A97; }
-#alertbar.warn { background: rgba(245, 184, 46, 0.10);
-    color: #FFD27A; }
+#alertbar.error { background: color-mix(in srgb, var(--danger) 10%,
+    transparent); color: var(--danger); }
+#alertbar.warn { background: color-mix(in srgb, var(--warn) 10%,
+    transparent); color: var(--warn); }
 #alertbar .closebtn { margin-left: auto; }
 #alertbar:empty { display: none; }
 
