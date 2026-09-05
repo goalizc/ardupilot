@@ -211,6 +211,17 @@ function main() {
             check('detail tab shows status and telemetry',
                 await js(win, `${textOf('#v-detail')}.includes('performing')
                     && ${textOf('#v-detail')}.includes('4.00')`));
+            check('detail tab shows the graded health dashboard',
+                await js(win, `${textOf('#v-detail')}.includes('健康度')
+                    && ${textOf('#v-detail')}.includes('健康良好')
+                    && document.querySelectorAll('#v-detail .health-item')
+                        .length >= 7`));
+            await js(win, `document.querySelector('#modal-root [data-tab="debug"]').click()`);
+            await waitFor(win, exists('#dbg-cal-gyro'), 5000, 'debug controls');
+            check('debug tab carries the health summary head',
+                await js(win, `(() => { const m = document.querySelector(
+                    '#modal-root .modal'); return m && m.textContent
+                        .includes('健康良好'); })()`));
 
             // ---- switch to 调试 tab ----
             await js(win, `document.querySelector(

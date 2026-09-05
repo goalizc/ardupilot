@@ -1,69 +1,177 @@
-// panels/detail - vehicle detail content (rendered into the vehicle
-// modal's 详情 tab, spec v2 §2.3).  Pure render helpers; the window
-// lifecycle lives in panels/vehicle.js.
+// panels/detail - vehicle detail content for the vehicle modal's
+// 详情 tab (visual v2 redesign): a status head (stage badge, armed
+// chip) plus a graded health dashboard where every subsystem shows a
+// status light and the overall health badge summarises the worst
+// grade.  healthItems/healthSummary are pure and unit-tested.
 function esc(s) {
     return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
         .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 }
 
-const stageChip = (d) => {
+const fmt = (v, dp = 2) => (v === undefined || v === null ? '-'
+    : Number(v).toFixed(dp));
+export { fmt };
+
+// item(key, label, state, value, hint) - one graded health row.
+function item(key, label, state, value, hint) {
+    return { key, label, state, value, hint };
+}
+
+// healthItems(d) - every monitored subsystem graded:
+//   ok / warn / danger / off (not subscribed) / unk (unknown).
+export function healthItems(d) {
+    const t = d.telemetry || null;
+    const h = (t && t.health) || {};
+    const out = [];
+
+    // link age
+    if (d.connected === false && d.linkAgeMs === 0) {
+        out.push(item('link', '链路', 'danger', '未连接',
+            '等待心跳'));
+    } else if (d.linkAgeMs > 10000) {
+        out.push(item('link', '链路', 'danger', `${fmt(d.linkAgeMs, 0)} s`,
+            '失联'));
+    } else if (d.linkAgeMs > 3000) {
+        out.push(item('link', '链路', 'warn', `${fmt(d.linkAgeMs, 0)} s`,
+            '心跳偏老'));
+    } else {
+        out.push(item('link', '链路', 'ok', `${fmt(d.linkAgeMs, 0)} ms`,
+            '在线'));
+    }
+
+    // GPS / RTK
+    if (!t || t.gpsFix === undefined) {
+        out.push(item('gps', 'GPS', 'unk', '-', '未订阅遥测'));
+    } else if (t.gpsFix <= 1) {
+        out.push(item('gps', 'GPS', 'danger', `fix ${t.gpsFix}`,
+            '无定位'));
+    } else if (t.gpsFix === 2) {
+        out.push(item('gps', 'GPS', 'warn', 'fix 2', '仅 2D'));
+    } else {
+        out.push(item('gps', 'GPS', 'ok', `fix ${t.gpsFix}`,
+            t.rtkFix === 6 ? 'RTK 固定' : (t.rtkFix === 5 ? 'RTK 浮点'
+                : '3D 定位')));
+    }
+
+    // EKF / mag from health bits
+    for (const [key, label] of [['ekf', 'EKF'], ['mag', '罗盘']]) {
+        if (h[key] === undefined) {
+            out.push(item(key, label, 'unk', '-', '未订阅'));
+        } else if (h[key] === false) {
+            out.push(item(key, label, 'danger', '异常', '需处理'));
+        } else {
+            out.push(item(key, label, 'ok', '正常', ''));
+        }
+    }
+
+    // battery
+    if (!t || t.battVolt === undefined) {
+        out.push(item('batt', '电量', 'unk', '-', '未订阅'));
+    } else if (t.battVolt < 3.4) {
+        out.push(item('batt', '电量', 'danger', `${fmt(t.battVolt)} V`,
+            '过低'));
+    } else if (t.battVolt < 3.5) {
+        out.push(item('batt', '电量', 'warn', `${fmt(t.battVolt)} V`,
+            '偏低'));
+    } else {
+        out.push(item('batt', '电量', 'ok', `${fmt(t.battVolt)} V`, ''));
+    }
+
+    // RSSI
+    if (!t || t.rssi === undefined) {
+        out.push(item('rssi', '信号', 'unk', '-', '未订阅'));
+    } else if (t.rssi < 40) {
+        out.push(item('rssi', '信号', 'warn', `${t.rssi} dBm`, '弱'));
+    } else {
+        out.push(item('rssi', '信号', 'ok', `${t.rssi} dBm`, ''));
+    }
+
+    // telemetry subscription itself
+    out.push(t ? item('sub', '遥测', 'ok', '已订阅', '')
+        : item('sub', '遥测', 'off', '未订阅', '订阅后显示数值'));
+    return out;
+}
+
+// healthSummary(items) - worst grade across the monitored systems.
+const RANK = { ok: 0, warn: 1, off: 1, unk: 1, danger: 2 };
+export function healthSummary(items) {
+    let worst = 'ok';
+    for (const i of items) {
+        if (RANK[i.state] > RANK[worst]) worst = i.state;
+    }
+    return worst === 'ok' ? 'ok'
+        : worst === 'danger' ? 'danger'
+            : (items.some((i) => i.state === 'warn') ? 'warn' : 'off');
+}
+
+function healthClass(state) {
+    return state === 'unk' || state === 'off' ? 'off' : state;
+}
+const SUMMARY_TEXT = { ok: '健康良好', warn: '需注意', danger: '异常',
+    off: '信息不足' };
+
+function stageChip(d) {
     const stage = d.status ? d.status.stageName : '-';
     const cls = stage === 'error' ? 'chip err'
         : (d.alert === 'warn' ? 'chip warn' : 'chip ok');
     return `<span class="chip ${cls}">${esc(stage)}</span>`;
-};
-
-function field(k, v, mono = true) {
-    return `<span class="k">${esc(k)}</span>` +
-        `<span class="v${mono ? ' mono' : ''}">${v}</span>`;
 }
 
-// renderInto - fill host with the detail field grid for record d.
+// renderInto - fill host with the detail content for record d.
 export function renderInto(host, d) {
     const t = d.telemetry || {};
-    const h = t.health || {};
-    const healthy = (x) => (x === false ? '✗' : '✓');
-    const fw = (n, dp) => n === undefined || n === null ? '-'
-        : (typeof n === 'number' ? n.toFixed(dp) : n);
+    const items = healthItems(d);
+    const summary = healthSummary(items);
     const cells = [];
-    cells.push(field('状态', stageChip(d), false));
-    cells.push(field('armed', d.armed ? '已解锁' : '已上锁'));
-    cells.push(field('模式', d.mode ?? '-'));
-    cells.push(field('告警', esc(d.alert)));
-    cells.push(field('心跳龄', `${(d.linkAgeMs / 1000).toFixed(1)} s`));
+    const f = (k, v, mono = true) =>
+        `<span class="k">${k}</span><span class="v${mono ? ' mono' : ''}">${v}</span>`;
+    cells.push(f('armed', d.armed ? '已解锁' : '已上锁'));
+    cells.push(f('模式', d.mode ?? '-'));
+    cells.push(f('心跳龄', `${(d.linkAgeMs / 1000).toFixed(1)} s`));
     if (d.status) {
-        cells.push(field('舞步', d.status.loaded ? '已加载' : '未加载'));
-        cells.push(field('授权', d.status.authorized ? '已授权' : '未授权'));
-        cells.push(field('起播', d.status.startSet ? '已设' : '未设'));
-        cells.push(field('时长', `${(d.status.durationMs / 1000).toFixed(0)} s`));
+        cells.push(f('舞步', d.status.loaded ? '已加载' : '未加载'));
+        cells.push(f('授权', d.status.authorized ? '已授权' : '未授权'));
+        cells.push(f('起播', d.status.startSet ? '已设' : '未设'));
+        cells.push(f('时长', `${(d.status.durationMs / 1000).toFixed(0)} s`));
     }
-    if (d.status || Object.keys(t).length) {
-        cells.push(field('电压', fw(t.battVolt, 2) + ' V'));
-        cells.push(field('电量', t.battPct === undefined ? '-' : `${t.battPct} %`));
-        cells.push(field('RSSI', t.rssi === undefined ? '-' : `${t.rssi} dBm`));
-        cells.push(field('roll / pitch',
-            `${fw(t.roll, 2)} / ${fw(t.pitch, 2)}°`));
-        cells.push(field('GPS / RTK',
-            `fix ${t.gpsFix ?? '-'} · ${t.rtkFix === 6 ? 'RTK 固定'
-                : (t.rtkFix === 5 ? 'RTK 浮点' : '无 RTK')}`));
-        cells.push(field('健康', `ekf ${healthy(h.ekf)} · gps ${healthy(h.gps)}`
-            + ` · mag ${healthy(h.mag)}`, false));
+    if (d.telemetry) {
+        cells.push(f('roll / pitch', `${fmt(t.roll)} / ${fmt(t.pitch)}°`));
+        cells.push(f('电池', `${fmt(t.battVolt)} V · ${t.battPct ?? '-'} %`));
     }
-    if (d.lastStatustext) {
-        cells.push(field('最后消息', esc(d.lastStatustext), false));
-    }
+    if (d.lastStatustext) cells.push(f('最后消息', esc(d.lastStatustext), false));
     if (d.clock) {
-        cells.push(field('CLOCK', `gps ${d.clock.gpsEpochUs}`
-            + ` · int ${d.clock.internalUs}`));
+        cells.push(f('CLOCK', `gps ${d.clock.gpsEpochUs} · int ${d.clock.internalUs}`));
     }
     if (d.lastParam) {
-        cells.push(field('最近参数', esc(`${d.lastParam.name} = `
-            + `${Number(d.lastParam.value).toFixed(4)}`)));
+        cells.push(f('最近参数',
+            esc(`${d.lastParam.name} = ${Number(d.lastParam.value).toFixed(4)}`)));
     }
+
     host.innerHTML =
-        `<div class="hrow vhead">
+        `<div class="hrow veh-head">
            <h3>${esc(d.label)}</h3>
-           <span class="mono dim">sys${d.sysid}</span>${stageChip(d)}
-         </div>` +
-        `<div class="fieldgrid">${cells.join('')}</div>`;
+           <span class="mono dim">sys${d.sysid}</span>
+           ${stageChip(d)}
+           <span class="chip ${d.armed ? 'ok' : 'off'}">
+             ${d.armed ? '已解锁' : '已上锁'}</span>
+           <span class="grow"></span>
+           <span class="health-badge ${healthClass(summary)}">
+             <span class="dot ${healthClass(summary)}"></span>
+             ${SUMMARY_TEXT[summary]}</span>
+         </div>
+         <section class="sec">
+           <h4 class="section-title">健康度</h4>
+           <div class="health-grid">${items.map((i) =>
+        `<div class="health-item ${healthClass(i.state)}"
+              title="${esc(i.hint)}">
+               <span class="dot ${healthClass(i.state)}"></span>
+               <span class="hname">${esc(i.label)}</span>
+               <span class="hval mono">${esc(i.value)}</span>
+             </div>`).join('')}
+           </div>
+         </section>
+         <section class="sec">
+           <h4 class="section-title">状态与遥测</h4>
+           <div class="fieldgrid">${cells.join('')}</div>
+         </section>`;
 }

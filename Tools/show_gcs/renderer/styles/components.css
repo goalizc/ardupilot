@@ -319,3 +319,35 @@ tbody tr:last-child td { border-bottom: 0; }
 .info-table .st.bad { color: var(--danger); font-weight: 600; }
 .info-table .okc { color: var(--ok); }
 .info-table .badd { color: var(--danger); font-weight: 600; }
+
+/* vehicle status head + health dashboard (detail tab) */
+.sec { margin-top: var(--sp-2); }
+.veh-head h3 { font-size: var(--fs-section); }
+.veh-head .health-badge { display: inline-flex; align-items: center;
+    gap: 6px; height: 26px; padding: 0 12px; border-radius: var(--r-full);
+    font-size: var(--fs-small); font-weight: 600; }
+.health-badge.ok   { color: var(--ok);
+    background: color-mix(in srgb, var(--ok) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); }
+.health-badge.warn { color: var(--warn);
+    background: color-mix(in srgb, var(--warn) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); }
+.health-badge.danger { color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent); }
+.health-badge.off { color: var(--text-faint);
+    background: color-mix(in srgb, var(--text-faint) 12%, transparent);
+    border: 1px solid color-mix(in srgb, var(--text-faint) 40%, transparent); }
+
+.health-grid { display: grid; grid-template-columns: repeat(auto-fill,
+    minmax(150px, 1fr)); gap: 6px; }
+.health-item { display: flex; align-items: center; gap: 8px;
+    height: 32px; padding: 0 10px; border-radius: var(--r-sm);
+    background: var(--bg-raised); border: 1px solid var(--line); }
+.health-item.ok   { color: var(--ok); }
+.health-item.warn { color: var(--warn); }
+.health-item.danger { color: var(--danger); font-weight: 600; }
+.health-item.off, .health-item.unk { color: var(--text-faint); }
+.health-item .hname { font-size: var(--fs-note); }
+.health-item .hval { margin-left: auto; font-size: var(--fs-small);
+    opacity: 0.9; }

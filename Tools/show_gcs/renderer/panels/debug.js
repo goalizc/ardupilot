@@ -3,6 +3,7 @@
 // actions; destructive actions need a two-step confirm (.armed).
 import * as ipc from '../core/ipc.js';
 import * as toast from '../widgets/toast.js';
+import { healthItems, healthSummary, fmt } from './detail.js';
 
 const esc = (s) => String(s ?? '').replace(/</g, '&lt;');
 
@@ -36,7 +37,6 @@ async function send(host, sysid, action, args, verb, armedBtn) {
         : `无链路或命令失败 sys${sysid}（先连接再调试）`);
 }
 
-function fmt(v, d = '-') { return (v === undefined || v === null) ? d : v; }
 const num = (v, dp = 2) => (v === undefined || v === null ? '-'
     : Number(v).toFixed(dp));
 
@@ -50,8 +50,23 @@ export async function renderInto(host, sysid) {
     const healthy = (x) => (x === false ? '✗' : '✓');
     const armed = d ? d.armed : false;
 
+    const items = healthItems(d || {});
+    const hsum = healthSummary(items);
+    const HS = { ok: '健康良好', warn: '需注意', danger: '异常',
+        off: '信息不足' };
+    const stage = d && d.status ? d.status.stageName : '-';
+    const stageCls = stage === 'error' ? 'err' : 'ok';
     host.innerHTML =
         `<div class="stack">
+          <div class="hrow veh-head">
+            <span class="chip ${stageCls}">${stage}</span>
+            <span class="chip ${d && d.armed ? 'ok' : 'off'}">
+              ${d && d.armed ? '已解锁' : '已上锁'}</span>
+            <span class="mono dim">mode ${fmt(d && d.mode, 0)}</span>
+            <span class="grow"></span>
+            <span class="health-badge ${hsum}"><span class="dot ${hsum}">
+              </span>${HS[hsum]}</span>
+          </div>
           <section>
             <h4 class="section-title">遥测订阅（近场）</h4>
             <div class="fieldgrid">
