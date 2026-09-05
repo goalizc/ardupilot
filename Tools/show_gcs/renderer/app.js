@@ -242,16 +242,32 @@ canvas.addEventListener('wheel', (e) => {
     plane2d.onWheel(e);
 }, { passive: false });
 
+// Feather-style inline icons for the plane view bar (stroke inherits the
+// button colour via currentColor).
+const VICON = (d, w = 16, h = 16) =>
+    `<svg width="${w}" height="${h}" viewBox="0 0 24 24" fill="none" `
+    + `stroke="currentColor" stroke-width="2" stroke-linecap="round" `
+    + `stroke-linejoin="round">${d}</svg>`;
+const VIS = {
+    zoomOut: VICON('<line x1="5" y1="12" x2="19" y2="12"/>'),
+    zoomIn: VICON('<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/>'
+        + '<line x1="8" y1="12" x2="16" y2="12"/>'),
+    fit: VICON('<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/>'
+        + '<path d="M16 21h3a2 2 0 0 0 2-2v-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/>'),
+    reset: VICON('<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>'),
+    align: VICON('<polygon points="3 11 22 2 13 21 11 13 3 11"/>'),
+};
+
 function buildViewBar() {
     const bar = document.createElement('div');
     bar.className = 'viewbar';
     bar.innerHTML =
-        `<button data-zb="-1" title="缩小">缩小</button>
-         <button data-zb="1" title="放大">放大</button>
+        `<button data-zb="-1" title="缩小">${VIS.zoomOut}</button>
+         <button data-zb="1" title="放大">${VIS.zoomIn}</button>
          <span class="vsep"></span>
-         <button data-act="fit" title="框住全部无人机">框住编队</button>
-         <button data-act="reset" title="回到原点并复位">复位</button>
-         <button data-act="align" title="对齐舞步朝向">对齐</button>
+         <button data-act="fit" title="框住全部无人机">${VIS.fit}</button>
+         <button data-act="reset" title="回到原点并复位">${VIS.reset}</button>
+         <button data-act="align" title="对齐舞步朝向">${VIS.align}</button>
          <span class="vsep"></span>
          <span class="viewbar-scale" data-scale>一格 = -- m</span>`;
     bar.addEventListener('click', (e) => {
@@ -275,6 +291,13 @@ function buildViewBar() {
     };
     place();
     window.addEventListener('resize', place);
+    // the plane controls only apply to the 二维 view: hide when the
+    // point-field view is active.
+    const sync = () => {
+        bar.style.display = state.view === 'plane2d' ? 'flex' : 'none';
+    };
+    sync();
+    return { bar, sync };
 }
 
 // ---- global shortcuts -------------------------------------------- //
@@ -325,8 +348,9 @@ subscribe(() => {
         if (state.view === 'plane2d') plane2d.onEnter();
         lastView = state.view;
     }
+    if (viewBar) viewBar.sync();
 });
 filterbar.addViewSwitcher(Object.entries(viewModes)
     .map(([name, v]) => ({ name, label: v.label })));
-buildViewBar();
+const viewBar = buildViewBar();
 fitCanvas();

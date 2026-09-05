@@ -101,7 +101,7 @@ function applyView(vp) {
 let autoFitted = false;   // frame the fleet once on first entering 二维
 
 // fitView - centre and zoom the current fleet into the stage, sizing the
-// fleet to ~80% of the drawing area so the bbox and every vehicle sit
+// fleet to ~70% of the drawing area so the bbox and every vehicle sit
 // inside the viewport with margin (previously a fixed 40px margin let
 // edge vehicles fall outside).  Falls back to resetView when there is
 // nothing (yet) to frame.
@@ -109,8 +109,8 @@ export function fitView() {
     const list = visible().filter((v) => v.x !== undefined);
     const w = cv().clientWidth || 300;
     const h = cv().clientHeight || 200;
-    // 10% of each dimension = fleet spans 80% of the stage
-    const margin = Math.round(Math.min(w, h) * 0.10);
+    // 15% of each dimension = fleet spans 70% of the stage
+    const margin = Math.round(Math.min(w, h) * 0.15);
     const fp = fitViewport(w, h, list, margin);
     if (fp) applyView(fp);
     else resetView();
