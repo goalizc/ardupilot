@@ -66,7 +66,7 @@ async function clickGrid(win, n, idx, ctrl = false) {
     })()`);
 }
 // marquee - drag a selection box from vehicle fromIdx to toIdx.
-async function marquee(win, fromIdx, toIdx, ctrl = false) {
+async function marquee(win, fromIdx, toIdx, ctrl = false, shift = false) {
     await js(win, `(() => {
         const cv = document.getElementById('points');
         const r = cv.getBoundingClientRect();
@@ -84,7 +84,7 @@ async function marquee(win, fromIdx, toIdx, ctrl = false) {
         let B = pt(${toIdx});
         if (${fromIdx} === ${toIdx}) B = { x: A.x + 6, y: A.y };  // tiny drag
         const base = { bubbles: true, button: 0, ctrlKey: ${ctrl},
-            metaKey: ${ctrl} };
+            metaKey: ${ctrl}, shiftKey: ${shift} };
         cv.dispatchEvent(new MouseEvent('mousedown',
             { ...base, clientX: r.left + A.x, clientY: r.top + A.y }));
         window.dispatchEvent(new MouseEvent('mousemove',
@@ -248,6 +248,10 @@ function main() {
             await waitFor(win, `${textOf('#selcount')}.includes('已选 2')`, 4000,
                 'marquee append');
             check('Ctrl+marquee appends to the selection', true);
+            await marquee(win, 0, 0, false, true);   // Shift: subtract #1
+            await waitFor(win, `${textOf('#selcount')}.includes('已选 1')`, 4000,
+                'marquee subtract');
+            check('Shift+marquee subtracts from the selection', true);
             await keydown(win, 'Escape');
             await waitFor(win, `${textOf('#selcount')} === ''`, 4000,
                 'marquee cleared 2');

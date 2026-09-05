@@ -42,8 +42,11 @@ function fitCanvas() {
 window.addEventListener('resize', fitCanvas);
 
 // ---- canvas interaction ------------------------------------------ //
-// single view draw + optional marquee overlay
-let gesture = null;            // {x0,y0,meta,active,x1,y1}
+// marquee selection semantics (live preview while dragging):
+//   plain drag = replace selection with the boxed points
+//   Ctrl/⌘ drag = add boxed points to the selection
+//   Shift drag  = subtract boxed points from the selection
+let gesture = null;            // {x0,y0,active,live,x1,y1}
 let suppressClick = false;
 let rafPending = false;
 
@@ -52,7 +55,18 @@ function canvasPos(e) {
     return { x: e.clientX - rect.left, y: e.clientY - rect.top };
 }
 
-// hexRgba - '#rrggbb' + alpha for the marquee wash.
+// computePreview - the would-be selection for the current box,
+// following the modifier semantics above.
+function computePreview(g, x, y, ctrl, shift) {
+    const hits = pointsView.vehiclesInRect(
+        canvas.clientWidth || 300, canvas.clientHeight || 200,
+        pointsView.filteredVehicles(), g.x0, g.y0, x, y);
+    const sel = [...state.selectedSysids];
+    if (shift) return sel.filter((id) => !hits.includes(id));
+    if (ctrl) return [...new Set([...sel, ...hits])];
+    return hits;
+}
+
 function hexRgba(hex, a) {
     const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
     if (!m) return `rgba(53,196,240,${a})`;
@@ -70,18 +84,16 @@ function drawMarquee(g) {
         || '#35C4F0';
     const mono = (window.gcsTokens && window.gcsTokens.FONT_MONO)
         || 'monospace';
-    const hits = pointsView.vehiclesInRect(
-        canvas.clientWidth || 300, canvas.clientHeight || 200,
-        pointsView.filteredVehicles(), g.x0, g.y0, g.x1, g.y1);
+    const count = g.live ? g.live.length : 0;
     ctx.save();
     ctx.fillStyle = hexRgba(accent, 0.10);
     ctx.strokeStyle = accent;
     ctx.lineWidth = 1;
     ctx.fillRect(left, top, w, h);
     ctx.strokeRect(left + 0.5, top + 0.5, w - 1, h - 1);
-    if (hits.length) {
+    if (count) {
         ctx.font = `11px ${mono}`;
-        const label = `已选 ${hits.length}`;
+        const label = `已选 ${count}`;
         const tw = ctx.measureText(label).width;
         const lx = left + w + 6;
         const ly = top - 6;
@@ -95,7 +107,11 @@ function drawMarquee(g) {
 
 function renderFrame() {
     const vm = viewModes[state.view];
-    const n = vm.draw();
+    const live = (gesture && gesture.active && gesture.live) ? gesture.live
+        : null;
+    const n = state.view === 'points'
+        ? pointsView.draw(ctx, live)
+        : vm.draw();
     emptyState.classList.toggle('hidden', n > 0);
     if (gesture && gesture.active) drawMarquee(gesture);
 }
@@ -109,8 +125,7 @@ function queueFrame() {
 canvas.addEventListener('mousedown', (e) => {
     if (e.button !== 0) return;
     const p = canvasPos(e);
-    gesture = { x0: p.x, y0: p.y, meta: e.ctrlKey || e.metaKey,
-                active: false };
+    gesture = { x0: p.x, y0: p.y, active: false, live: null };
     suppressClick = false;
 });
 
@@ -124,24 +139,22 @@ window.addEventListener('mousemove', (e) => {
     }
     if (gesture.active) {
         gesture.x1 = p.x; gesture.y1 = p.y;
+        gesture.live = computePreview(gesture, p.x, p.y,
+            e.ctrlKey || e.metaKey, e.shiftKey);
         queueFrame();
     }
 });
 
-window.addEventListener('mouseup', () => {
+window.addEventListener('mouseup', (e) => {
     const g = gesture;
     if (!g) return;
     gesture = null;
     if (!g.active) return;          // a plain click; click handler runs
     suppressClick = true;           // drag release must not re-click
-    const hits = pointsView.vehiclesInRect(
-        canvas.clientWidth || 300, canvas.clientHeight || 200,
-        pointsView.filteredVehicles(), g.x0, g.y0, g.x1, g.y1);
-    let ids = hits;
-    if (g.meta && ids.length) {
-        ids = [...new Set([...state.selectedSysids, ...ids])];
-    }
-    actions.setMultiSelect(ids);
+    const p = canvasPos(e);
+    const live = computePreview(g, p.x, p.y,
+        e.ctrlKey || e.metaKey, e.shiftKey);
+    actions.setMultiSelect(live);
     renderFrame();
 });
 

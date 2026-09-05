@@ -114,15 +114,20 @@ export function vehiclesInRect(cssW, cssH, list, x0, y0, x1, y1) {
     return hit;
 }
 
-// draw - render the point field onto ctx.canvas.  Returns the number
-// of vehicles drawn (0 = caller shows the empty state).
-export function draw(ctx) {
+// draw(ctx, live) - render the point field.  live (array of sysids or
+// null) is the in-drag selection preview: while set, only those points
+// are highlighted and members of the old selection that would be
+// dropped get a dimmed ring, so the box gives instant feedback.
+export function draw(ctx, live) {
     const cv = ctx.canvas;
     const w = cv.clientWidth || 300;
     const h = cv.clientHeight || 200;
     ctx.clearRect(0, 0, w, h);
     const list = filteredVehicles();
     if (list.length === 0) return 0;
+
+    const liveSet = live ? new Set(live) : null;
+    const oldSet = state.selectedSysids;
 
     const n = list.length;
     const r = radiusOf(layoutFor(w, h, n).cell);
@@ -145,18 +150,38 @@ export function draw(ctx) {
         }
         ctx.fill();
         ctx.globalAlpha = 1;
-        const inMulti = state.selectedSysids.has(v.sysid);
-        if (v.sysid === state.selected || inMulti) {
-            ctx.strokeStyle = cssColor('accent');
-            ctx.lineWidth = inMulti ? 1.5 : 2;
-            ctx.globalAlpha = inMulti ? 0.9 : 1;
-            ctx.beginPath();
-            ctx.arc(x, y, r + 4, 0, Math.PI * 2);
-            ctx.stroke();
-            ctx.globalAlpha = 1;
+        // highlight logic
+        if (liveSet) {
+            if (liveSet.has(v.sysid)) {
+                ring(ctx, x, y, r, cssColor('accent'), 1.5, 0.95);
+                ctx.fillStyle = cssColor('accent');
+                ctx.globalAlpha = 0.35;
+                ctx.beginPath();
+                ctx.arc(x, y, Math.max(2, r * 0.45), 0, Math.PI * 2);
+                ctx.fill();
+                ctx.globalAlpha = 1;
+            } else if (oldSet.has(v.sysid)) {
+                // old member about to be dropped -> dimmed
+                ring(ctx, x, y, r, cssColor('off'), 1, 0.45);
+            }
+        } else if (v.sysid === state.selected || oldSet.has(v.sysid)) {
+            const inMulti = oldSet.has(v.sysid);
+            ring(ctx, x, y, r, cssColor('accent'),
+                inMulti ? 1.5 : 2, inMulti ? 0.9 : 1);
         }
     });
     return n;
+}
+
+// ring - helper: stroke a ring around a point.
+function ring(ctx, x, y, r, color, width, alpha) {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.globalAlpha = alpha;
+    ctx.beginPath();
+    ctx.arc(x, y, r + 4, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
 }
 
 // hit - sysid of the vehicle at css-px (x, y), or null.
