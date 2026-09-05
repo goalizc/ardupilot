@@ -237,7 +237,7 @@ export function draw(ctx, live) {
     ctx.font = `11px ${mono()}`;
     ctx.fillText('原点', o.x + 10, o.y + 14);
 
-    // vehicles: dart symbol (nose = heading) + status dot + sysid
+    // vehicles: dart symbol (nose = heading) + sysid
     for (const v of list) {
         const p = project(w, h, v.x, v.y);
         if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) continue;
@@ -248,46 +248,42 @@ export function draw(ctx, live) {
             ? headingDir(v.heading, view.phi)
             : { x: 1, y: 0 };                  // no heading: nose points east
         const pts = rotatePoints(dartPoints(1), dir);
-        ctx.globalAlpha = 0.96;
-        ctx.fillStyle = col;
-        ctx.beginPath();
-        for (let i = 0; i < pts.length; i++) {
-            const x = p.x + pts[i][0] * size;
-            const y = p.y + pts[i][1] * size;
-            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+        const selected = state.selectedSysids.has(v.sysid)
+            || v.sysid === state.selected;
+        const liveIn = !!(liveSet && liveSet.has(v.sysid));
+        const dropSel = !!(liveSet && !liveSet.has(v.sysid)
+            && state.selectedSysids.has(v.sysid));
+        // helper: draw the dart path at a given scale around the vehicle.
+        const path = (scale) => {
+            ctx.beginPath();
+            for (let i = 0; i < pts.length; i++) {
+                const x = p.x + pts[i][0] * scale;
+                const y = p.y + pts[i][1] * scale;
+                if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+            }
+            ctx.closePath();
+        };
+        // selection is a high-contrast accent dart drawn one pixel larger
+        // underneath the vehicle, so it shows as a thin rim around the
+        // original silhouette (the dart itself stays the subject).
+        if (selected || liveIn || dropSel) {
+            const rim = dropSel ? color('off') : color('accent');
+            ctx.fillStyle = rim;
+            ctx.globalAlpha = 0.96;
+            path(size + 2);                    // ~1px outward rim
+            ctx.fill();
+            ctx.globalAlpha = 1;
         }
-        ctx.closePath();
+        // the vehicle dart on top (fills the subject)
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.96;
+        path(size);
         ctx.fill();
         // page-colour outline keeps the dart legible on any theme/grid
         ctx.strokeStyle = color('bg-page');
         ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.globalAlpha = 1;
-        const selected = state.selectedSysids.has(v.sysid)
-            || v.sysid === state.selected;
-        // selection is shown as a bolder outline on the dart itself (an
-        // accent ring around it felt detached from the symbol).
-        const outline = (colorName, width) => {
-            ctx.strokeStyle = color(colorName);
-            ctx.lineWidth = width;
-            ctx.beginPath();
-            for (let i = 0; i < pts.length; i++) {
-                const x = p.x + pts[i][0] * size;
-                const y = p.y + pts[i][1] * size;
-                if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-            }
-            ctx.closePath();
-            ctx.stroke();
-        };
-        if (liveSet) {
-            if (liveSet.has(v.sysid)) {
-                outline('accent', 2.5);           // live box member
-            } else if (state.selectedSysids.has(v.sysid)) {
-                outline('off', 1.5);              // about to be dropped
-            }
-        } else if (selected) {
-            outline('accent', 2.5);
-        }
         // sysid directly below the icon (the dart fill colour already
         // encodes status, so there is no separate status dot).
         ctx.fillStyle = color('text-dim');
