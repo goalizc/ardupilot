@@ -1,42 +1,109 @@
-// core/ipc - the only module that talks to window.gcs (the preload
-// bridge).  Everything else calls these wrappers, so the bridge API
-// surface is a single place to extend/test.
-const gcs = () => window.gcs;
+// core/ipc - the only module that talks to the ShowGCS backend, and the
+// single place where the transport is chosen:
+//   - Electron: window.gcs (preload bridge, ipcRenderer under the hood)
+//   - Browser:  POST /api JSON actions + GET /events Server-Sent Events
+// Every other module calls these wrappers with the same signatures in
+// both modes, so the UI code never knows which backend it runs on.
+function isElectron() {
+    return typeof window !== 'undefined' && !!window.gcs;
+}
 
-export async function detail(sysid) {
-    return gcs().detail(sysid);
+// ------------------------------------------------------------------ //
+// electron transport
+function electronTransport() {
+    const gcs = () => window.gcs;
+    return {
+        detail: (sysid) => gcs().detail(sysid),
+        summary: () => gcs().summary(),
+        applyFilter: (query) => gcs().applyFilter(query),
+        groupsList: () => gcs().groupsList(),
+        groupsUpdate: (n, patch) => gcs().groupsUpdate(n, patch),
+        groupsGet: (n) => gcs().groupsGet(n),
+        runCommand: (op) => gcs().runCommand(op),
+        runDebug: (sysid, action, args) =>
+            gcs().runDebug(sysid, action, args),
+        subscribeDebug: (mode) => gcs().subscribeDebug(mode),
+        readiness: () => gcs().readiness(),
+        onSnapshot: (cb) => gcs().onSnapshot(cb),
+        onEvent: (cb) => gcs().onEvent(cb),
+    };
 }
-export async function summary() {
-    return gcs().summary();
+
+// ------------------------------------------------------------------ //
+// http transport
+function httpTransport() {
+    let es = null;
+    const listeners = { snapshot: new Set(), event: new Set() };
+
+    function ensureStream() {
+        if (es) return;
+        es = new EventSource('/events');
+        es.addEventListener('snapshot', (ev) => {
+            let snap;
+            try { snap = JSON.parse(ev.data); } catch (e) { return; }
+            for (const cb of listeners.snapshot) cb(snap);
+        });
+        es.addEventListener('event', (ev) => {
+            let item;
+            try { item = JSON.parse(ev.data); } catch (e) { return; }
+            for (const cb of listeners.event) cb(item);
+        });
+    }
+
+    async function call(name, args) {
+        const r = await fetch('/api', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name, args: args || [] }),
+        });
+        let j;
+        try { j = await r.json(); } catch (e) {
+            throw new Error(`bad response from ${name}`);
+        }
+        if (j && 'e' in j) throw new Error(j.e);
+        return j ? j.v : undefined;
+    }
+
+    return {
+        detail: (sysid) => call('fleet:detail', [sysid]),
+        summary: () => call('fleet:summary', []),
+        applyFilter: (query) => call('filter:apply', [query]),
+        groupsList: () => call('groups:list', []),
+        groupsUpdate: (n, patch) => call('groups:update', [n, patch]),
+        groupsGet: (n) => call('groups:get', [n]),
+        runCommand: (op) => call('cmd:run', [op]),
+        runDebug: (sysid, action, args) =>
+            call('debug:run', [sysid, action, args]),
+        subscribeDebug: (mode) => call('debug:subscribe', [mode]),
+        readiness: () => call('fleet:readiness', []),
+        onSnapshot(cb) {
+            listeners.snapshot.add(cb);
+            ensureStream();
+        },
+        onEvent(cb) {
+            listeners.event.add(cb);
+            ensureStream();
+        },
+    };
 }
-export async function applyFilter(query) {
-    return gcs().applyFilter(query);
-}
-export async function groupsList() {
-    return gcs().groupsList();
-}
+
+const transport = isElectron() ? electronTransport() : httpTransport();
+
+export async function detail(sysid) { return transport.detail(sysid); }
+export async function summary() { return transport.summary(); }
+export async function applyFilter(query) { return transport.applyFilter(query); }
+export async function groupsList() { return transport.groupsList(); }
 export async function groupsUpdate(n, patch) {
-    return gcs().groupsUpdate(n, patch);
+    return transport.groupsUpdate(n, patch);
 }
-export async function groupsGet(n) {
-    return gcs().groupsGet(n);
-}
-export async function runCommand(op) {
-    return gcs().runCommand(op);
-}
+export async function groupsGet(n) { return transport.groupsGet(n); }
+export async function runCommand(op) { return transport.runCommand(op); }
 export async function runDebug(sysid, action, args) {
-    return gcs().runDebug(sysid, action, args);
+    return transport.runDebug(sysid, action, args);
 }
 export async function subscribeDebug(mode) {
-    return gcs().subscribeDebug(mode);
+    return transport.subscribeDebug(mode);
 }
-export async function readiness() {
-    return gcs().readiness();
-}
-// onSnapshot/onEvent are the two push channels from the main process.
-export function onSnapshot(cb) {
-    gcs().onSnapshot(cb);
-}
-export function onEvent(cb) {
-    gcs().onEvent(cb);
-}
+export async function readiness() { return transport.readiness(); }
+export function onSnapshot(cb) { transport.onSnapshot(cb); }
+export function onEvent(cb) { transport.onEvent(cb); }

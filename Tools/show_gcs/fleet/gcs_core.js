@@ -1,0 +1,215 @@
+// fleet/gcs_core - ShowGCS application core, independent of Electron.
+// Owns the message pipeline (UDP collector / TCP sources ->
+// FleetManager -> snapshots) and the command bus, and exposes:
+//   - onPush(type, payload) for frontends (Electron webContents, HTTP
+//     SSE, tests) to subscribe to snapshot/event streams;
+//   - actions(inst) - the full command surface the UI talks to.
+// Both the Electron main (main.js) and the browser server
+// (tools/gcs_server.js) are thin shells over this file.
+const { FleetManager } = require('./manager.js');
+const { CommandBus } = require('./commands.js');
+const { UdpCollector } = require('../link/udp_collector.js');
+const { TcpSource } = require('../link/tcp_source.js');
+const { makeHandler } = require('../link/fleet_link.js');
+const { snapshot, vehicleDetail } = require('../main_snapshot.js');
+
+const SNAPSHOT_MS = 200;
+
+function parseArgs(argv) {
+    const ports = [];
+    const tcpAddrs = [];
+    for (let i = 0; i < argv.length; i++) {
+        if (argv[i] === '--ports' && argv[i + 1]) {
+            for (const p of argv[i + 1].split(',')) ports.push(Number(p));
+        } else if (argv[i] === '--tcp' && argv[i + 1]) {
+            tcpAddrs.push(argv[i + 1]);
+        }
+    }
+    return { ports, tcpAddrs };
+}
+
+// resolveTarget - route one message to a vehicle.  UDP vehicles
+// register a per-sysid handler in the collector on first frame; TCP
+// vehicles are TcpSource objects keyed by sysid.
+function resolveTarget(collector, tcpBySysid, sysid) {
+    const udp = collector.source(sysid);
+    return (udp && udp.handler) ? udp.handler : tcpBySysid.get(sysid);
+}
+
+function makeSendForSysid(collector, tcpBySysid) {
+    return (sysid, msg) => {
+        const target = resolveTarget(collector, tcpBySysid, sysid);
+        if (!target) return;
+        if (msg.user1) target.sendUser1(...msg.user1);
+        if (msg.setMode) target.sendSetMode(msg.setMode);
+    };
+}
+
+class ShowGcsApp {
+    constructor({ ports, tcpAddrs }) {
+        this.manager = new FleetManager();
+        this._events = [];
+        this.tcpBySysid = new Map();
+        this._pushListeners = new Set();
+
+        // command bus first; its send fn resolves targets lazily
+        this.bus = null;
+        const sendForSysid = () => {
+            // lazily resolve to avoid init-order issues
+        };
+        void sendForSysid;
+
+        // collector
+        const onAck = (sysid, result) => {
+            if (this.bus) this.bus.ack(sysid);
+            this.logEvent(sysid, result === 0 ? 'none' : 'warn',
+                `命令回执 sys${sysid} result=${result}`);
+        };
+        this.collector = new UdpCollector(this.manager,
+            (mgr, send, sysid) =>
+                makeHandler(mgr, send, { onAck, sysid }));
+        for (const p of ports) this.collector.attach(p);
+
+        // TCP sources (SITL local validation, sysid 1)
+        this.tcpSources = [];
+        for (const addr of tcpAddrs) {
+            const [host, port] = addr.split(':');
+            const src = new TcpSource(host, Number(port), this.manager, addr);
+            src.connect();
+            this.tcpSources.push(src);
+            this.tcpBySysid.set(1, src);
+        }
+
+        this.bus = new CommandBus(this.manager,
+            makeSendForSysid(this.collector, this.tcpBySysid));
+        this._snapshotTimer = null;
+    }
+
+    // onPush - subscribe to frontend pushes; cb(type, payload) with
+    // type 'snapshot' | 'event'.  Returns an unsubscribe fn.
+    onPush(cb) {
+        this._pushListeners.add(cb);
+        return () => this._pushListeners.delete(cb);
+    }
+    _broadcast(type, payload) {
+        for (const cb of this._pushListeners) cb(type, payload);
+    }
+
+    start() {
+        this._snapshotTimer = setInterval(() => this._pushSnapshot(),
+                                          SNAPSHOT_MS);
+        // alert derivation ticks on wall time
+        setInterval(() => {
+            const dirty = this.manager.refreshDerived(Date.now());
+            if (dirty.length) this._pushSnapshot();
+        }, 1000);
+        // ground heartbeat to every UDP source: SITL udpclient links
+        // only start streaming while a GCS is talking to them
+        setInterval(() => {
+            for (const src of this.collector.all().values()) {
+                if (src.handler) src.handler.sendHeartbeat();
+            }
+        }, 1000);
+    }
+
+    _pushSnapshot() {
+        this.manager.refreshDerived(Date.now());
+        this._broadcast('snapshot', snapshot(this.manager));
+    }
+
+    logEvent(sysid, level, text) {
+        this._events.unshift({ ts: Date.now(), sysid, level, text });
+        if (this._events.length > 200) this._events.pop();
+        this._broadcast('event', this._events[0]);
+    }
+}
+
+// actions - the whole renderer-facing command surface as plain
+// functions over an app instance.  Frontends (Electron IPC, HTTP API)
+// map their transport onto these; nothing else may call the model.
+function actions(inst) {
+    return {
+        cmdRun(op) {
+            if (inst.bus) inst.bus.run(op);
+            return { ok: true };
+        },
+        detail(sysid) {
+            const v = inst.manager.vehicle(sysid);
+            return v ? vehicleDetail(v) : null;
+        },
+        summary() {
+            const snap = snapshot(inst.manager);
+            const counts = { online: 0, warn: 0, error: 0 };
+            for (const v of snap.vehicles) {
+                if (v.alert === 'error') counts.error++;
+                else if (v.alert === 'warn') counts.warn++;
+                else counts.online++;
+            }
+            return { ...counts, total: snap.vehicles.length, ts: snap.ts };
+        },
+        applyFilter(query) {
+            const { parseQuery, matchAll } = require('./filters.js');
+            const trimmed = (query || '').trim();
+            if (!trimmed) return null;
+            return matchAll(inst.manager.vehicles(), parseQuery(trimmed));
+        },
+        groupsList() {
+            const { load } = require('../settings.js');
+            return load().groups;
+        },
+        groupsUpdate(n, patch) {
+            const { load, save } = require('../settings.js');
+            const cfg = load();
+            const g = cfg.groups[String(n)];
+            if (!g) return { ok: false };
+            if (patch.name !== undefined) g.name = patch.name;
+            if (patch.sysids !== undefined) g.sysids = patch.sysids;
+            return { ok: save(cfg) };
+        },
+        groupsGet(n) {
+            const { load } = require('../settings.js');
+            const g = load().groups[String(n)];
+            return g ? g.sysids : [];
+        },
+        debugRun(sysid, action, args) {
+            const { actionToOps } = require('../link/debug_cmds.js');
+            const target = resolveTarget(inst.collector, inst.tcpBySysid,
+                                         sysid);
+            if (!target || !action) return { ok: false };
+            try {
+                for (const op of actionToOps(action, args || {})) {
+                    target.run(op);
+                }
+                return { ok: true };
+            } catch (err) {
+                return { ok: false,
+                         error: String(err && err.message || err) };
+            }
+        },
+        debugSubscribe(mode) {
+            const { actionToOps } = require('../link/debug_cmds.js');
+            let targets = 0;
+            for (const sysid of inst.manager.vehicles().keys()) {
+                const t = resolveTarget(inst.collector, inst.tcpBySysid,
+                                        sysid);
+                if (!t) continue;
+                for (const op of actionToOps('subscribe',
+                    { on: mode === 'on' })) {
+                    t.run(op);
+                }
+                targets++;
+            }
+            return { ok: true, targets };
+        },
+        readiness() {
+            const { fleetReadiness } = require('./readiness.js');
+            const r = fleetReadiness(inst.manager.vehicles());
+            return { ...r, ts: Date.now() };
+        },
+    };
+}
+
+module.exports = {
+    SNAPSHOT_MS, parseArgs, ShowGcsApp, actions,
+    resolveTarget, makeSendForSysid,
+};
