@@ -184,6 +184,9 @@ canvas.addEventListener('click', (e) => {
 });
 
 // ---- plane view wheel (zoom / shift+rotate) ----------------------- //
+canvas.addEventListener('mouseleave', () => {
+    if (state.view !== 'points') plane2d.onLeave();
+});
 canvas.addEventListener('wheel', (e) => {
     if (state.view !== 'plane2d') return;
     e.preventDefault();
@@ -206,7 +209,15 @@ function buildViewBar() {
         if (act === 'reset') plane2d.resetView();
         else if (act === 'align') plane2d.alignShow();
     });
-    document.getElementById('stage').appendChild(bar);
+    const stage = document.getElementById('stage');
+    stage.appendChild(bar);
+    // sit below the toolbar row, above the canvas
+    const place = () => {
+        const fb = document.getElementById('filterbar');
+        bar.style.top = `${(fb ? fb.offsetHeight : 52) + 6}px`;
+    };
+    place();
+    window.addEventListener('resize', place);
 }
 
 // ---- global shortcuts -------------------------------------------- //

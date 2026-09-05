@@ -238,7 +238,7 @@ export function onMove(e) {
     if (!gesture) return;
     const r = cv().getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
-    if (!gesture.moved && Math.hypot(x - gesture.sx, y - gesture.sy) > 4) {
+    if (!gesture.moved && Math.hypot(x - gesture.sx, y - gesture.sy) > 6) {
         gesture.moved = true;
         suppressClick = true;
     }
@@ -253,6 +253,11 @@ export function onUp() {
     gesture = null;
     if (g && g.moved) suppressClick = true;   // pan release: no click
 }
+// pointerleave - release pan intent if the cursor escapes the canvas
+export function onLeave() {
+    if (gesture && !gesture.moved) gesture = null;
+}
+
 export function onWheel(e) {
     const r = cv().getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
