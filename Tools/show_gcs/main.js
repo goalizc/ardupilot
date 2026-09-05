@@ -107,7 +107,7 @@ function createWindow() {
     const win = new BrowserWindow({
         width: 1280,
         height: 800,
-        backgroundColor: '#0B1017',
+        backgroundColor: '#F2F5F9',
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'),
             contextIsolation: true,

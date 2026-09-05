@@ -3,23 +3,23 @@
 // here, never hard-code hex values.
 const EXPORTS = {
     COLORS: {
-        bg: '#0B1017',
-        panel: '#111A24',
-        line: '#1E2936',
-        text: '#E6EDF3',
-        textDim: '#8B98A9',
-        ok: '#7FD1C0',
-        warn: '#E8A33D',
-        danger: '#E5484D',
-        off: '#3A4350',
-        accent: '#4C8DFF',
+        bg: '#F2F5F9',
+        panel: '#FFFFFF',
+        line: '#DCE3EC',
+        text: '#17202E',
+        textDim: '#5E6F84',
+        ok: '#1F9D6B',
+        warn: '#C07A1E',
+        danger: '#D33A3A',
+        off: '#98A5B3',
+        accent: '#2E6BE6',
     },
     // alert level -> colour + shape code (colour-blind safe)
     ALERT: {
-        none: { color: '#7FD1C0', shape: 'circle' },
-        warn: { color: '#E8A33D', shape: 'diamond' },
-        error: { color: '#E5484D', shape: 'square' },
-        offline: { color: '#3A4350', shape: 'circle' },
+        none: { color: '#1F9D6B', shape: 'circle' },
+        warn: { color: '#C07A1E', shape: 'diamond' },
+        error: { color: '#D33A3A', shape: 'square' },
+        offline: { color: '#98A5B3', shape: 'circle' },
     },
     FONT_MONO: 'ui-monospace, "JetBrains Mono", monospace',
 };

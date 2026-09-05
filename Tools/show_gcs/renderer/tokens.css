@@ -1,49 +1,46 @@
 /* tokens.css - single source of truth for ShowGCS visual design.
-   UI components MUST use these variables; no raw colour/spacing/radius
-   values anywhere else (see DESIGN.md).  Keep in sync with tokens.js. */
+   Light, modern console theme (feedback: the dark theme felt heavy).
+   UI components MUST use these variables; no raw values elsewhere.
+   Keep in sync with tokens.js. */
 
 :root {
-    /* base surfaces (night-sky palette, spec 5.1) */
-    --bg: #0B1017;
-    --panel: #111A24;
-    --panel-raised: #16222F;
-    --line: #1E2936;
+    /* surfaces (light, layered: page -> panel -> raised) */
+    --bg: #F2F5F9;
+    --panel: #FFFFFF;
+    --panel-raised: #E9EEF5;
+    --line: #DCE3EC;
+    --shadow: 0 1px 3px rgba(16, 24, 40, 0.08);
 
     /* text */
-    --text: #E6EDF3;
-    --text-dim: #8B98A9;
+    --text: #17202E;
+    --text-dim: #5E6F84;
 
-    /* status semantics (colour + shape double-encoded for colour-blind) */
-    --ok: #7FD1C0;
-    --warn: #E8A33D;
-    --danger: #E5484D;
-    --off: #3A4350;
-    --accent: #4C8DFF;
+    /* status semantics (colour + shape double-encoded) */
+    --ok: #1F9D6B;
+    --warn: #C07A1E;
+    --danger: #D33A3A;
+    --off: #98A5B3;
+    --accent: #2E6BE6;
 
     /* type */
-    --font-ui: system-ui, "Noto Sans", sans-serif;
-    --font-mono: ui-monospace, "JetBrains Mono", "Noto Sans Mono", monospace;
-    --fs-hero: 28px;      /* top-bar readings */
-    --fs-read: 15px;      /* numbers/counts */
-    --fs-body: 13px;
-    --fs-small: 11px;
-    --lh-body: 1.45;
+    --font-ui: system-ui, "Noto Sans", "Segoe UI", sans-serif;
+    --font-mono: ui-monospace, "JetBrains Mono", "SFMono-Regular", monospace;
+    --fs-hero: 30px;
+    --fs-read: 16px;
+    --fs-body: 14px;
+    --fs-small: 12px;
+    --lh-body: 1.5;
 
-    /* spacing scale */
-    --sp-1: 4px;
-    --sp-2: 8px;
-    --sp-3: 12px;
-    --sp-4: 16px;
-    --sp-5: 24px;
+    /* spacing */
+    --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
 
-    /* radii (deliberately small; night-console, not SaaS cards) */
-    --r-sm: 3px;
-    --r-md: 6px;
+    /* radii - consistent, modern */
+    --r-sm: 6px;
+    --r-md: 10px;
 
-    /* motion (response-only; no idle animation except alert blink) */
-    --t-fast: 90ms;
-    --t-med: 160ms;
+    /* motion (response-only) */
+    --t-fast: 100ms;
+    --t-med: 180ms;
 
-    /* touch target minimum */
     --min-touch: 44px;
 }

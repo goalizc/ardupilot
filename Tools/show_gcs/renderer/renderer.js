@@ -231,14 +231,19 @@ function vehicleAtPoint(e) {
 function cellW(w, cols) { return w / cols; }
 function cellH(h, rows) { return h / rows; }
 
+document.getElementById('b-detail-close').addEventListener('click', closeDetail);
+detailEl.addEventListener('click', (e) => {
+    if (e.target === detailEl) closeDetail();   // click on backdrop edge
+});
+
 canvas.addEventListener('click', (e) => {
     const sysid = vehicleAtPoint(e);
-    if (sysid === null) return;
+    if (sysid === null) { closeDetail(); return; }
     if (e.ctrlKey || e.metaKey) {
         if (state.selectedSysids.has(sysid)) state.selectedSysids.delete(sysid);
         else state.selectedSysids.add(sysid);
         updateSelectionLabel();
-        drawPoints();
+        redraw();
     } else {
         selectVehicle(sysid);
     }
@@ -257,7 +262,7 @@ async function selectVehicle(sysid) {
     const d = await gcs.detail(sysid);
     if (d) {
         detailEl.classList.remove('hidden');
-        detailEl.innerHTML =
+        document.getElementById('detail-body').innerHTML =
             `<h3>${d.label} <span class="mono">sys${d.sysid}</span></h3>` +
             `<p>stage: <b>${d.status ? d.status.stageName : '-'}</b> · ` +
             `armed: ${d.armed} · alert: ${d.alert}</p>` +
@@ -280,7 +285,15 @@ async function selectVehicle(sysid) {
                 ? `<p class="mono">CLOCK gps=${d.clock.gpsEpochUs} ` +
                   `int=${d.clock.internalUs}</p>` : '');
     }
-    drawPoints();
+    redraw();
+}
+
+function closeDetail() {
+    state.selected = null;
+    state.selectedSysids.clear();
+    updateSelectionLabel();
+    detailEl.classList.add('hidden');
+    redraw();
 }
 
 function showToast(msg) {
@@ -373,6 +386,8 @@ async function openSettings() {
     });
 }
 document.getElementById('b-settings').addEventListener('click', openSettings);
+document.getElementById('b-settings-close').addEventListener('click', () =>
+    document.getElementById('settings').classList.add('hidden'));
 
 // viewMode switching
 document.querySelectorAll('#viewmode button').forEach((btn) => {
