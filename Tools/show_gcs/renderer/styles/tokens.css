@@ -70,16 +70,36 @@
     --overlay: rgba(4, 6, 10, 0.62);
 }
 
-/* accent themes: only the accent family changes (spec v2 §3.2) */
+/* Themes: each data-theme swaps the whole surface atmosphere (warm
+   amber control desk, magenta night, cool cyan default) plus its
+   accent family, so switching visibly re-skins the app. */
 html[data-theme='amber'] {
+    --bg-page: #161109;
+    --bg-panel: #1D1710;
+    --bg-raised: #2B2113;
+    --bg-inset: #100B05;
+    --line: rgba(255, 196, 130, 0.09);
+    --line-strong: rgba(255, 196, 130, 0.18);
+    --text: #F5EFE6;
+    --text-dim: #C3AC90;
+    --text-faint: #8C7A60;
     --accent: #FF9500;
     --accent-hover: #FFAD33;
     --accent-focus: rgba(255, 149, 0, 0.30);
-    --accent-inverse: #160D02;
+    --accent-inverse: #1A0F00;
 }
 html[data-theme='magenta'] {
+    --bg-page: #120B18;
+    --bg-panel: #1A1120;
+    --bg-raised: #291B30;
+    --bg-inset: #0C0710;
+    --line: rgba(226, 190, 240, 0.09);
+    --line-strong: rgba(226, 190, 240, 0.18);
+    --text: #F3EDF7;
+    --text-dim: #C3AAD2;
+    --text-faint: #8A6E9B;
     --accent: #E255C8;
     --accent-hover: #EC7BD6;
     --accent-focus: rgba(226, 85, 200, 0.30);
-    --accent-inverse: #1C0618;
+    --accent-inverse: #220A1D;
 }

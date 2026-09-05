@@ -330,9 +330,10 @@ function main() {
                 'theme amber');
             check('theme switch applies data-theme and accent',
                 await js(win, `(() => {
-                    const a = getComputedStyle(document.documentElement)
-                        .getPropertyValue('--accent').trim();
-                    return a === '#FF9500';
+                    const cs = getComputedStyle(document.documentElement);
+                    const a = cs.getPropertyValue('--accent').trim();
+                    const bg = cs.getPropertyValue('--bg-page').trim();
+                    return a === '#FF9500' && bg === '#161109';
                 })()`));
             check('theme choice persists to settings',
                 (await new Promise((res) => setTimeout(res, 150)),
