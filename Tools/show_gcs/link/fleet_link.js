@@ -16,7 +16,9 @@ function makeHandler(manager, sendFn, opts) {
     const mav = new MAVLink20Processor(undefined, 255, 0);
     const sysid = (opts && opts.sysid) || 1;
     let sysidHint;
-    const onAck = opts && opts.onAck;
+    let onAck = opts && opts.onAck;
+    let streamsRequested = false;   // SITL udpclient streams only HEARTBEAT
+                                    // until the GCS asks for data streams
     const send = (msg) => sendFn(Buffer.from(msg.pack(mav)));
     const handler = {
         // commands (all go through MAV_CMD_USER_1, param1 = SUB_CMD)
@@ -32,6 +34,14 @@ function makeHandler(manager, sendFn, opts) {
             send(new mavlink20.messages.heartbeat(
                 mavlink20.MAV_TYPE_GCS, mavlink20.MAV_AUTOPILOT_INVALID,
                 0, 0, 0, 3));
+        },
+        // requestStreams - ask the vehicle for the standard telemetry
+        // streams once, so positions and headings reach the 二维 view.
+        requestStreams() {
+            if (streamsRequested) return;
+            streamsRequested = true;
+            send(new mavlink20.messages.request_data_stream(
+                sysid, 1, mavlink20.MAV_DATA_STREAM_ALL, 10, 1));
         },
         // run - execute a debug/telemetry wire op (link/debug_cmds.js
         // builds ops; the renderer never touches MAVLink).
@@ -73,6 +83,7 @@ function makeHandler(manager, sendFn, opts) {
         if (m.name === 'HEARTBEAT') {
             manager.onHeartbeat(srcSysid, !!(m.base_mode &
                 mavlink20.MAV_MODE_FLAG_SAFETY_ARMED), m.custom_mode, now);
+            handler.requestStreams();   // enable ATTITUDE/GPS/etc once
         } else if (m.name === 'DATA16'
                    && m.data[0] === String.fromCharCode(P.PACKET.STATUS)) {
             manager.onStatus(srcSysid, P.decodeStatus(m.data), now);

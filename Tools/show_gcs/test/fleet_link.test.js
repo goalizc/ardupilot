@@ -143,3 +143,30 @@ test('commands target the handler source sysid', () => {
     const m = decodeSent(sent[0]);
     assert.strictEqual(m.target_system, 7);
 });
+
+// A freshly connected SITL udpclient only streams HEARTBEAT until the
+// GCS asks for the standard data streams.  On the first heartbeat the
+// handler must send REQUEST_DATA_STREAM so ATTITUDE / GPS_RAW_INT /
+// GLOBAL_POSITION_INT / SYS_STATUS flow and the 二维 view can plot
+// positions and headings.
+test('first heartbeat requests the telemetry data stream', () => {
+    const sent = [];
+    const fm = new FleetManager();
+    fm.addVehicle(1, 's1');
+    const handler = makeHandler(fm, (b) => sent.push(b));
+    const { mavlink20, MAVLink20Processor } = require('../mavlink.js');
+    const mav = new MAVLink20Processor(undefined, 1, 1);
+    const hb = new mavlink20.messages.heartbeat(
+        mavlink20.MAV_TYPE_QUADROTOR, mavlink20.MAV_AUTOPILOT_ARDUPILOTMEGA,
+        mavlink20.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, 4, 4, 3);
+    handler.ingest(Buffer.from(hb.pack(mav)));
+    assert.strictEqual(sent.length, 1, 'stream request sent once');
+    const m = decodeSent(sent[0]);
+    assert.strictEqual(m.name, 'REQUEST_DATA_STREAM');
+    assert.strictEqual(m.target_system, 1);
+    assert.strictEqual(m.req_stream_id, mavlink20.MAV_DATA_STREAM_ALL);
+    assert.strictEqual(m.start_stop, 1);
+    // a second heartbeat must not spam another request
+    handler.ingest(Buffer.from(hb.pack(mav)));
+    assert.strictEqual(sent.length, 1);
+});
