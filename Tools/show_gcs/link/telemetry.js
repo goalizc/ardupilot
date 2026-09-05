@@ -28,7 +28,10 @@ function healthFrom(m) {
 function fromMessage(m) {
     switch (m.name) {
     case 'ATTITUDE':
-        return { roll: m.roll, pitch: m.pitch };
+        return { roll: m.roll, pitch: m.pitch,
+                 yawDeg: (typeof m.yaw === 'number')
+                     ? Math.round(m.yaw * 180 / Math.PI * 10) / 10
+                     : undefined };
     case 'BATTERY_STATUS': {
         const t = {};
         if (Array.isArray(m.voltages) && m.voltages.length) {
@@ -39,12 +42,19 @@ function fromMessage(m) {
         }
         return t;
     }
-    case 'GPS_RAW_INT':
-        return {
+    case 'GPS_RAW_INT': {
+        const t = {
             gpsFix: m.fix_type,
             rtkFix: RTK_FIX.includes(m.fix_type) ? m.fix_type : null,
             satellites: m.satellites_visible,
         };
+        if (typeof m.lat === 'number' && typeof m.lon === 'number') {
+            t.lat = m.lat / 1e7;
+            t.lon = m.lon / 1e7;
+        }
+        if (typeof m.cog === 'number') t.cog = m.cog / 100;
+        return t;
+    }
     case 'RADIO_STATUS':
         return { rssi: m.rssi };
     case 'SYS_STATUS':

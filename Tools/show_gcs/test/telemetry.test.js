@@ -7,9 +7,10 @@ const test = require('node:test');
 const assert = require('node:assert');
 const { fromMessage, ekfHealthy } = require('../link/telemetry.js');
 
-test('ATTITUDE maps roll/pitch', () => {
-    assert.deepStrictEqual(fromMessage({ name: 'ATTITUDE', roll: 0.2, pitch: -0.4 }),
-        { roll: 0.2, pitch: -0.4 });
+test('ATTITUDE maps roll/pitch and yaw in degrees', () => {
+    assert.deepStrictEqual(fromMessage({ name: 'ATTITUDE', roll: 0.2,
+        pitch: -0.4, yaw: 1.57079632679 }),
+        { roll: 0.2, pitch: -0.4, yawDeg: 90 });
 });
 
 test('BATTERY_STATUS maps first cell voltage and remaining pct', () => {
@@ -22,9 +23,11 @@ test('BATTERY_STATUS maps first cell voltage and remaining pct', () => {
     }), {});
 });
 
-test('GPS_RAW_INT maps fix type and RTK state', () => {
+test('GPS_RAW_INT maps fix type, RTK state, position and course', () => {
     assert.deepStrictEqual(fromMessage({ name: 'GPS_RAW_INT', fix_type: 3,
-        satellites_visible: 14 }), { gpsFix: 3, rtkFix: null, satellites: 14 });
+        satellites_visible: 14, lat: 354000000, lon: 1491000000, cog: 9000 }),
+        { gpsFix: 3, rtkFix: null, satellites: 14, lat: 35.4, lon: 149.1,
+          cog: 90 });
     assert.deepStrictEqual(fromMessage({ name: 'GPS_RAW_INT', fix_type: 6,
         satellites_visible: 20 }), { gpsFix: 6, rtkFix: 6, satellites: 20 });
 });
