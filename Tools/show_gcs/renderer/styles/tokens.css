@@ -1,0 +1,84 @@
+/* tokens.css - ShowGCS v2 design tokens (spec visual-v2 §3).
+   Single source for colour/spacing/type; UI and components must use
+   these variables - no raw values in components/layout code.
+   Structure tokens are theme-independent; the accent family switches
+   with <html data-theme>.  Canvas reads these via core/theme.getVar;
+   renderer/tokens.js mirrors structure constants for JS defaults. */
+
+:root {
+    color-scheme: dark;
+
+    /* surfaces: layered night-deck (page < panel < raised < inset) */
+    --bg-page: #0B0F14;
+    --bg-panel: #11161D;
+    --bg-raised: #1A212B;
+    --bg-inset: #080B0F;
+    --line: rgba(255, 255, 255, 0.07);
+    --line-strong: rgba(255, 255, 255, 0.14);
+    --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --shadow-2: 0 8px 28px rgba(0, 0, 0, 0.5);
+
+    /* text */
+    --text: #E8EDF4;
+    --text-dim: #8FA0B5;
+    --text-faint: #5C6B80;
+
+    /* status semantics (signal colours; shape double-encoding kept on
+       canvas; tokens.js ALERT mirrors these) */
+    --ok: #2FD98A;
+    --warn: #F5B82E;
+    --danger: #FF4D5E;
+    --off: #56637A;
+
+    /* accent family - default theme night-cyan (overridden below) */
+    --accent: #35C4F0;
+    --accent-hover: #5CD4F7;
+    --accent-focus: rgba(53, 196, 240, 0.28);
+    --accent-inverse: #07141C;
+
+    /* type */
+    --font-ui: 'Inter', 'PingFang SC', 'Microsoft YaHei',
+        'Noto Sans CJK SC', system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, 'SFMono-Regular',
+        Menlo, Consolas, monospace;
+    --fs-hero: 30px;      /* top-bar readouts / big numbers */
+    --fs-section: 18px;
+    --fs-read: 16px;      /* emphasis inline */
+    --fs-body: 14px;
+    --fs-small: 12px;
+    --fs-tiny: 11px;
+    --lh-body: 1.45;
+    --lh-tight: 1.25;
+
+    /* spacing (4px base) */
+    --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 24px;
+
+    /* radii */
+    --r-sm: 6px;
+    --r-md: 10px;
+    --r-full: 999px;
+
+    /* motion (response-only) */
+    --t-fast: 100ms;
+    --t-med: 180ms;
+    --t-slow: 300ms;
+
+    /* interaction */
+    --min-touch: 44px;
+    --focus-ring: 0 0 0 3px var(--accent-focus);
+    --overlay: rgba(4, 6, 10, 0.62);
+}
+
+/* accent themes: only the accent family changes (spec v2 §3.2) */
+html[data-theme='amber'] {
+    --accent: #FF9500;
+    --accent-hover: #FFAD33;
+    --accent-focus: rgba(255, 149, 0, 0.30);
+    --accent-inverse: #160D02;
+}
+html[data-theme='magenta'] {
+    --accent: #E255C8;
+    --accent-hover: #EC7BD6;
+    --accent-focus: rgba(226, 85, 200, 0.30);
+    --accent-inverse: #1C0618;
+}

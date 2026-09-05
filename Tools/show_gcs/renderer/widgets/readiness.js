@@ -1,103 +1,96 @@
-// widgets/readiness - fleet readiness report (spec 5.0a): one row per
-// vehicle with STATUS gates (loaded/authorized/startSet/waiting), GPS/
-// RTK, firmware and battery; any unmet gate marks the row red with a
-// concrete reason.  Opened from the top-bar "就绪报告" button.
+// widgets/readiness - fleet readiness modal (spec v2): summary + full
+// table; clicking a row opens that vehicle's window.
 import * as ipc from '../core/ipc.js';
+import * as modal from '../components/modal.js';
+import * as vehicle from '../panels/vehicle.js';
 import * as toast from './toast.js';
 
-function els() {
-    return {
-        overlay: document.getElementById('readiness'),
-        summary: document.getElementById('ready-summary'),
-        table: document.getElementById('ready-table'),
-    };
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+const mark = (ok) => (ok ? '✓' : '✗');
+const okBad = (ok) => `<span class="${ok ? 'ok-mark' : 'bad-mark'}">${mark(ok)}</span>`;
+const info = (t) => `<span class="info-mark">${t}</span>`;
+const rtkLabel = (f) => (f === 6 ? '固定' : (f === 5 ? '浮点'
+    : (f === null || f === undefined ? info('无') : info(String(f)))));
+const batt = (p) => (p.battVolt === undefined ? info('-')
+    : `${p.battVolt.toFixed(2)} V`);
+
+let currentEl = null;
+export function isOpen() { return !!currentEl; }
+
+function onClosed() {
+    currentEl = null;
 }
 
-export function isOpen() {
-    return !els().overlay.classList.contains('hidden');
-}
-
-export function close() {
-    els().overlay.classList.add('hidden');
-}
-
-function mark(ok) { return ok ? '✓' : '✗'; }
-function cell(ok) {
-    return `<span class="${ok ? 'ok-mark' : 'bad-mark'}">${mark(ok)}</span>`;
-}
-function info(text) {
-    return `<span class="info-mark">${text}</span>`;
-}
-function esc(s) {
-    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;');
-}
-
-function rtkLabel(fix) {
-    if (fix === 6) return '固定';
-    if (fix === 5) return '浮点';
-    if (fix === null || fix === undefined) return info('无');
-    return info(String(fix));
-}
-function battLabel(row) {
-    const b = row.parts.battVolt;
-    if (b === undefined) return info('-');
-    return b < 3.5 ? `${b.toFixed(2)}V` : `${b.toFixed(2)}V`;
-}
-
-export async function render() {
-    const { summary, table } = els();
+export async function renderTable(host) {
     let r;
-    try {
-        r = await ipc.readiness();
-    } catch (e) {
-        summary.textContent = '读取失败';
-        return;
-    }
-    const part = (row) => row.parts;
-    summary.textContent =
-        `${r.readyCount}/${r.total} 就绪 · 固件${r.versionConsistent ? '一致' : '不一致'}` +
-        (r.version ? ` (${r.version})` : '');
+    try { r = await ipc.readiness(); } catch (e) { return; }
+    const sum = host.querySelector('#ready-summary');
+    sum.textContent =
+        `${r.readyCount}/${r.total} 就绪 · 固件${r.versionConsistent
+            ? '一致' : '不一致'}` + (r.version ? ` (${r.version})` : '');
+
     const head = ['机', '就绪', '舞步', '授权', '起播', '阶段', 'GPS', 'RTK',
         '固件', '电量', '原因'];
     let html = '<table><thead><tr>';
     for (const h of head) html += `<th>${h}</th>`;
     html += '</tr></thead><tbody>';
     for (const row of r.rows) {
-        const p = part(row);
-        html += `<tr class="${row.ready ? '' : 'row-notready'}">` +
+        const p = row.parts;
+        html += `<tr data-sysid="${row.sysid}" class="ready-row
+            ${row.ready ? '' : 'row-notready'}">` +
             `<td>${esc(row.label)} <span class="mono dim">sys${row.sysid}</span></td>` +
             `<td>${row.ready ? '<span class="ok-mark">就绪</span>'
                 : '<span class="bad-mark">未就绪</span>'}</td>` +
-            `<td>${cell(p.loaded)}</td><td>${cell(p.authorized)}</td>` +
-            `<td>${cell(p.startSet)}</td>` +
+            `<td>${okBad(p.loaded)}</td><td>${okBad(p.authorized)}</td>` +
+            `<td>${okBad(p.startSet)}</td>` +
             `<td>${esc(p.stageWaiting ? 'waiting' : row.stage)}</td>` +
             `<td>${p.gpsFix !== undefined
-                ? (p.gpsOk ? cell(true) + ` ${p.gpsFix}` : cell(false)) : info('-')}</td>` +
+                ? (p.gpsOk ? okBad(true) + ` ${p.gpsFix}` : okBad(false))
+                : info('-')}</td>` +
             `<td>${rtkLabel(p.rtkFix)}</td>` +
             `<td>${p.fwVersion ? esc(p.fwVersion) : info('-')}</td>` +
-            `<td>${battLabel(row)}</td>` +
+            `<td>${batt(p)}</td>` +
             `<td class="reason">${row.ready ? '' : esc(row.reasons.join('，'))}</td>` +
             '</tr>';
     }
     html += '</tbody></table>';
-    table.innerHTML = html;
+    host.querySelector('#ready-table').innerHTML = html;
+    host.querySelectorAll('#ready-table tr[data-sysid]').forEach((tr) => {
+        tr.addEventListener('click', () => {
+            vehicle.open(Number(tr.dataset.sysid));
+        });
+    });
 }
 
 export async function open() {
-    els().overlay.classList.remove('hidden');
-    await render();
-}
-
-// init - bind the modal chrome.
-export function init() {
-    document.getElementById('b-ready-close').addEventListener('click', close);
-    document.getElementById('b-ready-refresh').addEventListener('click', render);
-    document.getElementById('b-ready-sub').addEventListener('click', async () => {
+    if (currentEl) return;
+    const host = document.createElement('div');
+    host.className = 'stack';
+    host.innerHTML = `
+      <div class="hrow">
+        <span id="ready-summary" class="mono dim"></span>
+        <span class="grow"></span>
+        <button id="b-ready-sub" class="btn secondary"
+          title="近场：向全队请求遥测流">订阅遥测</button>
+        <button id="b-ready-refresh" class="btn ghost">刷新</button>
+      </div>
+      <div id="ready-table"></div>`;
+    const { el } = modal.openModal({
+        title: '编队就绪报告',
+        body: host,
+        size: 'lg',
+        onClose: onClosed,
+    });
+    currentEl = el;
+    host.querySelector('#b-ready-sub').addEventListener('click', async () => {
         const r = await ipc.subscribeDebug('on');
         toast.show(r && r.ok
-            ? `已向 ${r.targets} 机请求订阅遥测（近场）`
-            : '无目标车辆');
-        setTimeout(render, 1500);
+            ? `已向 ${r.targets} 机请求订阅遥测（近场）` : '无目标车辆');
+        setTimeout(() => renderTable(host), 1500);
     });
+    host.querySelector('#b-ready-refresh').addEventListener('click',
+        () => renderTable(host));
+    renderTable(host);
 }

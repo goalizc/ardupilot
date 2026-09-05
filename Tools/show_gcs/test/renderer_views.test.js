@@ -1,5 +1,5 @@
-// renderer_views - pure layout/hit math shared by the point-field and
-// timeline views (draw and hit must agree on the geometry).
+// renderer_views - pure layout/hit math of the point-field view and
+// readout aggregation (timeline was removed in visual v2).
 const test = require('node:test');
 const assert = require('node:assert');
 
@@ -34,17 +34,6 @@ test('points indexAt maps a click to the owning vehicle row-major', async () => 
     // outside the grid -> -1
     assert.strictEqual(indexAt(300, 300, 3, 299, 299), -1);
     assert.strictEqual(indexAt(300, 300, 0, 10, 10), -1);
-});
-
-test('timeline row metrics and hit agree with the drawn rows', async () => {
-    const { rowMetrics, rowIndexAt } =
-        await import('../renderer/views/timeline.js');
-    const { rowH } = rowMetrics(500, 3);
-    assert.strictEqual(rowH, 500 / 3);
-    assert.strictEqual(rowIndexAt(500, 3, rowH * 1.1), 1);
-    assert.strictEqual(rowIndexAt(500, 3, rowH * 3.5), -1);
-    // rows never collapse below 22px
-    assert.strictEqual(rowMetrics(40, 3).rowH, 22);
 });
 
 test('topbar summarize aggregates readouts from a snapshot', async () => {

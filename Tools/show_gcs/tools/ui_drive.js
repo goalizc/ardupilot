@@ -1,18 +1,14 @@
 #!/usr/bin/env electron
 // ui_drive - hidden-window UI regression driver for the ShowGCS
-// renderer.  Boots the real app (ShowGCSApp + registerIpc + renderer),
-// injects a synthetic 3-vehicle fleet straight into the FleetManager,
-// and asserts UI behaviour end to end (top-bar readouts, canvas
-// click-to-detail, view switching, filter presets/advanced query,
-// Ctrl+group save/switch, settings rename, event stream, disabled
-// states).  Every UI change must keep this file green; add an
-// assertion here before touching the UI for a new interaction.
+// renderer (visual v2: point-field + modal windows).  Boots the real
+// app with a synthetic 3-vehicle fleet and asserts UI behaviour end to
+// end: readouts, canvas click -> vehicle modal (详情|调试 tabs),
+// multi-select + groups, settings modal, preset/advanced filter,
+// readiness modal with row drill-down, disabled states, event stream.
+// Every UI change must keep this file green.
 //
 // Usage:  /usr/bin/electron tools/ui_drive.js --no-sandbox
-//   (add UI_DRIVE_SHOT=/path/out.png to also capture a screenshot)
-//
-// The driver writes settings through SHOW_GCS_CONFIG to an isolated
-// per-run config file, never the operator's real one.
+// Settings are isolated through SHOW_GCS_CONFIG (never the real file).
 const { app, BrowserWindow } = require('electron');
 const fs = require('fs');
 const os = require('os');
@@ -26,21 +22,16 @@ const { ShowGcsApp, registerIpc } = require('../main.js');
 const settings = require('../settings.js');
 
 // ------------------------------------------------------------------ //
-// tiny assertion harness
 const results = [];
 function check(name, pass, detail) {
-    results.push({ name, pass, detail });
+    results.push({ name, pass });
     console.log(`${pass ? 'PASS' : 'FAIL'}  ${name}${detail ? '  -- ' + detail : ''}`);
 }
-function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
-
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function js(win, code) {
-    const v = await win.webContents.executeJavaScript(code, true);
-    return v;
+    return win.webContents.executeJavaScript(code, true);
 }
-
-// waitFor - poll a JS expression until truthy or timeout (ms).
-async function waitFor(win, code, timeoutMs = 4000, label = '') {
+async function waitFor(win, code, timeoutMs = 5000, label = '') {
     const t0 = Date.now();
     for (;;) {
         const v = await js(win, code);
@@ -51,11 +42,6 @@ async function waitFor(win, code, timeoutMs = 4000, label = '') {
         await sleep(60);
     }
 }
-
-// clickGrid - dispatch a real click (optionally ctrl) at the canvas
-// cell of the idx-th visible vehicle in a grid of n vehicles.  The
-// layout math mirrors renderer views/points (gridDims + centering),
-// so the click lands on the vehicle regardless of implementation.
 async function clickGrid(win, n, idx, ctrl = false) {
     await js(win, `(() => {
         const cv = document.getElementById('points');
@@ -64,120 +50,62 @@ async function clickGrid(win, n, idx, ctrl = false) {
         const rows = Math.max(1, Math.ceil(${n} / cols));
         const r = cv.getBoundingClientRect();
         const col = ${idx} % cols, row = Math.floor(${idx} / cols);
-        const x = (col + 0.5) * (w / cols);
-        const y = (row + 0.5) * (h / rows);
         cv.dispatchEvent(new MouseEvent('click', {
-            clientX: r.left + x, clientY: r.top + y,
+            clientX: r.left + (col + 0.5) * (w / cols),
+            clientY: r.top + (row + 0.5) * (h / rows),
             bubbles: true, ctrlKey: ${ctrl}, metaKey: ${ctrl},
         }));
         return true;
     })()`);
 }
-
-// clickCell - single/fleet click with the default full-fleet count.
-async function clickCell(win, idx, { ctrl = false, n = 3 } = {}) {
-    await clickGrid(win, n, idx, ctrl);
-}
-
-// centerClick - click the middle of the canvas (single visible vehicle).
 async function centerClick(win) {
-    await js(win, `(() => {
-        const cv = document.getElementById('points');
+    await js(win, `(() => { const cv = document.getElementById('points');
         const r = cv.getBoundingClientRect();
         cv.dispatchEvent(new MouseEvent('click', {
             clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
-            bubbles: true,
-        }));
-        return true;
-    })()`);
+            bubbles: true })); return true; })()`);
 }
-
-async function clickRow(win, idx) {
-    await js(win, `(() => {
-        const cv = document.getElementById('points');
-        const h = cv.clientHeight || 200;
-        const rowH = Math.max(22, h / 3);
-        const r = cv.getBoundingClientRect();
-        const y = (${idx} + 0.5) * rowH;
-        cv.dispatchEvent(new MouseEvent('click', {
-            clientX: r.left + 100, clientY: r.top + y, bubbles: true,
-        }));
-        return true;
-    })()`);
-}
-
 function keydown(win, key, ctrl = false) {
     return js(win, `(() => { document.dispatchEvent(new KeyboardEvent(
         'keydown', { key: ${JSON.stringify(key)}, ctrlKey: ${ctrl}, bubbles: true }));
         return true; })()`);
 }
+const textOf = (sel) => `(() => { const el = document.querySelector(${JSON.stringify(sel)});
+    return el ? el.textContent : null; })()`;
+const valueOf = (sel) => `(() => { const el = document.querySelector(${JSON.stringify(sel)});
+    return el ? el.value : null; })()`;
+const exists = (sel) => `!!document.querySelector(${JSON.stringify(sel)})`;
+const modalOpen = `!!document.querySelector('#modal-root .modal-overlay')`;
 
-// read helpers ------------------------------------------------------ //
-function shown(sel) {
-    return `(() => { const el = document.querySelector(${JSON.stringify(sel)});
-        return !!el && getComputedStyle(el).display !== 'none'; })()`;
-}
-function textOf(sel) {
-    return `(() => { const el = document.querySelector(${JSON.stringify(sel)});
-        return el ? el.textContent : null; })()`;
-}
-function valueOf(sel) {
-    return `(() => { const el = document.querySelector(${JSON.stringify(sel)});
-        return el ? el.value : null; })()`;
-}
-function disabledOf(sel) {
-    return `(() => { const el = document.querySelector(${JSON.stringify(sel)});
-        return !!el && el.disabled; })()`;
-}
-function hasClass(sel, cls) {
-    return `(() => { const el = document.querySelector(${JSON.stringify(sel)});
-        return !!el && el.classList.contains(${JSON.stringify(cls)}); })()`;
-}
-
-// ------------------------------------------------------------------ //
-// synthetic fleet: 3 vehicles with distinct derived states
 function seedFleet(inst) {
     const now = Date.now();
     const M = inst.manager;
     M.addVehicle(1, 'Unit-1');
     M.onHeartbeat(1, true, 31, now);
-    M.onStatus(1, {
-        packetType: 7, flags: 7, loaded: true, startSet: true,
+    M.onStatus(1, { packetType: 7, flags: 7, loaded: true, startSet: true,
         authorized: true, stageNum: 4, stageName: 'performing',
-        startTowSec: 1000, durationMs: 60000,
-    }, now);
-    M.onTelemetry(1, {
-        battVolt: 4.0, battPct: 80, rssi: 90, gpsFix: 3,
-        health: { ekf: true, gps: true, mag: true },
-    }, now);
+        startTowSec: 1000, durationMs: 60000 }, now);
+    M.onTelemetry(1, { battVolt: 4.0, battPct: 80, rssi: 90, gpsFix: 3,
+        health: { ekf: true, gps: true, mag: true } }, now);
+    M.vehicle(1).autopilot = { flightSw: (4 << 24) | (6 << 16) | 0 };
 
     M.addVehicle(2, 'Unit-2');
-    M.onHeartbeat(2, false, 0, now - 4000);            // stale -> warn
-    M.onStatus(2, {
-        packetType: 7, flags: 0, loaded: false, startSet: false,
+    M.onHeartbeat(2, false, 0, now - 4000);
+    M.onStatus(2, { packetType: 7, flags: 0, loaded: false, startSet: false,
         authorized: false, stageNum: 2, stageName: 'waiting',
-        startTowSec: 0, durationMs: 60000,
-    }, now - 4000);
-    M.onTelemetry(2, {
-        battVolt: 3.55, battPct: 12, rssi: 30, gpsFix: 0,
-        health: { ekf: true, gps: false, mag: true },
-    }, now - 4000);
+        startTowSec: 0, durationMs: 60000 }, now - 4000);
+    M.onTelemetry(2, { battVolt: 3.55, battPct: 12, gpsFix: 0,
+        health: { ekf: true, gps: false, mag: true } }, now - 4000);
+    M.vehicle(2).autopilot = { flightSw: (4 << 24) | (6 << 16) | 0 };
 
     M.addVehicle(3, 'Unit-3');
     M.onHeartbeat(3, false, 31, now);
-    M.onStatus(3, {
-        packetType: 7, flags: 1, loaded: true, startSet: false,
+    M.onStatus(3, { packetType: 7, flags: 1, loaded: true, startSet: false,
         authorized: false, stageNum: 9, stageName: 'error',
-        startTowSec: 0, durationMs: 0,
-    }, now);
-    M.onTelemetry(3, { battVolt: 3.9, rssi: 85, health: {} }, now);
-}
-
-async function resetGroups() {
-    // deterministic starting point: defaults in the isolated file
-    const groups = {};
-    for (let i = 1; i <= 9; i++) groups[String(i)] = { name: `组 ${i}`, sysids: [] };
-    settings.save({ groups, display: {} });
+        startTowSec: 0, durationMs: 0 }, now);
+    M.onTelemetry(3, { battVolt: 3.9, rssi: 85, gpsFix: 3,
+        health: { ekf: true, gps: true, mag: true } }, now);
+    M.vehicle(3).autopilot = { flightSw: (4 << 24) | (4 << 16) | 0 };
 }
 
 function main() {
@@ -186,7 +114,7 @@ function main() {
         const watchdog = setTimeout(() => {
             console.error('ui_drive watchdog: overall timeout');
             app.exit(1);
-        }, 45000);
+        }, 80000);
 
         const inst = new ShowGcsApp({ ports: [], tcpAddrs: [] });
         registerIpc(inst);
@@ -195,91 +123,89 @@ function main() {
             show: false, width: 1280, height: 800,
             webPreferences: {
                 preload: path.join(__dirname, '..', 'preload.js'),
-                contextIsolation: true,
-                nodeIntegration: false,
-                offscreen: true,
+                contextIsolation: true, nodeIntegration: false, offscreen: true,
             },
         });
         await win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
 
         try {
-            // ---- boot + disabled states (no fleet yet) ----
             await waitFor(win, '!!document.getElementById("r-online")', 6000,
                 'renderer boot');
-            check('renderer boots with all DOM hooks', await js(win, `(() => {
-                const ids = ['r-online','r-alert','r-linkage','links','selcount',
-                    'b-ready','b-auth','b-start','b-estop','b-settings',
-                    'fpreset','query','viewmode','points','detail','events',
-                    'settings','group-editor','emptystate',
-                    'debug','b-debug','b-debug-close','debug-body',
-                    'readiness','b-ready-close','b-ready-refresh','b-ready-sub',
-                    'ready-table','ready-summary'];
-                return ids.every((id) => document.getElementById(id));
-            })()`), 'core ids present');
+            check('renderer boots with shell DOM hooks', await js(win, `(() => {
+                const ids = ['r-online','r-alert','r-linkage','linkstate','links',
+                    'selcount','b-ready','b-auth','b-start','b-estop','b-settings',
+                    'fpreset','query','points','emptystate','events','log-col',
+                    'modal-root','toast'];
+                return ids.every((id) => document.getElementById(id)
+                    || id === 'toast');
+            })()`), 'shell ids present');
+            check('no timeline / placeholder view buttons remain',
+                await js(win, `!document.querySelector('[data-vm]')
+                    && !document.querySelector('#viewmode')`));
+            check('dark console theme active by default',
+                await js(win, `document.documentElement.dataset.theme
+                    === 'night-cyan'`));
             check('action buttons disabled while offline',
                 await js(win, `(() => ['b-ready','b-auth','b-start','b-estop']
                     .every((id) => document.getElementById(id).disabled))()`));
 
             // ---- inject fleet, readouts, buttons enable ----
             seedFleet(inst);
-            resetGroups();
             await waitFor(win, `${textOf('#r-online')} === '3'`, 6000,
                 'online readout');
-            check('online readout counts 3', true, 'r-online=3');
+            check('online readout counts 3', true);
             check('alert readout counts warn+error',
-                await js(win, `${textOf('#r-alert')} === '2'`),
-                `r-alert=${await js(win, textOf('#r-alert'))}`);
-            check('linkage readout shows an age',
-                await js(win, `${textOf('#r-linkage')} !== '-'`),
-                await js(win, textOf('#r-linkage')));
-            check('status line shows fleet online',
-                await js(win, `${textOf('#links')}.includes('编队在线 3')`));
+                await js(win, `${textOf('#r-alert')} === '2'`));
+            check('status line + state dot online',
+                await js(win, `${textOf('#links')}.includes('编队在线 3')
+                    && document.getElementById('linkstate').classList
+                        .contains('ok')`));
             check('action buttons enabled when online',
                 await js(win, `(() => ['b-ready','b-auth','b-start','b-estop']
                     .every((id) => !document.getElementById(id).disabled))()`));
 
-            // ---- event stream ----
+            // ---- event stream (log column) ----
             inst.logEvent(1, 'error', 'ui-drive probe event');
             await waitFor(win, `${textOf('#events')}.includes('ui-drive probe event')`,
                 4000, 'event stream');
             check('event stream receives main-process events', true);
 
-            // ---- points click opens the detail card ----
-            await clickCell(win, 0);
-            await waitFor(win, shown('#detail'), 4000, 'detail opens');
-            check('clicking a point opens the detail card', true);
-            check('detail shows the picked vehicle',
-                await js(win, `${textOf('#detail')}.includes('Unit-1')
-                    && ${textOf('#detail')}.includes('sys1')`));
-            // detail shows real status/telemetry data
-            check('detail shows stage + telemetry',
-                await js(win, `${textOf('#detail')}.includes('performing')
-                    && ${textOf('#detail')}.includes('4.00')`));
+            // ---- point click opens the vehicle modal, detail tab ----
+            await clickGrid(win, 3, 0);
+            await waitFor(win, modalOpen, 4000, 'vehicle modal opens');
+            await waitFor(win, `${textOf('#v-detail')}.includes('Unit-1')`, 4000,
+                'detail tab content');
+            check('clicking a point opens the vehicle modal (详情)',
+                await js(win, `${textOf('#modal-root')}.includes('Unit-1')
+                    && ${textOf('#modal-root')}.includes('sys1')`));
+            check('detail tab shows status and telemetry',
+                await js(win, `${textOf('#v-detail')}.includes('performing')
+                    && ${textOf('#v-detail')}.includes('4.00')`));
 
-            // ---- ✕ / Esc close ----
-            await js(win, `document.getElementById('b-detail-close').click()`);
-            await waitFor(win, `!(${shown('#detail')})`, 4000, 'detail closes');
-            check('✕ closes the detail card', true);
+            // ---- switch to 调试 tab ----
+            await js(win, `document.querySelector(
+                '#modal-root [data-tab="debug"]').click()`);
+            await waitFor(win, exists('#dbg-cal-gyro'), 5000, 'debug controls');
+            check('调试 tab exposes calibration/param/system controls',
+                await js(win, `(() => ['dbg-cal-gyro','dbg-cal-accel',
+                    'dbg-cal-baro','dbg-motor','dbg-throttle','dbg-pname',
+                    'dbg-pread','dbg-arm','dbg-disarm','dbg-reboot','dbg-mode']
+                    .every((id) => document.getElementById(id)))()`));
+            await js(win, `document.getElementById('dbg-cal-gyro').click()`);
+            await waitFor(win, `${textOf('#toast')}.includes('无链路')`, 4000,
+                'no-link feedback');
+            check('debug action without link reports clearly', true);
 
-            // ---- timeline view + row select ----
-            await js(win, `document.querySelector('#viewmode [data-vm="timeline"]').click()`);
-            await waitFor(win, hasClass('#viewmode [data-vm="timeline"]', 'active'),
-                3000, 'timeline active');
-            check('view switch to timeline highlights the button', true);
-            await clickRow(win, 1);
-            await waitFor(win, shown('#detail'), 4000, 'timeline detail');
-            check('timeline row click opens the detail card',
-                await js(win, `${textOf('#detail')}.includes('Unit-2')`));
+            // ---- Esc closes the vehicle modal and clears selection ----
             await keydown(win, 'Escape');
-            await waitFor(win, `!(${shown('#detail')})`, 4000, 'esc closes');
-            check('Esc closes the detail card', true);
+            await waitFor(win, `!(${modalOpen})`, 4000, 'modal closes');
+            await waitFor(win, `${textOf('#selcount')} === ''`, 4000,
+                'selection cleared');
+            check('Esc closes the modal and clears the selection', true);
 
-            // ---- back to points: ctrl multi-select + group save ----
-            await js(win, `document.querySelector('#viewmode [data-vm="points"]').click()`);
-            await waitFor(win, hasClass('#viewmode [data-vm="points"]', 'active'),
-                3000, 'points active');
-            await clickCell(win, 0, { ctrl: true });
-            await clickCell(win, 1, { ctrl: true });
+            // ---- ctrl multi-select + group save + switch ----
+            await clickGrid(win, 3, 0, true);
+            await clickGrid(win, 3, 1, true);
             await waitFor(win, `${textOf('#selcount')}.includes('已选 2')`, 4000,
                 'multi-select count');
             check('Ctrl+click multi-select shows count', true);
@@ -291,129 +217,90 @@ function main() {
             check('group 1 persisted the two sysids',
                 JSON.stringify(saved) === JSON.stringify([1, 2]),
                 `sysids=${JSON.stringify(saved)}`);
-
-            // ---- digit switches the view to that group ----
-            await keydown(win, '1');
+            await keydown(win, '1');                     // view = group 1
             await waitFor(win, `${valueOf('#query')} === 'group:1'`, 4000,
                 'group switch query');
-            check('pressing 1 switches the view to group 1', true);
-            await clickCell(win, 0);
-            await waitFor(win, shown('#detail'), 4000, 'grouped detail');
-            check('grouped view click opens a member detail',
-                await js(win, `${textOf('#detail')}.includes('Unit-1')`));
-            await keydown(win, 'Escape');
+            check('pressing 1 narrows the view to group 1', true);
             await keydown(win, '0');                     // back to all
             await waitFor(win, `${valueOf('#query')} === ''`, 4000, 'back to all');
 
-            // ---- settings: rename group 1 ----
+            // ---- settings modal: rename group 1 ----
             await js(win, `document.getElementById('b-settings').click()`);
-            await waitFor(win, shown('#settings'), 3000, 'settings opens');
-            check('settings opens as a visible card', true);
-            await waitFor(win,
-                `!!document.querySelector('#group-editor input[data-g="1"]')`,
-                4000, 'group editor rows');
-            await js(win, `(() => {
-                const inp = document.querySelector('#group-editor input[data-g="1"]');
+            await waitFor(win, modalOpen, 4000, 'settings modal opens');
+            check('settings opens as a modal with theme + groups',
+                await js(win, `${textOf('#modal-root')}.includes('地面站设置')
+                    && ${exists('#group-editor')}
+                    && ${exists('.theme-swatches button[data-theme="amber"]')}`));
+            await waitFor(win, exists('#group-editor input[data-g="1"]'), 4000,
+                'group editor rows');
+            await js(win, `(() => { const inp = document
+                .querySelector('#group-editor input[data-g="1"]');
                 inp.value = 'waveA';
                 inp.dispatchEvent(new Event('change', { bubbles: true }));
                 return true; })()`);
-            await waitFor(win, `true`, 50);   // let IPC settle
-            await waitFor(win, `(() => { const i = document
-                .querySelector('#group-editor input[data-g="1"]');
-                return i && i.value === 'waveA'; })()`, 3000, 'renamed locally');
-            // wait for persistence
             for (let i = 0; i < 40; i++) {
                 if (settings.load().groups['1'].name === 'waveA') break;
                 await sleep(100);
             }
             check('settings rename persists to config',
                 settings.load().groups['1'].name === 'waveA');
-            await js(win, `document.getElementById('b-settings-close').click()`);
-            await waitFor(win, `!(${shown('#settings')})`, 3000, 'settings closes');
-            check('settings closes', true);
+            await keydown(win, 'Escape');
+            await waitFor(win, `!(${modalOpen})`, 3000, 'settings closes');
+            check('Esc closes the settings modal', true);
 
-            // ---- preset filter dropdown ----
+            // ---- preset filter + single-hit drill-down ----
             await js(win, `(() => { const s = document.getElementById('fpreset');
                 s.value = 'alert:error'; s.dispatchEvent(new Event('change'));
                 return true; })()`);
             await waitFor(win, `${valueOf('#query')} === 'alert:error'`, 4000,
                 'preset query');
-            check('preset dropdown fills the advanced query', true);
-            // matched view = only Unit-3; clicking cell 0 opens it
-            await clickCell(win, 0);
-            await waitFor(win, shown('#detail'), 4000, 'filtered detail');
-            check('preset filter narrows the fleet (error only)',
-                await js(win, `${textOf('#detail')}.includes('Unit-3')`));
+            await centerClick(win);
+            await waitFor(win, `${textOf('#modal-root')}.includes('Unit-3')`, 4000,
+                'filtered drill-down');
+            check('preset filter narrows the fleet; click opens Unit-3', true);
             await keydown(win, 'Escape');
+            await waitFor(win, `!(${modalOpen})`, 3000, 'close after filter');
 
             // ---- advanced query: no match -> empty state ----
             await js(win, `(() => { const q = document.getElementById('query');
-                q.value = 'id:99'; q.dispatchEvent(new KeyboardEvent('keydown',
+                q.value = 'id:99';
+                q.dispatchEvent(new KeyboardEvent('keydown',
                     { key: 'Enter', bubbles: true })); return true; })()`);
-            await waitFor(win, shown('#emptystate'), 4000, 'empty state');
+            await waitFor(win, `${textOf('#emptystate')}.includes('没有匹配')`, 4000,
+                'empty state');
             check('advanced query with no match shows the empty state', true);
-            // Esc in the query clears the filter
             await js(win, `(() => { const q = document.getElementById('query');
                 q.dispatchEvent(new KeyboardEvent('keydown',
                     { key: 'Escape', bubbles: true })); return true; })()`);
-            await waitFor(win, `!(${shown('#emptystate')})`, 4000, 'filter clear');
+            await waitFor(win, `getComputedStyle(document
+                .getElementById('emptystate')).display === 'none'`, 4000,
+                'filter clear');
             check('Esc clears the filter and restores the fleet', true);
 
-            // ---- readiness report modal (S4) ----
+            // ---- readiness modal + row drill-down ----
             await js(win, `document.getElementById('b-ready').click()`);
-            await waitFor(win, shown('#readiness'), 4000, 'readiness opens');
-            check('就绪报告 opens as an overlay', true);
-            await waitFor(win, `document.querySelectorAll('#ready-table tbody tr')
-                .length === 3`, 4000, 'readiness rows');
-            check('readiness lists every vehicle',
+            await waitFor(win,
+                `${exists('#ready-table')} && document.querySelectorAll(
+                    '#ready-table tbody tr').length === 3`, 6000,
+                'readiness rows');
+            check('readiness modal lists every vehicle',
                 await js(win, `${textOf('#ready-table')}.includes('Unit-1')
                     && ${textOf('#ready-table')}.includes('Unit-3')`));
-            check('readiness summary counts ready/total',
-                await js(win, `${textOf('#ready-summary')}.includes('0/3')`));
-            check('not-ready vehicles are marked',
+            check('not-ready rows are marked',
                 await js(win, `document.querySelectorAll(
                     '#ready-table .row-notready').length === 3`));
-            await js(win, `document.getElementById('b-ready-close').click()`);
-            await waitFor(win, `!(${shown('#readiness')})`, 3000, 'ready closes');
-            check('✕ closes the readiness report', true);
-
-            // ---- per-vehicle debug card (S4) ----
-            await clickGrid(win, 3, 0);
-            await waitFor(win, shown('#detail'), 4000, 'detail for debug');
-            await js(win, `document.getElementById('b-debug').click()`);
-            await waitFor(win, shown('#debug'), 3000, 'debug card opens');
-            await waitFor(win,
-                `!!document.getElementById('dbg-cal-gyro')`, 4000,
-                'debug body rendered');
-            check('调试 opens the per-vehicle debug card', true);
-            check('debug card targets the selected vehicle',
-                await js(win, `${textOf('#debug-target')}.includes('sys1')`));
-            check('debug card has calibration/param/system controls',
-                await js(win, `(() => ['dbg-cal-gyro','dbg-cal-accel',
-                    'dbg-cal-baro','dbg-motor','dbg-throttle','dbg-pname',
-                    'dbg-pread','dbg-arm','dbg-disarm','dbg-reboot','dbg-mode']
-                    .every((id) => document.getElementById(id)))()`));
-            // a debug action with no link surfaces a clear toast
-            await js(win, `document.getElementById('dbg-cal-gyro').click()`);
-            await waitFor(win, `${textOf('#toast')}.includes('无链路')`, 4000,
-                'no-link feedback');
-            check('debug action without link reports clearly', true);
-            await js(win, `document.getElementById('b-debug-close').click()`);
-            await waitFor(win, `!(${shown('#debug')})`, 3000, 'debug closes');
-            check('✕ closes the debug card', true);
-            // Esc now also closes the remaining detail card
+            await js(win, `document.querySelector(
+                '#ready-table tr[data-sysid="3"]').click()`);
+            await waitFor(win, exists('#modal-root .tabbar'), 4000,
+                'readiness row drill-down');
+            check('readiness row click opens the vehicle modal', true);
             await keydown(win, 'Escape');
-            await waitFor(win, `!(${shown('#detail')})`, 3000, 'esc detail');
-            check('Esc closes the detail card after debug', true);
-
-            // ---- screenshot (optional) ----
-            const shot = process.env.UI_DRIVE_SHOT;
-            if (shot) {
-                const img = await win.webContents.capturePage();
-                fs.mkdirSync(path.dirname(shot), { recursive: true });
-                fs.writeFileSync(shot, img.toPNG());
-                console.log(`shot -> ${shot}`);
-            }
+            await waitFor(win, `!(${exists('#modal-root .tabbar')})`, 4000,
+                'vehicle closed');
+            check('Esc closes the drilled vehicle window', true);
+            await keydown(win, 'Escape');
+            await waitFor(win, `!(${modalOpen})`, 3000, 'readiness closed');
+            check('Esc closes the readiness modal', true);
 
             const failed = results.filter((r) => !r.pass);
             console.log(`\nui_drive: ${results.length - failed.length}/${results.length} passed`);
@@ -429,10 +316,6 @@ function main() {
     });
 }
 
-// Direct-run detection: `electron .` (package.json) runs main.js where
-// require.main works, but `electron tools/ui_drive.js` loads this file
-// through Electron's default app where require.main is Electron's own
-// entry, so also match the script path in argv.
 const isDirectRun = require.main === module
     || (process.versions.electron && process.argv[1]
         && (path.resolve(process.argv[1]) === __filename

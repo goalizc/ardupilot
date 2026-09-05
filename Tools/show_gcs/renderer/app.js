@@ -1,41 +1,34 @@
-// app - renderer entry: assemble core + views + panels + widgets.
-// Owns the shared canvas and the viewMode registry (view switch only
-// swaps draw/hit functions); global shortcuts orchestrate module APIs.
-// Each other module binds its own DOM region through init() and never
-// touches another module's area.
+// app - renderer entry (visual v2): assembles the modules around the
+// shared canvas and the viewMode registry (currently the point-field
+// is the only registered view; registering another view re-enables the
+// toolbar switcher).  Global shortcuts orchestrate module APIs; each
+// module owns its own DOM region.
 import * as ipc from './core/ipc.js';
 import { state, actions, subscribe } from './core/state.js';
+import * as theme from './core/theme.js';
 import * as pointsView from './views/points.js';
-import * as timelineView from './views/timeline.js';
-import * as detail from './panels/detail.js';
-import * as settingsPanel from './panels/settings.js';
-import * as debugPanel from './panels/debug.js';
+import * as vehicle from './panels/vehicle.js';
+import * as modal from './components/modal.js';
 import * as topbar from './widgets/topbar.js';
 import * as filterbar from './widgets/filterbar.js';
 import * as events from './widgets/events.js';
 import * as toast from './widgets/toast.js';
-import * as readiness from './widgets/readiness.js';
 
 const canvas = document.getElementById('points');
 const ctx = canvas.getContext('2d');
 const emptyState = document.getElementById('emptystate');
 
-// viewMode registry (spec 5.1 / plan): add card/GPS/3D renderers here.
+// viewMode registry: add card/GPS/3D renderers here later.  A view is
+// { label, draw(ctx), hit(x, y) }.
 const viewModes = {
     points: {
         label: '点阵',
         draw: () => pointsView.draw(ctx),
         hit: (x, y) => pointsView.hit(x, y),
     },
-    timeline: {
-        label: '时间线',
-        draw: () => timelineView.draw(ctx),
-        hit: (x, y) => timelineView.hit(y),
-    },
 };
+const registeredViews = () => Object.keys(viewModes);
 
-// redraw - run the active view's draw; empty results surface the
-// stage empty state (the stage chrome belongs to the app).
 function redraw() {
     const vm = viewModes[state.view];
     const n = vm.draw();
@@ -54,33 +47,17 @@ function fitCanvas() {
 window.addEventListener('resize', fitCanvas);
 
 // ---- canvas interaction ------------------------------------------ //
-async function openVehicle(sysid) {
-    actions.select(sysid);
-    const shown = await detail.open(sysid);
-    if (!shown) actions.clearSelection();
-}
-
-// closePanels - blank click / no-hit closes the side cards (the stage
-// then takes the full row again).
-function closePanels() {
-    if (detail.isOpen()) {
-        actions.clearSelection();
-        detail.close();
-    }
-    if (debugPanel.isOpen()) debugPanel.close();
-    if (settingsPanel.isOpen()) settingsPanel.close();
-}
-
 canvas.addEventListener('click', (e) => {
     const rect = canvas.getBoundingClientRect();
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
     const sysid = viewModes[state.view].hit(x, y);
-    if (sysid === null) { closePanels(); return; }
+    if (sysid === null) { actions.clearSelection(); return; }
     if (e.ctrlKey || e.metaKey) {
         actions.toggleMulti(sysid);
     } else {
-        openVehicle(sysid);
+        actions.select(sysid);
+        vehicle.open(sysid);
     }
 });
 
@@ -99,15 +76,8 @@ async function groupSwitch(n) {
 document.addEventListener('keydown', (e) => {
     if (e.key === '/') { e.preventDefault(); filterbar.focusQuery(); return; }
     if (e.key === 'Escape') {
-        if (readiness.isOpen()) {
-            readiness.close();
-        } else if (detail.isOpen()) {
-            actions.clearSelection();
-            detail.close();
-            if (debugPanel.isOpen()) debugPanel.close();
-        } else if (settingsPanel.isOpen()) {
-            settingsPanel.close();
-        }
+        if (modal.isOpen()) modal.closeTop();
+        else actions.clearSelection();
         return;
     }
     if (!e.ctrlKey && /^[0-9]$/.test(e.key)) {
@@ -132,12 +102,10 @@ document.addEventListener('keydown', (e) => {
 ipc.onSnapshot((snap) => actions.setVehicles(snap.vehicles));
 
 // ---- assembly ------------------------------------------------------ //
-filterbar.init(Object.keys(viewModes));
+theme.applyTheme(theme.resolveThemeName(null));   // index default set in HTML
+void registeredViews;                              // registry count hook
+filterbar.init();
 events.init();
-detail.init();
-settingsPanel.init();
-debugPanel.init();
-readiness.init();
-topbar.init();                 // binds store subscription + renders
-subscribe(redraw);             // canvas follows every store change
+topbar.init();
+subscribe(redraw);
 fitCanvas();

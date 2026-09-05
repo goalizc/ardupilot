@@ -1,41 +1,35 @@
-// panels/settings - the ground-station settings card (group naming),
-// same side-card treatment as the detail panel.
+// panels/settings - ground-station settings modal (spec v2): 外观
+// (accent theme swatches, applies immediately; persistence lands with
+// the settings IPC) and group naming 1..9.
 import * as ipc from '../core/ipc.js';
-import { state, actions } from '../core/state.js';
+import * as modal from '../components/modal.js';
+import * as theme from '../core/theme.js';
+import { actions } from '../core/state.js';
 
-function esc(s) {
-    return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;')
-        .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+
+let currentEl = null;
+export function isOpen() { return !!currentEl; }
+
+function onClosed() {
+    currentEl = null;
 }
 
-function els() {
-    return {
-        card: document.getElementById('settings'),
-        box: document.getElementById('group-editor'),
-    };
-}
-
-export function isOpen() {
-    return !els().card.classList.contains('hidden');
-}
-
-export function close() {
-    els().card.classList.add('hidden');
-}
-
-// open - load groups once and render the 1..9 editor rows.
-export async function open() {
-    const { card, box } = els();
-    actions.setGroups(await ipc.groupsList());
+// renderGroupEditor - fill #group-editor with rows 1..9.
+async function renderGroupEditor(box) {
+    const groups = await ipc.groupsList();
+    actions.setGroups(groups);
     box.innerHTML = '';
     for (let i = 1; i <= 9; i++) {
-        const g = state.groups ? state.groups[String(i)] : null;
+        const g = groups[String(i)];
         const row = document.createElement('div');
-        row.className = 'grow';
+        row.className = 'hrow grow';
         row.innerHTML =
-            `<span class="mono">${i}</span>` +
+            `<span class="mono dim">${i}</span>` +
             `<input data-g="${i}" value="${esc(g && g.name)}">` +
-            `<span class="gcount">${(g && g.sysids || []).length} 架</span>`;
+            `<span class="mono faint">${(g && g.sysids || []).length} 架</span>`;
         box.appendChild(row);
     }
     box.querySelectorAll('input').forEach((inp) => {
@@ -43,10 +37,41 @@ export async function open() {
             ipc.groupsUpdate(Number(inp.dataset.g), { name: inp.value });
         });
     });
-    card.classList.remove('hidden');
 }
 
-// init - bind the card's own chrome (✕ close button).
-export function init() {
-    document.getElementById('b-settings-close').addEventListener('click', close);
+export async function open() {
+    if (currentEl) return;
+    const host = document.createElement('div');
+    host.className = 'stack';
+    host.innerHTML = `
+      <section>
+        <h4 class="section-title">外观 · 主题</h4>
+        <div class="btnrow theme-swatches">
+          <button class="btn secondary" data-theme="night-cyan"
+            title="夜空电青">夜空电青</button>
+          <button class="btn secondary" data-theme="amber"
+            title="控台琥珀">控台琥珀</button>
+          <button class="btn secondary" data-theme="magenta"
+            title="品红紫">品红紫</button>
+        </div>
+      </section>
+      <section>
+        <h4 class="section-title">分组命名（1..9）</h4>
+        <p class="hint">选定无人机后 Ctrl+1..9 存入分组；按 1..9 切到该组，0 看全队。</p>
+        <div id="group-editor" class="stack"></div>
+      </section>`;
+    const { el } = modal.openModal({
+        title: '地面站设置',
+        body: host,
+        onClose: onClosed,
+    });
+    currentEl = el;
+    host.querySelectorAll('.theme-swatches button').forEach((b) => {
+        b.addEventListener('click', () => {
+            theme.applyTheme(b.dataset.theme);
+            host.querySelectorAll('.theme-swatches button')
+                .forEach((x) => x.classList.toggle('active', x === b));
+        });
+    });
+    renderGroupEditor(host.querySelector('#group-editor'));
 }

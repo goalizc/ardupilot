@@ -1,16 +1,18 @@
-// widgets/filterbar - filter row: preset dropdown, advanced query
-// input, and the view-mode switcher.  Query/preset results land in the
-// store (matched); the store subscription re-renders the fleet views.
+// widgets/filterbar - toolbar row inside the stage card: preset
+// dropdown + advanced query + selection count.  Query/preset results
+// land in the store (matched).  Owns #selcount rendering (selection
+// count chip) through a store subscription.
 import * as ipc from '../core/ipc.js';
-import { state, actions } from '../core/state.js';
+import { state, actions, subscribe } from '../core/state.js';
 
 const queryEl = () => document.getElementById('query');
 const presetEl = () => document.getElementById('fpreset');
+const selEl = () => document.getElementById('selcount');
 
 async function applyQuery(text) {
     try {
         const ids = await ipc.applyFilter(text);
-        actions.setMatched(ids);        // null = no filter, [] = none matched
+        actions.setMatched(ids);         // null = no filter, [] = none
     } catch (e) {
         queryEl().classList.add('bad');
     }
@@ -43,28 +45,18 @@ function syncPreset() {
     }
 }
 
-function viewButtonActive(name) {
-    document.querySelectorAll('#viewmode button').forEach((b) => {
-        b.classList.toggle('active', b.dataset.vm === name);
-    });
+function renderSelCount() {
+    const n = state.selectedSysids.size;
+    selEl().textContent = n ? `已选 ${n}` : '';
 }
 
-// init - bind the row's own controls.  viewNames lists the registered
-// view modes (placeholders stay disabled in the HTML).
-export function init(viewNames) {
+export function init() {
     queryEl().addEventListener('input', () => queryEl().classList.remove('bad'));
     queryEl().addEventListener('keydown', (e) => {
         if (e.key === 'Enter') applyQuery(queryEl().value);
         if (e.key === 'Escape') clearFilter();
     });
     presetEl().addEventListener('change', syncPreset);
-    document.querySelectorAll('#viewmode button').forEach((btn) => {
-        btn.addEventListener('click', () => {
-            const name = btn.dataset.vm;
-            if (!viewNames.includes(name) || btn.disabled) return;
-            actions.setView(name);
-            viewButtonActive(name);
-        });
-    });
-    viewButtonActive(state.view);
+    subscribe(renderSelCount);
+    renderSelCount();
 }

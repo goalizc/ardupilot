@@ -1,17 +1,21 @@
 <!DOCTYPE html>
-<html lang="zh">
+<html lang="zh" data-theme="night-cyan">
 <head>
 <meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:">
+      content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:; font-src 'self'">
 <title>ShowGCS</title>
-<link rel="stylesheet" href="vendor/pico.min.css">
-<link rel="stylesheet" href="tokens.css">
-<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="styles/base.css">
+<link rel="stylesheet" href="styles/tokens.css">
+<link rel="stylesheet" href="styles/components.css">
+<link rel="stylesheet" href="styles/layout.css">
+<link rel="stylesheet" href="styles/utilities.css">
 </head>
 <body>
 <header id="topbar">
-  <div class="brand">Show<span class="brand-dim">GCS</span></div>
+  <div class="brand">Show<span class="brand-dim">GCS</span>
+    <span class="dot off linkstate" id="linkstate" title="链路状态"></span>
+  </div>
   <div class="readout">
     <div class="read"><span class="dot ok" id="r-online-dot"></span>
       <span class="big mono" id="r-online">0</span><span class="lbl">在线</span></div>
@@ -20,92 +24,53 @@
     <div class="read"><span class="big mono" id="r-linkage">-</span>
       <span class="lbl">心跳龄</span></div>
   </div>
-  <span id="selcount" class="mono selcount"></span>
   <div class="actions">
-    <button id="b-ready" class="btn secondary outline" disabled>就绪报告</button>
-    <button id="b-auth" class="btn secondary outline" disabled>全部授权</button>
+    <button id="b-ready" class="btn secondary" disabled>就绪报告</button>
+    <button id="b-auth" class="btn secondary" disabled>全部授权</button>
     <button id="b-start" class="btn primary" disabled>设起播</button>
     <button id="b-estop" class="btn danger" disabled>急停</button>
-    <button id="b-settings" class="btn secondary outline" title="地面站设置">设置</button>
+    <button id="b-settings" class="btn ghost" title="地面站设置">设置</button>
   </div>
   <div class="links" id="links">未连接</div>
 </header>
 
+<div id="alertbar" class="error" hidden></div>
+
 <main>
-  <section id="filterbar">
-    <select id="fpreset" title="快速过滤（手动输入为高级用法，见输入框示例）">
-      <option value="">快速过滤…</option>
-      <option value="alert:error">异常</option>
-      <option value="alert:warn">告警</option>
-      <option value="stage:performing">表演中</option>
-      <option value="stage:waiting">等待起播</option>
-      <option value="stage:error">出错（stage）</option>
-      <option value="auth:yes">已授权</option>
-      <option value="auth:no">未授权</option>
-      <option value="armed:yes">已解锁</option>
-      <option value="batt:&lt;3.7">电量低</option>
-      <option value="rssi:&lt;40">信号弱</option>
-    </select>
-    <input id="query" type="search"
-      placeholder="高级过滤：stage:error  batt:&lt;3.7  health:gps  group:1 …  （/ 聚焦，Esc 清空）">
-    <div id="viewmode" class="seg" role="group">
-      <button data-vm="points" class="active" aria-label="点阵视图">点阵</button>
-      <button data-vm="timeline" aria-label="时间线视图">时间线</button>
-      <button data-vm="cards" disabled title="占位">卡片</button>
-      <button data-vm="map" disabled title="占位">GPS 平面</button>
-      <button data-vm="3d" disabled title="占位">3D</button>
-    </div>
-  </section>
-
   <div id="content">
-    <article id="stage" class="card">
-      <canvas id="points"></canvas>
-      <div id="emptystate" class="hidden">没有匹配的无人机——换个条件试试</div>
-    </article>
-
-    <article id="detail" class="card side hidden">
-      <div class="card-head"><h3>无人机详情</h3>
-        <div class="head-actions">
-          <button id="b-debug" class="btn secondary outline">调试</button>
-          <button id="b-detail-close" class="ghost" title="关闭 (Esc)">✕</button>
+    <section id="main-col">
+      <article id="stage" class="card">
+        <div id="filterbar">
+          <select id="fpreset" title="快速过滤（手动输入为高级用法）">
+            <option value="">快速过滤…</option>
+            <option value="alert:error">异常</option>
+            <option value="alert:warn">告警</option>
+            <option value="stage:performing">表演中</option>
+            <option value="stage:waiting">等待起播</option>
+            <option value="stage:error">出错（stage）</option>
+            <option value="auth:yes">已授权</option>
+            <option value="auth:no">未授权</option>
+            <option value="armed:yes">已解锁</option>
+            <option value="batt:&lt;3.7">电量低</option>
+            <option value="rssi:&lt;40">信号弱</option>
+          </select>
+          <input id="query" type="search"
+            placeholder="高级过滤：stage:error  batt:&lt;3.7  health:gps  group:1 …（/ 聚焦，Esc 清空）">
+          <span id="selcount" class="mono"></span>
         </div>
-      </div>
-      <div id="detail-body"></div>
-    </article>
+        <canvas id="points"></canvas>
+        <div id="emptystate" class="hidden">没有匹配的无人机——换个条件试试</div>
+      </article>
+    </section>
 
-    <article id="debug" class="card side hidden">
-      <div class="card-head"><h3>单机调试 <span id="debug-target" class="mono dim"></span></h3>
-        <button id="b-debug-close" class="ghost" title="关闭 (Esc)">✕</button>
-      </div>
-      <div id="debug-body"></div>
-    </article>
-
-    <article id="settings" class="card side hidden">
-      <div class="card-head"><h3>地面站设置</h3>
-        <button id="b-settings-close" class="ghost" title="关闭 (Esc)">✕</button>
-      </div>
-      <p class="dim">链路端口由启动参数决定（--ports / --tcp），本页保存分组。</p>
-      <div id="group-editor"></div>
-      <p class="hint">选定无人机后按 Ctrl+1..9 存入对应分组；按 1..9 切到该组，0 看全队。</p>
-    </article>
+    <aside id="log-col">
+      <div class="log-head"><h3>事件流</h3></div>
+      <div id="events"></div>
+    </aside>
   </div>
 </main>
 
-<div id="readiness" class="overlay hidden">
-  <div class="modal card">
-    <div class="card-head"><h3>编队就绪报告</h3>
-      <div class="head-actions">
-        <span id="ready-summary" class="mono dim"></span>
-        <button id="b-ready-sub" class="btn secondary outline" title="近场：向全队订阅遥测流">订阅遥测</button>
-        <button id="b-ready-refresh" class="btn secondary outline">刷新</button>
-        <button id="b-ready-close" class="ghost" title="关闭">✕</button>
-      </div>
-    </div>
-    <div id="ready-table"></div>
-  </div>
-</div>
-
-<footer id="events"></footer>
+<div id="modal-root"></div>
 
 <script src="tokens.js"></script>
 <script type="module" src="app.js"></script>
