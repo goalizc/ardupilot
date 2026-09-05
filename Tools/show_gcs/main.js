@@ -53,6 +53,7 @@ function registerIpc(inst) {
     ipcMain.handle('debug:subscribe', (_e, mode) =>
         A.debugSubscribe(mode));
     ipcMain.handle('fleet:readiness', () => A.readiness());
+    ipcMain.handle('plane:originSet', (_e, origin) => A.planeOriginSet(origin));
     return off;
 }
 

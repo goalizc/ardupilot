@@ -65,6 +65,7 @@ function buildActionMap(A) {
         'debug:run': (a) => A.debugRun(a[0], a[1], a[2]),
         'debug:subscribe': (a) => A.debugSubscribe(a[0]),
         'fleet:readiness': () => A.readiness(),
+        'plane:originSet': (a) => A.planeOriginSet(a[0]),
     };
 }
 

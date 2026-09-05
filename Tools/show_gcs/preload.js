@@ -25,4 +25,7 @@ contextBridge.exposeInMainWorld('gcs', {
     },
     subscribeDebug(mode) { return ipcRenderer.invoke('debug:subscribe', mode); },
     readiness() { return ipcRenderer.invoke('fleet:readiness'); },
+    planeOriginSet(origin) {
+        return ipcRenderer.invoke('plane:originSet', origin);
+    },
 });

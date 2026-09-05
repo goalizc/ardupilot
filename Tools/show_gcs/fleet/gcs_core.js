@@ -15,6 +15,18 @@ const { snapshot, vehicleDetail } = require('../main_snapshot.js');
 
 const SNAPSHOT_MS = 200;
 
+// loadPlaneOrigin - the single show-space origin from display settings.
+function loadPlaneOrigin() {
+    try {
+        const { load } = require('../settings.js');
+        const o = load().display.planeOrigin;
+        return (o && typeof o.lat === 'number' && typeof o.lng === 'number')
+            ? { lat: o.lat, lng: o.lng,
+                orientation: Number(o.orientation) || 0 }
+            : null;
+    } catch (e) { return null; }
+}
+
 function parseArgs(argv) {
     const ports = [];
     const tcpAddrs = [];
@@ -48,6 +60,7 @@ function makeSendForSysid(collector, tcpBySysid) {
 class ShowGcsApp {
     constructor({ ports, tcpAddrs }) {
         this.manager = new FleetManager();
+        this.planeOrigin = loadPlaneOrigin();
         this._events = [];
         this.tcpBySysid = new Map();
         this._pushListeners = new Set();
@@ -114,7 +127,7 @@ class ShowGcsApp {
 
     _pushSnapshot() {
         this.manager.refreshDerived(Date.now());
-        this._broadcast('snapshot', snapshot(this.manager));
+        this._broadcast('snapshot', snapshot(this.manager, this.planeOrigin));
     }
 
     logEvent(sysid, level, text) {
@@ -217,10 +230,26 @@ function actions(inst) {
             const r = fleetReadiness(inst.manager.vehicles());
             return { ...r, ts: Date.now() };
         },
+        // planeOriginSet - store the single show-space origin and push
+        // snapshots carrying plane x/y/heading.
+        planeOriginSet(origin) {
+            const { load, save } = require('../settings.js');
+            const cfg = load();
+            const o = (origin && typeof origin.lat === 'number'
+                && typeof origin.lng === 'number')
+                ? { lat: origin.lat, lng: origin.lng,
+                    orientation: Number(origin.orientation) || 0 }
+                : null;
+            cfg.display = { ...(cfg.display || {}), planeOrigin: o };
+            const ok = save(cfg);
+            inst.planeOrigin = o;
+            inst._pushSnapshot();
+            return { ok, planeOrigin: o };
+        },
     };
 }
 
 module.exports = {
-    SNAPSHOT_MS, parseArgs, ShowGcsApp, actions,
+    SNAPSHOT_MS, parseArgs, ShowGcsApp, actions, loadPlaneOrigin,
     resolveTarget, makeSendForSysid,
 };
