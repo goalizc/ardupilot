@@ -3,7 +3,7 @@
 // the settings IPC) and group naming 1..9.
 import * as ipc from '../core/ipc.js';
 import * as modal from '../components/modal.js';
-import * as theme from '../core/theme.js';
+import * as themeMenu from '../widgets/theme_menu.js';
 import { actions } from '../core/state.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;')
@@ -68,7 +68,7 @@ export async function open() {
     currentEl = el;
     host.querySelectorAll('.theme-swatches button').forEach((b) => {
         b.addEventListener('click', () => {
-            theme.applyTheme(b.dataset.theme);
+            themeMenu.switchTheme(b.dataset.theme);
             host.querySelectorAll('.theme-swatches button')
                 .forEach((x) => x.classList.toggle('active', x === b));
         });

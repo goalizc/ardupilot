@@ -46,6 +46,8 @@ function registerIpc(inst) {
     ipcMain.handle('groups:update', (_e, n, patch) =>
         A.groupsUpdate(n, patch));
     ipcMain.handle('groups:get', (_e, n) => A.groupsGet(n));
+    ipcMain.handle('settings:get', () => A.settingsGet());
+    ipcMain.handle('settings:set', (_e, patch) => A.settingsSet(patch));
     ipcMain.handle('debug:run', (_e, sysid, action, args) =>
         A.debugRun(sysid, action, args));
     ipcMain.handle('debug:subscribe', (_e, mode) =>

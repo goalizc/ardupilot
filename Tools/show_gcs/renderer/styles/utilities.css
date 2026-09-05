@@ -44,3 +44,31 @@
 /* active accent state (settings theme swatches, generic) */
 .btn.active { border-color: var(--accent); color: var(--accent);
               background: var(--bg-raised); }
+
+/* theme picker popover (top bar) */
+.theme-pop {
+    position: fixed; z-index: 70;
+    display: flex; flex-direction: column; gap: 2px;
+    min-width: 150px;
+    background: var(--bg-raised);
+    border: 1px solid var(--line-strong); border-radius: var(--r-sm);
+    box-shadow: var(--shadow-2); padding: 4px;
+}
+.theme-item {
+    display: flex; align-items: center; gap: var(--sp-2);
+    height: 34px; padding: 0 var(--sp-3);
+    border: 0; border-radius: calc(var(--r-sm) - 2px);
+    background: transparent; color: var(--text-dim);
+    font-size: var(--fs-small); text-align: left; cursor: pointer;
+}
+.theme-item:hover { background: var(--bg-panel); color: var(--text); }
+.theme-item.active { color: var(--text); box-shadow: inset 0 0 0 1px
+    var(--accent); }
+.theme-item .swatch {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: var(--sw, var(--accent));
+    box-shadow: 0 0 6px var(--sw, var(--accent));
+}
+/* settings modal theme swatches keep accent active state */
+.theme-swatches .btn.active { border-color: var(--accent);
+    color: var(--accent); }

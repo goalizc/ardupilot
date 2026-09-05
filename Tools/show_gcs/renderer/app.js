@@ -13,6 +13,7 @@ import * as topbar from './widgets/topbar.js';
 import * as filterbar from './widgets/filterbar.js';
 import * as events from './widgets/events.js';
 import * as toast from './widgets/toast.js';
+import * as themeMenu from './widgets/theme_menu.js';
 
 const canvas = document.getElementById('points');
 const ctx = canvas.getContext('2d');
@@ -102,10 +103,15 @@ document.addEventListener('keydown', (e) => {
 ipc.onSnapshot((snap) => actions.setVehicles(snap.vehicles));
 
 // ---- assembly ------------------------------------------------------ //
-theme.applyTheme(theme.resolveThemeName(null));   // index default set in HTML
+theme.applyTheme(theme.resolveThemeName(null));   // index default in HTML
+// restore the persisted theme once settings arrive
+ipc.settingsGet().then((display) => {
+    theme.applyTheme(theme.resolveThemeName(display));
+}).catch(() => {});
 void registeredViews;                              // registry count hook
 filterbar.init();
 events.init();
+themeMenu.init();
 topbar.init();
 subscribe(redraw);
 fitCanvas();

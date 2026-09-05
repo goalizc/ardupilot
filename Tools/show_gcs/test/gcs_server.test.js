@@ -33,6 +33,21 @@ test('serves the renderer and answers actions over HTTP', async () => {
     const j = await r.json();
     assert.ok(j.v && j.v['1'] && Array.isArray(j.v['1'].sysids));
 
+    // display settings round-trip over the API (theme persistence)
+    const set = await fetch(`${base}/api`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'settings:set',
+            args: [{ theme: 'amber' }] }),
+    });
+    assert.strictEqual((await set.json()).v.ok, true);
+    const get = await (await fetch(`${base}/api`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'settings:get', args: [] }),
+    })).json();
+    assert.strictEqual(get.v.theme, 'amber');
+
     // unknown action surfaces an error, not a crash
     const bad = await fetch(`${base}/api`, {
         method: 'POST',

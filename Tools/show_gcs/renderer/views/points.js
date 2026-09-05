@@ -3,9 +3,26 @@
 // Pure layout/hit helpers are exported for unit tests; draw(ctx) reads
 // the shared store (core/state) and tokens (window.gcsTokens) only.
 import { state } from '../core/state.js';
+import { getVar } from '../core/theme.js';
 
 function T() { return window.gcsTokens; }
 
+// cssColor - live token colour from the active theme (falls back to
+// the static tokens.js defaults before any CSS paints).
+function cssColor(name) {
+    return getVar('--' + name) || T().COLORS[name];
+}
+
+// alertColor - live status colour for an alert level (shape double
+// coding lives in tokens.js ALERT).
+export function alertColor(alert) {
+    switch (alert) {
+    case 'warn': return cssColor('warn');
+    case 'error': return cssColor('danger');
+    case 'offline': return cssColor('off');
+    default: return cssColor('ok');
+    }
+}
 export function alertStyle(alert) {
     return T().ALERT[alert] || T().ALERT.offline;
 }
@@ -67,7 +84,7 @@ export function draw(ctx) {
         const x = col * cellW + cellW / 2;
         const y = row * cellH + cellH / 2;
         const st = alertStyle(v.alert);
-        ctx.fillStyle = st.color;
+        ctx.fillStyle = alertColor(v.alert);
         ctx.globalAlpha = 0.9;
         ctx.beginPath();
         if (st.shape === 'diamond') {
@@ -84,7 +101,7 @@ export function draw(ctx) {
         ctx.fill();
         ctx.globalAlpha = 1;
         if (v.sysid === state.selected) {
-            ctx.strokeStyle = T().COLORS.accent;
+            ctx.strokeStyle = cssColor('accent');
             ctx.lineWidth = 2;
             ctx.beginPath();
             ctx.arc(x, y, r + 4, 0, Math.PI * 2);

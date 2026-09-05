@@ -244,6 +244,26 @@ function main() {
             }
             check('settings rename persists to config',
                 settings.load().groups['1'].name === 'waveA');
+            // theme switch from the settings modal: applies + persists
+            await js(win, `document.querySelector(
+                '.theme-swatches button[data-theme="amber"]').click()`);
+            await waitFor(win,
+                `document.documentElement.dataset.theme === 'amber'`, 3000,
+                'theme amber');
+            check('theme switch applies data-theme and accent',
+                await js(win, `(() => {
+                    const a = getComputedStyle(document.documentElement)
+                        .getPropertyValue('--accent').trim();
+                    return a === '#FF9500';
+                })()`));
+            await waitFor(win, `true`, 100);
+            check('theme choice persists to settings',
+                settings.load().display.theme === 'amber');
+            await js(win, `document.querySelector(
+                '.theme-swatches button[data-theme="night-cyan"]').click()`);
+            await waitFor(win,
+                `document.documentElement.dataset.theme === 'night-cyan'`,
+                3000, 'theme back');
             await keydown(win, 'Escape');
             await waitFor(win, `!(${modalOpen})`, 3000, 'settings closes');
             check('Esc closes the settings modal', true);

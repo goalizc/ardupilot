@@ -171,6 +171,17 @@ function actions(inst) {
             const g = load().groups[String(n)];
             return g ? g.sysids : [];
         },
+        // display settings (theme etc; visual v2)
+        settingsGet() {
+            const { load } = require('../settings.js');
+            return load().display;
+        },
+        settingsSet(patch) {
+            const { load, save } = require('../settings.js');
+            const cfg = load();
+            cfg.display = { ...(cfg.display || {}), ...(patch || {}) };
+            return { ok: save(cfg), display: cfg.display };
+        },
         debugRun(sysid, action, args) {
             const { actionToOps } = require('../link/debug_cmds.js');
             const target = resolveTarget(inst.collector, inst.tcpBySysid,

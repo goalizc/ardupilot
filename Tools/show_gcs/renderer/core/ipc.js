@@ -19,6 +19,8 @@ function electronTransport() {
         groupsList: () => gcs().groupsList(),
         groupsUpdate: (n, patch) => gcs().groupsUpdate(n, patch),
         groupsGet: (n) => gcs().groupsGet(n),
+        settingsGet: () => gcs().settingsGet(),
+        settingsSet: (patch) => gcs().settingsSet(patch),
         runCommand: (op) => gcs().runCommand(op),
         runDebug: (sysid, action, args) =>
             gcs().runDebug(sysid, action, args),
@@ -71,6 +73,8 @@ function httpTransport() {
         groupsList: () => call('groups:list', []),
         groupsUpdate: (n, patch) => call('groups:update', [n, patch]),
         groupsGet: (n) => call('groups:get', [n]),
+        settingsGet: () => call('settings:get', []),
+        settingsSet: (patch) => call('settings:set', [patch]),
         runCommand: (op) => call('cmd:run', [op]),
         runDebug: (sysid, action, args) =>
             call('debug:run', [sysid, action, args]),
@@ -97,6 +101,8 @@ export async function groupsUpdate(n, patch) {
     return transport.groupsUpdate(n, patch);
 }
 export async function groupsGet(n) { return transport.groupsGet(n); }
+export async function settingsGet() { return transport.settingsGet(); }
+export async function settingsSet(patch) { return transport.settingsSet(patch); }
 export async function runCommand(op) { return transport.runCommand(op); }
 export async function runDebug(sysid, action, args) {
     return transport.runDebug(sysid, action, args);

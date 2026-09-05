@@ -60,6 +60,8 @@ function buildActionMap(A) {
         'groups:list': () => A.groupsList(),
         'groups:update': (a) => A.groupsUpdate(a[0], a[1]),
         'groups:get': (a) => A.groupsGet(a[0]),
+        'settings:get': () => A.settingsGet(),
+        'settings:set': (a) => A.settingsSet(a[0]),
         'debug:run': (a) => A.debugRun(a[0], a[1], a[2]),
         'debug:subscribe': (a) => A.debugSubscribe(a[0]),
         'fleet:readiness': () => A.readiness(),
