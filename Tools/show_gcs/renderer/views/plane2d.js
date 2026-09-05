@@ -265,20 +265,22 @@ export function draw(ctx, live) {
         ctx.globalAlpha = 1;
         const selected = state.selectedSysids.has(v.sysid)
             || v.sysid === state.selected;
+        // selection marker: a small dot at the dart tail (same colour as
+        // the icon), so selection does not draw a detached ring around
+        // the symbol.  pts[2] is the tail vertex; scale by `size`.
+        const tailX = p.x + pts[2][0] * size;
+        const tailY = p.y + pts[2][1] * size;
         if (selected || (liveSet && liveSet.has(v.sysid))) {
-            ctx.strokeStyle = liveSet && liveSet.has(v.sysid)
-                ? color('accent') : color('accent');
-            ctx.lineWidth = 1.5;
+            ctx.fillStyle = col;               // same colour as the icon
             ctx.beginPath();
-            ctx.arc(p.x, p.y, size * 1.4, 0, Math.PI * 2);
-            ctx.stroke();
+            ctx.arc(tailX, tailY, 2, 0, Math.PI * 2);   // 4px diameter
+            ctx.fill();
         } else if (liveSet && state.selectedSysids.has(v.sysid)) {
             // old member about to be dropped by the marquee -> dimmed
-            ctx.strokeStyle = color('off');
-            ctx.lineWidth = 1;
+            ctx.fillStyle = color('off');
             ctx.beginPath();
-            ctx.arc(p.x, p.y, size * 1.4, 0, Math.PI * 2);
-            ctx.stroke();
+            ctx.arc(tailX, tailY, 2, 0, Math.PI * 2);
+            ctx.fill();
         }
         // sysid directly below the icon (the dart fill colour already
         // encodes status, so there is no separate status dot).
