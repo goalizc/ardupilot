@@ -137,7 +137,8 @@ export function draw(ctx) {
         const p = project(w, h, v.x, v.y);
         if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) continue;
         const st = alertStyle(v.alert);
-        const rad = Math.max(4, Math.min(9, 7 / view.s));
+        // symbol stays a constant screen size under zoom
+        const rad = 7;
         ctx.fillStyle = alertColor(v.alert);
         ctx.globalAlpha = 0.95;
         ctx.beginPath();
