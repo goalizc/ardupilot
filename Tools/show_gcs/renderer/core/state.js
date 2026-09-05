@@ -1,0 +1,66 @@
+// core/state - single renderer-side state store (single-writer,
+// many-reader).  Views and widgets never mutate foreign DOM directly:
+// they read this store, mutate it through the actions below, and
+// re-render from their own subscription.  Emitting on every action is
+// cheap (5Hz snapshots); subscribers decide what to redraw.
+export const state = {
+    vehicles: [],            // latest snapshot vehicles
+    matched: null,           // [sysid] from the main-process filter, or null
+    selected: null,          // sysid of the last-picked vehicle (detail)
+    selectedSysids: new Set(),  // multi-select (Ctrl+click)
+    view: 'points',          // 'points' | 'timeline' (viewMode registry)
+    groups: null,            // {n: {name, sysids}} loaded on settings open
+};
+
+const listeners = new Set();
+
+// subscribe - register a change listener; returns an unsubscribe fn.
+export function subscribe(fn) {
+    listeners.add(fn);
+    return () => listeners.delete(fn);
+}
+
+function changed() {
+    for (const fn of listeners) fn(state);
+}
+
+// ---- actions (the only writers) ---------------------------------- //
+export const actions = {
+    setVehicles(vehicles) {
+        state.vehicles = vehicles || [];
+        changed();
+    },
+    setMatched(ids) {
+        state.matched = ids;          // null = no filter
+        changed();
+    },
+    setView(name) {
+        if (name === state.view) return;
+        state.view = name;
+        changed();
+    },
+    setGroups(groups) {
+        state.groups = groups || null;
+        changed();
+    },
+    // single selection opens the detail card for sysid
+    select(sysid) {
+        state.selected = sysid;
+        state.selectedSysids.clear();
+        changed();
+    },
+    // Ctrl+click toggles a vehicle in the multi-selection
+    toggleMulti(sysid) {
+        if (state.selectedSysids.has(sysid)) {
+            state.selectedSysids.delete(sysid);
+        } else {
+            state.selectedSysids.add(sysid);
+        }
+        changed();
+    },
+    clearSelection() {
+        state.selected = null;
+        state.selectedSysids.clear();
+        changed();
+    },
+};
