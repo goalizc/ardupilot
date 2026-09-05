@@ -4,14 +4,16 @@
 const { mavlink20, MAVLink20Processor } = require('../mavlink.js');
 const P = require('../protocol.js');
 
-// makeHandler(manager, sendFn) -> handler.
+// makeHandler(manager, sendFn, opts) -> handler.
 // sendFn(buf) writes bytes to the vehicle.  ingest(bytes, sysidHint):
 // the transport knows the frame's source sysid (UDP routing), and the
 // generated library does not expose it on message objects, so the hint
-// is passed through per frame.
-function makeHandler(manager, sendFn) {
+// is passed through per frame.  opts.onAck(sysid, result) is called for
+// COMMAND_ACK messages (drives the command bus).
+function makeHandler(manager, sendFn, opts) {
     const mav = new MAVLink20Processor(undefined, 255, 0);
     let sysidHint;
+    const onAck = opts && opts.onAck;
     const send = (msg) => sendFn(Buffer.from(msg.pack(mav)));
     const handler = {
         // commands (all go through MAV_CMD_USER_1, param1 = SUB_CMD)
@@ -48,6 +50,8 @@ function makeHandler(manager, sendFn) {
             manager.onClock(sysid, P.decodeClock(m.data));
         } else if (m.name === 'STATUSTEXT') {
             manager.onText(sysid, m.text.replace(/\0/g, '').trim(), now);
+        } else if (m.name === 'COMMAND_ACK' && onAck) {
+            onAck(sysid, m.result);
         }
     });
     return handler;
