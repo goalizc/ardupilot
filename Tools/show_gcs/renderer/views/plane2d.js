@@ -100,13 +100,18 @@ function applyView(vp) {
 
 let autoFitted = false;   // frame the fleet once on first entering 二维
 
-// fitView - centre and zoom the current fleet into the stage.  Falls back
-// to resetView when there is nothing (yet) to frame.
+// fitView - centre and zoom the current fleet into the stage, sizing the
+// fleet to ~80% of the drawing area so the bbox and every vehicle sit
+// inside the viewport with margin (previously a fixed 40px margin let
+// edge vehicles fall outside).  Falls back to resetView when there is
+// nothing (yet) to frame.
 export function fitView() {
     const list = visible().filter((v) => v.x !== undefined);
     const w = cv().clientWidth || 300;
     const h = cv().clientHeight || 200;
-    const fp = fitViewport(w, h, list, autoFitted ? 40 : 60);
+    // 10% of each dimension = fleet spans 80% of the stage
+    const margin = Math.round(Math.min(w, h) * 0.10);
+    const fp = fitViewport(w, h, list, margin);
     if (fp) applyView(fp);
     else resetView();
     autoFitted = true;
@@ -179,12 +184,18 @@ function visible() {
 }
 
 // grid step: nice world-m spacing targeting ~64 screen px
-function gridStep(s) {
+export function gridStep(s) {
     const target = 64 / s;
     for (const m of [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]) {
         if (m >= target) return m;
     }
     return 5000;
+}
+
+// scaleLabel - "一格 = <step> m" for the viewbar scale readout (how many
+// metres one grid cell spans at the current zoom).
+export function scaleLabel() {
+    return `一格 = ${gridStep(view.s)} m`;
 }
 
 // --- draw --------------------------------------------------------- //
@@ -270,7 +281,7 @@ export function draw(ctx, live) {
         // dart plus a nudge behind it rather than a wrapped ring.  The
         // dot sits along the heading-reverse direction, clear of the
         // silhouette (the tail edge is ~0.31*size behind centre).
-        const gap = size * 0.55;               // behind the tail, outside
+        const gap = size * 0.4;               // behind the tail, outside
         const tailX = p.x - dir.x * gap;
         const tailY = p.y - dir.y * gap;
         if (selected || (liveSet && liveSet.has(v.sysid))) {

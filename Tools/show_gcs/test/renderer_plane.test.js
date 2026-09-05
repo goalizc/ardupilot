@@ -184,3 +184,29 @@ test('rotatePoints spins the nose to a heading direction', async () => {
     const d1 = Math.hypot(north[1][0], north[1][1]);
     assert.ok(Math.abs(d0 - d1) < 1e-9, 'wing distance preserved');
 });
+
+// gridStep / scaleLabel - the viewbar scale readout: the grid cell spans
+// a "nice" number of metres, and the label reports it for the current
+// zoom.
+test('gridStep picks a nice metre spacing for the zoom', async () => {
+    const { gridStep } = await load();
+    // at 1px/m a 64px cell is 64m -> next nice value 100
+    assert.strictEqual(gridStep(1), 100);
+    // at ~6.4px/m a 64px cell is ~10m -> 10
+    assert.strictEqual(gridStep(6.4), 10);
+    // at ~64px/m a cell is ~1m -> 1
+    assert.strictEqual(gridStep(64), 1);
+});
+
+test('scaleLabel reads the current view zoom', async () => {
+    const { scaleLabel, _view } = await load();
+    const v = _view();
+    v.s = 3.2;                     // 64/3.2 = 20 -> step 20m
+    try {
+        const label = scaleLabel();
+        assert.ok(label.includes('20'), label);
+        assert.ok(label.includes('一格'), label);
+    } finally {
+        v.s = 1;
+    }
+});

@@ -130,12 +130,21 @@ function renderFrame() {
         : vm.draw(live);
     emptyState.classList.toggle('hidden', n > 0);
     if (gesture && gesture.active) drawMarquee(gesture);
+    refreshScaleLabel();
 }
 
 function queueFrame() {
     if (rafPending) return;
     rafPending = true;
     requestAnimationFrame(() => { rafPending = false; renderFrame(); });
+}
+
+// scaleLabelEl - the viewbar scale readout (populated by buildViewBar).
+let scaleLabelEl = null;
+function refreshScaleLabel() {
+    if (scaleLabelEl && plane2d.scaleLabel) {
+        scaleLabelEl.textContent = plane2d.scaleLabel();
+    }
 }
 
 canvas.addEventListener('mousedown', (e) => {
@@ -237,12 +246,14 @@ function buildViewBar() {
     const bar = document.createElement('div');
     bar.className = 'viewbar';
     bar.innerHTML =
-        `<button data-zb="-1" title="缩小">−</button>
-         <button data-zb="1" title="放大">＋</button>
+        `<button data-zb="-1" title="缩小">缩小</button>
+         <button data-zb="1" title="放大">放大</button>
          <span class="vsep"></span>
-         <button data-act="fit" title="框住编队">适配</button>
-         <button data-act="reset" title="回到原点并复位">⤾</button>
-         <button data-act="align" title="对齐舞步朝向">对齐</button>`;
+         <button data-act="fit" title="框住全部无人机">框住编队</button>
+         <button data-act="reset" title="回到原点并复位">复位</button>
+         <button data-act="align" title="对齐舞步朝向">对齐</button>
+         <span class="vsep"></span>
+         <span class="viewbar-scale" data-scale>一格 = -- m</span>`;
     bar.addEventListener('click', (e) => {
         const zb = e.target.dataset.zb;
         if (zb) { plane2d.zoomBy(zb === '1' ? 1.25 : 0.8); return; }
@@ -251,12 +262,16 @@ function buildViewBar() {
         else if (act === 'reset') plane2d.resetView();
         else if (act === 'align') plane2d.alignShow();
     });
+    scaleLabelEl = bar.querySelector('[data-scale]');
+    refreshScaleLabel();
     const stage = document.getElementById('stage');
     stage.appendChild(bar);
-    // sit below the toolbar row, above the canvas
+    // sit below the toolbar row, above the canvas.  Use the same -sp-3
+    // (12px) gap as the right edge so the bar does not drift: the filter
+    // bar's own bottom padding sets the offset, plus one sp-3.
     const place = () => {
         const fb = document.getElementById('filterbar');
-        bar.style.top = `${(fb ? fb.offsetHeight : 52) + 6}px`;
+        bar.style.top = `${(fb ? fb.offsetHeight : 52) + 12}px`;
     };
     place();
     window.addEventListener('resize', place);
