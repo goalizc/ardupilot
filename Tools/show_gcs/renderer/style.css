@@ -102,3 +102,26 @@ body {
   padding: 0 var(--sp-3); font-size: var(--fs-body);
 }
 #fpreset option { background: var(--panel); }
+
+#settings { position: absolute; right: 0; top: 0; bottom: 0; width: 340px;
+  background: var(--panel); border-left: 1px solid var(--line);
+  padding: var(--sp-4); overflow-y: auto; }
+#settings h3 { margin-bottom: var(--sp-3); }
+#settings .dim, #settings .hint { color: var(--text-dim);
+  font-size: var(--fs-small); margin: var(--sp-2) 0; }
+#group-editor .grow { display: flex; align-items: center; gap: var(--sp-2);
+  margin: var(--sp-1) 0; }
+#group-editor input { flex: 1; background: var(--panel-raised);
+  color: var(--text); border: 1px solid var(--line);
+  border-radius: var(--r-sm); min-height: 30px; padding: 0 var(--sp-2);
+  font-family: var(--font-mono); }
+#group-editor .gcount { color: var(--text-dim); font-family: var(--font-mono);
+  font-size: var(--fs-small); width: 70px; text-align: right; }
+
+.selcount { color: var(--accent); font-size: var(--fs-read); }
+#toast { position: fixed; bottom: 140px; left: 50%; transform: translateX(-50%);
+  background: var(--panel-raised); border: 1px solid var(--line);
+  border-radius: var(--r-sm); padding: var(--sp-2) var(--sp-4);
+  opacity: 0; transition: opacity var(--t-med); pointer-events: none;
+  font-size: var(--fs-body); }
+#toast.show { opacity: 1; }

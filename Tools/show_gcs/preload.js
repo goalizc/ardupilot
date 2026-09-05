@@ -15,4 +15,7 @@ contextBridge.exposeInMainWorld('gcs', {
     applyFilter(query) {
         return ipcRenderer.invoke('filter:apply', query);
     },
+    groupsList() { return ipcRenderer.invoke('groups:list'); },
+    groupsUpdate(n, patch) { return ipcRenderer.invoke('groups:update', n, patch); },
+    groupsGet(n) { return ipcRenderer.invoke('groups:get', n); },
 });

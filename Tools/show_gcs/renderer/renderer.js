@@ -8,8 +8,10 @@ const T = window.gcsTokens;
 const state = {
     vehicles: [],          // latest snapshot vehicles
     matched: null,         // [sysid] from the main-process filter, or null
-    selected: null,        // sysid shown in the detail panel
+    selected: null,        // sysid shown in the detail panel (last picked)
+    selectedSysids: new Set(),   // multi-select (Ctrl+click)
     view: 'points',        // 'points' | 'timeline' (viewMode registry)
+    groups: null,          // {n: {name, sysids}} loaded from settings
 };
 
 // viewMode registry (spec 5.1): add card/GPS/3D renderers here later.
@@ -208,32 +210,50 @@ presetEl.addEventListener('change', () => {
     }
 });
 
-canvas.addEventListener('click', (e) => {
-    // hit-test the nearest point (grid layout is deterministic)
+function vehicleAtPoint(e) {
     const w = canvas.clientWidth;
     const h = canvas.clientHeight;
     const n = state.matched ? state.matched.length
         : state.vehicles.length;
-    if (!n) return;
+    if (!n) return null;
     const cols = Math.ceil(Math.sqrt(n * (w / h)));
     const rows = Math.ceil(n / cols);
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
-    const cellW = w / cols;
-    const cellH = h / rows;
-    const col = Math.floor(mx / cellW);
-    const row = Math.floor(my / cellH);
+    const col = Math.floor(mx / cellW(w, cols));
+    const row = Math.floor(my / cellH(h, rows));
     const idx = row * cols + col;
     const list = state.matched ? state.vehicles.filter((v) =>
         state.matched.includes(v.sysid)) : state.vehicles;
-    if (idx >= 0 && idx < list.length) {
-        selectVehicle(list[idx].sysid);
+    return (idx >= 0 && idx < list.length) ? list[idx].sysid : null;
+}
+function cellW(w, cols) { return w / cols; }
+function cellH(h, rows) { return h / rows; }
+
+canvas.addEventListener('click', (e) => {
+    const sysid = vehicleAtPoint(e);
+    if (sysid === null) return;
+    if (e.ctrlKey || e.metaKey) {
+        if (state.selectedSysids.has(sysid)) state.selectedSysids.delete(sysid);
+        else state.selectedSysids.add(sysid);
+        updateSelectionLabel();
+        drawPoints();
+    } else {
+        selectVehicle(sysid);
     }
 });
 
+function updateSelectionLabel() {
+    const n = state.selectedSysids.size;
+    document.getElementById('selcount').textContent =
+        n ? `已选 ${n}` : '';
+}
+
 async function selectVehicle(sysid) {
     state.selected = sysid;
+    state.selectedSysids.clear();
+    updateSelectionLabel();
     const d = await gcs.detail(sysid);
     if (d) {
         detailEl.classList.remove('hidden');
@@ -263,12 +283,60 @@ async function selectVehicle(sysid) {
     drawPoints();
 }
 
+function showToast(msg) {
+    let el = document.getElementById('toast');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'toast';
+        document.body.appendChild(el);
+    }
+    el.textContent = msg;
+    el.classList.add('show');
+    clearTimeout(el._t);
+    el._t = setTimeout(() => el.classList.remove('show'), 2500);
+}
+
+async function groupMembers(n) {
+    const g = await gcs.groupsGet(n);
+    return g || [];
+}
+
 document.addEventListener('keydown', (e) => {
-    if (e.key === '/') { e.preventDefault(); queryEl.focus(); }
+    if (e.key === '/') { e.preventDefault(); queryEl.focus(); return; }
     if (e.key === 'Escape') {
         state.selected = null;
+        state.selectedSysids.clear();
+        updateSelectionLabel();
         detailEl.classList.add('hidden');
-        drawPoints();
+        redraw();
+        return;
+    }
+    if (!e.ctrlKey && /^[0-9]$/.test(e.key)) {
+        // plain digit: switch the view to that group (0 = all)
+        const n = Number(e.key);
+        if (n === 0) {
+            state.matched = null;
+            queryEl.value = '';
+        } else {
+            groupMembers(n).then((ids) => {
+                state.matched = ids.length ? ids : [];
+                queryEl.value = ids.length ? `group:${n}` : '';
+                redraw();
+            });
+        }
+        redraw();
+        return;
+    }
+    if (e.ctrlKey && /^[1-9]$/.test(e.key)) {
+        e.preventDefault();
+        const n = Number(e.key);
+        const sysids = [...state.selectedSysids];
+        gcs.groupsUpdate(n, { sysids }).then((r) => {
+            const g = state.groups ? state.groups[String(n)] : null;
+            showToast(`已存入组 ${n}${g && g.name !== `组 ${n}`
+                ? '（' + g.name + '）' : ''}：${sysids.length} 架`);
+        });
+        return;
     }
 });
 
@@ -278,6 +346,33 @@ document.getElementById('b-estop').addEventListener('click', () => {
     const sysids = state.vehicles.map((v) => v.sysid);
     gcs.runCommand({ targets: sysids, kind: 'estop', args: { modeNum: 9 } });
 });
+
+// settings panel: group naming
+async function openSettings() {
+    const panel = document.getElementById('settings');
+    panel.classList.toggle('hidden');
+    if (panel.classList.contains('hidden')) return;
+    state.groups = await gcs.groupsList();
+    const box = document.getElementById('group-editor');
+    box.innerHTML = '';
+    for (let i = 1; i <= 9; i++) {
+        const g = state.groups[String(i)];
+        const row = document.createElement('div');
+        row.className = 'grow';
+        row.innerHTML =
+            `<span class="mono">${i}</span>` +
+            `<input data-g="${i}" value="${(g.name || '').replace(/"/g, '&quot;')}">` +
+            `<span class="gcount">${(g.sysids || []).length} 架</span>`;
+        box.appendChild(row);
+    }
+    box.querySelectorAll('input').forEach((inp) => {
+        inp.addEventListener('change', () => {
+            const n = Number(inp.dataset.g);
+            gcs.groupsUpdate(n, { name: inp.value });
+        });
+    });
+}
+document.getElementById('b-settings').addEventListener('click', openSettings);
 
 // viewMode switching
 document.querySelectorAll('#viewmode button').forEach((btn) => {

@@ -148,6 +148,20 @@ app.whenReady().then(() => {
         if (!trimmed) return null;
         return matchAll(appInst.manager.vehicles(), parseQuery(trimmed));
     });
+    const { load: loadSettings, save: saveSettings } = require('./settings.js');
+    ipcMain.handle('groups:list', () => loadSettings().groups);
+    ipcMain.handle('groups:update', (_e, n, patch) => {
+        const cfg = loadSettings();
+        const g = cfg.groups[String(n)];
+        if (!g) return { ok: false };
+        if (patch.name !== undefined) g.name = patch.name;
+        if (patch.sysids !== undefined) g.sysids = patch.sysids;
+        return { ok: saveSettings(cfg) };
+    });
+    ipcMain.handle('groups:get', (_e, n) => {
+        const g = loadSettings().groups[String(n)];
+        return g ? g.sysids : [];
+    });
     app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
