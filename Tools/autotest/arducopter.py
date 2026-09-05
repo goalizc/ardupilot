@@ -7465,6 +7465,41 @@ class AutoTestCopter(vehicle_test_suite.TestSuite):
             "DISARM_DELAY": 10,
         }, add_to_context=False)
 
+        # 6. periodic status reporting: with SHOW_STATUS_HZ > 0 the
+        #    vehicle pushes DATA16 STATUS on its own while in SHOW mode,
+        #    without any STATUS_REQUEST from the GCS.  A valid start time
+        #    is required for the waiting stage (else it errors out), and
+        #    the vehicle must re-enter mode 31 (step 5 left it in the
+        #    SHOW LANDED stage, so a no-op mode change would not restart
+        #    the state machine).
+        self.set_parameters({"SHOW_STATUS_HZ": 1.0})
+        flags = status_flags_after(10, p2=now_tow + 120, p3=1)
+        if (flags & 0x04) == 0:
+            raise NotAchievedException("Re-authorization failed before periodic test")
+        self.change_mode(0)
+        self.delay_sim_time(1, reason="mode switch to settle")
+        self.change_mode(31)
+        self.wait_statustext("Show stage: waiting", timeout=20)
+        self.context_push()
+        self.context_collect('DATA16')
+        tstart = self.get_sim_time()
+        got_flags = None
+        while self.get_sim_time_cached() < tstart + 6:
+            m = self.mav.recv_match(type='DATA16', blocking=True, timeout=1)
+            if m is not None and len(m.data) >= 2 and m.data[0] == 7:
+                got_flags = m.data[1]
+                break
+        self.context_pop()
+        if got_flags is None:
+            raise NotAchievedException("Did not receive periodic DATA16 STATUS")
+        if (got_flags & 0x01) == 0:
+            raise NotAchievedException("Periodic STATUS flags missing loaded bit")
+        self.change_mode(0)
+        self.delay_sim_time(1, reason="leave SHOW mode")
+        # restore the start time written by the START_CONFIG command above
+        # (add_to_context=False so the pop does not flip it back)
+        self.set_parameters({"SHOW_START_TIME": -1}, add_to_context=False)
+
     def test_show_light(self):
         '''P4: the overall-colour light track is played on the show clock
         and reported via statustext for SITL verification'''
