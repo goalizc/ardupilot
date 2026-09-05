@@ -231,8 +231,9 @@ export function draw(ctx, live) {
     }
     ctx.stroke();
 
-    // origin marker: small cross + north tick, with the 「原点」 label set
-    // away from any vehicle so it never sits on a symbol.
+    // origin marker: a small cross with the 「原点」 label set away from
+    // any vehicle so it never sits on a symbol.  (The north direction is
+    // shown by the fixed compass in the corner, not here.)
     const o = project(w, h, 0, 0);
     ctx.strokeStyle = color('text-faint');
     ctx.lineWidth = 1.2;
@@ -240,10 +241,6 @@ export function draw(ctx, live) {
     ctx.moveTo(o.x - 7, o.y); ctx.lineTo(o.x + 7, o.y);
     ctx.moveTo(o.x, o.y - 7); ctx.lineTo(o.x, o.y + 7);
     ctx.stroke();
-    const ntip = project(w, h, 0, -24);
-    drawArrow(ctx, o.x, o.y, ntip.x, ntip.y, color('accent'));
-    // place the label to the right-top (away from a vehicle at origin),
-    // shrinking the leader gap while the cross stays small.
     ctx.fillStyle = color('text-faint');
     ctx.font = `11px ${mono()}`;
     ctx.fillText('原点', o.x + 10, o.y + 14);
@@ -320,8 +317,38 @@ export function draw(ctx, live) {
         ctx.fillText(`1px ≈ ${(1 / view.s).toFixed(2)} m · 旋转 ${Math.round(view.phi)}°`,
             8, h - 8);
     }
+    // fixed compass in the top-left corner: always true north, so the
+    // show-frame orientation stays readable when the user spins the view
+    // (the needle follows headingDir(0, view.phi)).
+    drawCompass(ctx, 28, 30, view.phi);
     ctx.restore();
     return list.length;
+}
+
+// drawCompass - a small fixed compass rose in a corner.  The needle
+// always points true north on screen: at phi=0 north is up, and rotating
+// the view by phi turns the needle by the same amount (headingDir(0, phi)
+// gives the screen direction of world north).  A faint ring and "N" label
+// make it read as a fixed bearing indicator, not tied to the origin.
+function drawCompass(ctx, x, y, phi) {
+    const nd = headingDir(0, phi);          // screen dir of world north
+    const r = 11;
+    // outer ring
+    ctx.strokeStyle = color('line-strong');
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    // north needle
+    const tip = { x: x + nd.x * (r - 1), y: y + nd.y * (r - 1) };
+    const base = { x: x - nd.x * (r - 1), y: y - nd.y * (r - 1) };
+    drawArrow(ctx, base.x, base.y, tip.x, tip.y, color('accent'));
+    // "N" label beyond the ring on the north side
+    const lx = x + nd.x * (r + 8);
+    const ly = y + nd.y * (r + 8);
+    ctx.fillStyle = color('text-dim');
+    ctx.font = `10px ${mono()}`;
+    ctx.fillText('N', lx, ly + 3);
 }
 
 function drawArrow(ctx, x0, y0, x1, y1, fill) {
