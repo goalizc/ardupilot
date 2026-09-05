@@ -37,6 +37,8 @@ class UdpCollector {
                         : null,
                 };
                 this._sources.set(sysid, src);
+                this.manager.setVehicleLink(sysid, {
+                    type: 'udp', address: rinfo.address, port: rinfo.port });
             }
             src.lastSeen = Date.now();
             if (src.handler) src.handler.ingest(msg, sysid);

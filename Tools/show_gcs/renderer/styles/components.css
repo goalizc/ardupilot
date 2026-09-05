@@ -340,9 +340,9 @@ tbody tr:last-child td { border-bottom: 0; }
     border: 1px solid color-mix(in srgb, var(--text-faint) 40%, transparent); }
 
 .health-grid { display: grid; grid-template-columns: repeat(auto-fill,
-    minmax(150px, 1fr)); gap: 6px; }
-.health-item { display: flex; align-items: center; gap: 8px;
-    height: 32px; padding: 0 10px; border-radius: var(--r-sm);
+    minmax(132px, 1fr)); gap: 4px; }
+.health-item { display: flex; align-items: center; gap: 6px;
+    height: 28px; padding: 0 8px; border-radius: var(--r-sm);
     background: var(--bg-raised); border: 1px solid var(--line); }
 .health-item.ok   { color: var(--ok); }
 .health-item.warn { color: var(--warn); }

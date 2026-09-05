@@ -45,6 +45,7 @@ function vehicleDetail(v) {
         connected: v.connected, linkAgeMs: v.linkAgeMs, alert: v.alert,
         status: v.status, clock: v.clock, telemetry: v.telemetry,
         lastStatustext: v.lastStatustext,
+        link: v.link || null,
     };
 }
 

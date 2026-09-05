@@ -125,7 +125,15 @@ export function renderInto(host, d) {
     const cells = [];
     const f = (k, v, mono = true) =>
         `<span class="k">${k}</span><span class="v${mono ? ' mono' : ''}">${v}</span>`;
-    cells.push(f('armed', d.armed ? '已解锁' : '已上锁'));
+    // connection / network info (from the transport link)
+    const lk = d.link;
+    if (lk) {
+        const typeText = { udp: 'UDP', tcp: 'TCP' }[lk.type] || lk.type;
+        cells.push(f('连接方式', typeText));
+        cells.push(f('IP 地址', lk.address || '-'));
+        cells.push(f('端口', lk.port ?? '-'));
+    }
+    cells.push(f('解锁', d.armed ? '已解锁' : '已上锁'));
     cells.push(f('模式', d.mode ?? '-'));
     cells.push(f('心跳龄', `${(d.linkAgeMs / 1000).toFixed(1)} s`));
     if (d.status) {
@@ -135,12 +143,12 @@ export function renderInto(host, d) {
         cells.push(f('时长', `${(d.status.durationMs / 1000).toFixed(0)} s`));
     }
     if (d.telemetry) {
-        cells.push(f('roll / pitch', `${fmt(t.roll)} / ${fmt(t.pitch)}°`));
+        cells.push(f('横滚 / 俯仰', `${fmt(t.roll)} / ${fmt(t.pitch)}°`));
         cells.push(f('电池', `${fmt(t.battVolt)} V · ${t.battPct ?? '-'} %`));
     }
     if (d.lastStatustext) cells.push(f('最后消息', esc(d.lastStatustext), false));
     if (d.clock) {
-        cells.push(f('CLOCK', `gps ${d.clock.gpsEpochUs} · int ${d.clock.internalUs}`));
+        cells.push(f('时钟', `GPS ${d.clock.gpsEpochUs} · 内部 ${d.clock.internalUs}`));
     }
     if (d.lastParam) {
         cells.push(f('最近参数',

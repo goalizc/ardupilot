@@ -90,3 +90,18 @@ test('statustext keywords raise warn', () => {
     fm.refreshDerived(1000);
     assert.strictEqual(fm.vehicle(1).alert, 'warn');
 });
+
+test('setVehicleLink records transport info and touches the vehicle', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 'a1');
+    fm.setVehicleLink(1, { type: 'udp', address: '127.0.0.1', port: 48196 });
+    assert.deepStrictEqual(fm.vehicle(1).link,
+        { type: 'udp', address: '127.0.0.1', port: 48196 });
+    assert.deepStrictEqual([...fm.refreshDerived(1000)], [1]);
+});
+
+test('setVehicleLink is a no-op for an unknown sysid', () => {
+    const fm = new FleetManager();
+    fm.setVehicleLink(99, { type: 'tcp', address: 'x', port: 1 });
+    assert.strictEqual(fm.vehicle(99), undefined);
+});
