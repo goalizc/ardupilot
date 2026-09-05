@@ -50,7 +50,10 @@ function drawPoints() {
     const rows = Math.ceil(n / cols);
     const cellW = w / cols;
     const cellH = h / rows;
-    const r = Math.min(cellW, cellH) * 0.28;
+    // point size scales with the grid but never becomes a blob on a
+    // sparse field (cap at 7 css px, min 3)
+    const r = Math.max(3, Math.min(cellW, cellH) * 0.28, 0) < 7
+        ? Math.max(3, Math.min(cellW, cellH) * 0.28) : 7;
     list.forEach((v, i) => {
         const col = i % cols;
         const row = Math.floor(i / cols);
@@ -58,6 +61,7 @@ function drawPoints() {
         const y = row * cellH + cellH / 2;
         const st = alertStyle(v.alert);
         ctx.fillStyle = st.color;
+        ctx.globalAlpha = 0.9;
         ctx.beginPath();
         if (st.shape === 'diamond') {
             ctx.moveTo(x, y - r * 1.4);
@@ -71,6 +75,7 @@ function drawPoints() {
             ctx.arc(x, y, r, 0, Math.PI * 2);
         }
         ctx.fill();
+        ctx.globalAlpha = 1;
         if (v.sysid === state.selected) {
             ctx.strokeStyle = T.COLORS.accent;
             ctx.lineWidth = 2;
@@ -132,15 +137,31 @@ gcs.onSnapshot((snap) => {
 gcs.onEvent(pushEvent);
 
 queryEl.addEventListener('input', () => queryEl.classList.remove('bad'));
+function applyQuery(text) {
+    gcs.applyFilter(text).then((ids) => {
+        state.matched = ids;              // null = no filter
+        drawPoints();
+    }).catch(() => queryEl.classList.add('bad'));
+}
+
 queryEl.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') {
-        gcs.applyFilter(queryEl.value).then((ids) => {
-            state.matched = ids;          // null = no filter
-            drawPoints();
-        }).catch(() => queryEl.classList.add('bad'));
-    }
+    if (e.key === 'Enter') applyQuery(queryEl.value);
     if (e.key === 'Escape') {
         queryEl.value = ''; state.matched = null; drawPoints();
+    }
+});
+
+// preset dropdown: one-click common filters; typing stays available as
+// the advanced form (query keeps showing the active token text)
+const presetEl = document.getElementById('fpreset');
+presetEl.addEventListener('change', () => {
+    if (presetEl.value) {
+        queryEl.value = presetEl.value;
+        applyQuery(queryEl.value);
+    } else {
+        queryEl.value = '';
+        state.matched = null;
+        drawPoints();
     }
 });
 
