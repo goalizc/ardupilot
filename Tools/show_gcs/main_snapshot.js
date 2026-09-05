@@ -13,6 +13,7 @@ function snapshot(fleet) {
             linkAgeMs: v.linkAgeMs,
             alert: v.alert,
             stage: v.status ? v.status.stageName : 'off',
+            durationMs: v.status ? v.status.durationMs : 0,
         });
     }
     return { ts: Date.now(), vehicles };

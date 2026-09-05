@@ -15,7 +15,7 @@ test('snapshot keeps only UI fields', () => {
     const v = s.vehicles[0];
     assert.deepStrictEqual(
         Object.keys(v).sort(),
-        ['alert', 'armed', 'label', 'linkAgeMs', 'mode', 'stage', 'sysid']);
+        ['alert', 'armed', 'durationMs', 'label', 'linkAgeMs', 'mode', 'stage', 'sysid']);
     assert.strictEqual(v.stage, 'performing');
     assert.strictEqual(v.armed, true);
 });

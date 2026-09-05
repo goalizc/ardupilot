@@ -9,6 +9,13 @@ const state = {
     vehicles: [],          // latest snapshot vehicles
     matched: null,         // [sysid] from the main-process filter, or null
     selected: null,        // sysid shown in the detail panel
+    view: 'points',        // 'points' | 'timeline' (viewMode registry)
+};
+
+// viewMode registry (spec 5.1): add card/GPS/3D renderers here later.
+const viewModes = {
+    points: { label: '点阵', draw: drawPoints },
+    timeline: { label: '时间线', draw: drawTimeline },
 };
 
 const canvas = document.getElementById('points');
@@ -31,6 +38,37 @@ window.addEventListener('resize', resize);
 function alertStyle(alert) {
     const a = T.ALERT[alert] || T.ALERT.offline;
     return a;
+}
+
+function drawTimeline() {
+    const w = canvas.clientWidth || 300;
+    const h = canvas.clientHeight || 200;
+    ctx.clearRect(0, 0, w, h);
+    const list = state.vehicles;
+    if (list.length === 0) {
+        document.getElementById('emptystate').classList.remove('hidden');
+        return;
+    }
+    document.getElementById('emptystate').classList.add('hidden');
+    const rowH = Math.max(22, h / list.length);
+    const maxDur = Math.max(1000, ...list.map((v) =>
+        (v.durationMs || 60000)));
+    const x0 = 90;                       // label gutter
+    const barW = w - x0 - 10;
+    ctx.font = '11px monospace';
+    list.forEach((v, i) => {
+        const y = i * rowH + rowH / 2;
+        ctx.fillStyle = T.COLORS.textDim;
+        ctx.fillText(v.label, 4, y + 4);
+        const st = alertStyle(v.alert);
+        ctx.fillStyle = st.color;
+        const dur = v.durationMs || 60000;
+        const bw = Math.max(4, barW * (dur / maxDur));
+        ctx.fillRect(x0, y - 6, bw, 12);
+        ctx.fillStyle = T.COLORS.text;
+        ctx.font = '11px ' + T.FONT_MONO;
+        ctx.fillText(v.stage, x0 + bw + 6, y + 4);
+    });
 }
 
 function drawPoints() {
@@ -87,6 +125,11 @@ function drawPoints() {
 }
 
 // ---- top bar ------------------------------------------------------
+// top-level redraw dispatcher for the active viewMode
+function redraw() {
+    if (viewModes[state.view]) viewModes[state.view].draw();
+}
+
 function updateReadouts(snap) {
     const counts = { online: 0, warn: 0, error: 0 };
     let maxAge = 0;
@@ -131,7 +174,7 @@ function pushEvent(ev) {
 gcs.onSnapshot((snap) => {
     state.vehicles = snap.vehicles;
     updateReadouts(snap);
-    drawPoints();
+    redraw();
 });
 
 gcs.onEvent(pushEvent);
@@ -140,14 +183,14 @@ queryEl.addEventListener('input', () => queryEl.classList.remove('bad'));
 function applyQuery(text) {
     gcs.applyFilter(text).then((ids) => {
         state.matched = ids;              // null = no filter
-        drawPoints();
+        redraw();
     }).catch(() => queryEl.classList.add('bad'));
 }
 
 queryEl.addEventListener('keydown', (e) => {
     if (e.key === 'Enter') applyQuery(queryEl.value);
     if (e.key === 'Escape') {
-        queryEl.value = ''; state.matched = null; drawPoints();
+        queryEl.value = ''; state.matched = null; redraw();
     }
 });
 
@@ -161,7 +204,7 @@ presetEl.addEventListener('change', () => {
     } else {
         queryEl.value = '';
         state.matched = null;
-        drawPoints();
+        redraw();
     }
 });
 
@@ -198,7 +241,19 @@ async function selectVehicle(sysid) {
             `<h3>${d.label} <span class="mono">sys${d.sysid}</span></h3>` +
             `<p>stage: <b>${d.status ? d.status.stageName : '-'}</b> · ` +
             `armed: ${d.armed} · alert: ${d.alert}</p>` +
+            (d.status
+                ? `<p class="mono">loaded ${d.status.loaded} · ` +
+                  `授权 ${d.status.authorized} · 起播已设 ${d.status.startSet}` +
+                  ` · duration ${(d.status.durationMs / 1000).toFixed(0)}s</p>` : '') +
             `<p class="mono">心跳龄 ${(d.linkAgeMs / 1000).toFixed(1)}s</p>` +
+            (d.telemetry
+                ? `<p class="mono">batt ${d.telemetry.battVolt !== undefined
+                    ? d.telemetry.battVolt.toFixed(2) + 'V' : '-'} · ` +
+                  `rssi ${d.telemetry.rssi ?? '-'}` +
+                  (d.telemetry.health
+                    ? ` · health ${Object.entries(d.telemetry.health)
+                        .filter(([, ok]) => !ok).map(([k]) => k).join(',')
+                        || 'ok'}` : '') + `</p>` : '') +
             (d.lastStatustext
                 ? `<p class="mono">${d.lastStatustext}</p>` : '') +
             (d.clock
@@ -222,6 +277,18 @@ document.getElementById('b-estop').addEventListener('click', () => {
     // TODO(interaction): danger confirm dialog with escape (B8b)
     const sysids = state.vehicles.map((v) => v.sysid);
     gcs.runCommand({ targets: sysids, kind: 'estop', args: { modeNum: 9 } });
+});
+
+// viewMode switching
+document.querySelectorAll('#viewmode button').forEach((btn) => {
+    btn.addEventListener('click', () => {
+        const name = btn.dataset.vm;
+        if (!viewModes[name] || btn.disabled) return;
+        state.view = name;
+        document.querySelectorAll('#viewmode button')
+            .forEach((b) => b.classList.toggle('active', b === btn));
+        redraw();
+    });
 });
 
 resize();
