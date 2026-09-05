@@ -351,3 +351,18 @@ tbody tr:last-child td { border-bottom: 0; }
 .health-item .hname { font-size: var(--fs-note); }
 .health-item .hval { margin-left: auto; font-size: var(--fs-small);
     opacity: 0.9; }
+
+/* plane view floating bar (zoom/rotate/align) */
+.viewbar { position: absolute; top: var(--sp-3); right: var(--sp-3);
+    z-index: 5; display: flex; align-items: center; gap: 2px;
+    padding: 3px; border-radius: var(--r-sm);
+    background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
+    border: 1px solid var(--line-strong);
+    box-shadow: var(--shadow-1); }
+.viewbar button { height: 26px; min-width: 26px; padding: 0 8px;
+    border: 0; border-radius: calc(var(--r-sm) - 2px);
+    background: transparent; color: var(--text-dim);
+    font-size: var(--fs-read); cursor: pointer; }
+.viewbar button:hover { background: var(--bg-raised); color: var(--text); }
+.viewbar .vsep { width: 1px; height: 16px; background: var(--line-strong);
+    margin: 0 2px; }

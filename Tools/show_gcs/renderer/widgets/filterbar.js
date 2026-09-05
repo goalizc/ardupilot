@@ -63,6 +63,28 @@ function renderSelCount() {
     selEl().textContent = n ? `已选 ${n}` : '';
 }
 
+// addViewSwitcher - show the view-mode segmented switcher once more
+// than one view is registered.
+export function addViewSwitcher(views) {
+    if (!views || views.length < 2) return;
+    const seg = document.createElement('div');
+    seg.className = 'seg';
+    for (const v of views) {
+        const b = document.createElement('button');
+        b.dataset.view = v.name;
+        b.textContent = v.label;
+        b.classList.toggle('active', state.view === v.name);
+        b.addEventListener('click', () => actions.setView(v.name));
+        seg.appendChild(b);
+    }
+    const bar = document.getElementById('filterbar');
+    bar.appendChild(seg);
+    subscribe(() => {
+        seg.querySelectorAll('button').forEach((b) =>
+            b.classList.toggle('active', state.view === b.dataset.view));
+    });
+}
+
 export function init() {
     queryEl().addEventListener('input', () => queryEl().classList.remove('bad'));
     queryEl().addEventListener('keydown', (e) => {

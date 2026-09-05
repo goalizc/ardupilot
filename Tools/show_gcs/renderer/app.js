@@ -7,6 +7,7 @@ import * as ipc from './core/ipc.js';
 import { state, actions, subscribe } from './core/state.js';
 import * as theme from './core/theme.js';
 import * as pointsView from './views/points.js';
+import * as plane2d from './views/plane2d.js';
 import * as vehicle from './panels/vehicle.js';
 import * as modal from './components/modal.js';
 import * as topbar from './widgets/topbar.js';
@@ -26,6 +27,11 @@ const viewModes = {
         label: '点阵',
         draw: () => pointsView.draw(ctx),
         hit: (x, y) => pointsView.hit(x, y),
+    },
+    plane2d: {
+        label: '二维',
+        draw: () => plane2d.draw(ctx),
+        hit: (x, y) => plane2d.hit(x, y),
     },
 };
 const registeredViews = () => Object.keys(viewModes);
@@ -123,6 +129,7 @@ function queueFrame() {
 }
 
 canvas.addEventListener('mousedown', (e) => {
+    if (state.view !== 'points') { plane2d.onDown(e); return; }
     if (e.button !== 0) return;
     const p = canvasPos(e);
     gesture = { x0: p.x, y0: p.y, active: false, live: null };
@@ -130,6 +137,7 @@ canvas.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mousemove', (e) => {
+    if (state.view !== 'points') { plane2d.onMove(e); return; }
     if (!gesture) return;
     const p = canvasPos(e);
     if (!gesture.active
@@ -159,6 +167,10 @@ window.addEventListener('mouseup', (e) => {
 });
 
 canvas.addEventListener('click', (e) => {
+    if (state.view !== 'points' && plane2d.consumedClick()) {
+        plane2d.clearClick();
+        return;
+    }
     if (suppressClick) { suppressClick = false; return; }
     const p = canvasPos(e);
     const sysid = viewModes[state.view].hit(p.x, p.y);
@@ -170,6 +182,32 @@ canvas.addEventListener('click', (e) => {
         vehicle.open(sysid);
     }
 });
+
+// ---- plane view wheel (zoom / shift+rotate) ----------------------- //
+canvas.addEventListener('wheel', (e) => {
+    if (state.view !== 'plane2d') return;
+    e.preventDefault();
+    plane2d.onWheel(e);
+}, { passive: false });
+
+function buildViewBar() {
+    const bar = document.createElement('div');
+    bar.className = 'viewbar';
+    bar.innerHTML =
+        `<button data-zb="-1" title="缩小">−</button>
+         <button data-zb="1" title="放大">＋</button>
+         <span class="vsep"></span>
+         <button data-act="reset" title="回到原点并复位">⤾</button>
+         <button data-act="align" title="对齐舞步朝向">对齐</button>`;
+    bar.addEventListener('click', (e) => {
+        const zb = e.target.dataset.zb;
+        if (zb) { plane2d.zoomBy(zb === '1' ? 1.25 : 0.8); return; }
+        const act = e.target.dataset.act;
+        if (act === 'reset') plane2d.resetView();
+        else if (act === 'align') plane2d.alignShow();
+    });
+    document.getElementById('stage').appendChild(bar);
+}
 
 // ---- global shortcuts -------------------------------------------- //
 document.addEventListener('keydown', (e) => {
@@ -211,4 +249,8 @@ events.init();
 themeMenu.init();
 topbar.init();
 subscribe(renderFrame);          // canvas follows store + marquee
+plane2d.setRedraw(renderFrame);
+filterbar.addViewSwitcher(Object.entries(viewModes)
+    .map(([name, v]) => ({ name, label: v.label })));
+buildViewBar();
 fitCanvas();

@@ -1,0 +1,273 @@
+// views/plane2d - the 二维 (plane) viewMode: show-frame plane drawn on
+// the shared canvas with pan/zoom/free-rotate and an auto-align-to-show
+// action.  Vehicles come from snapshots that already carry show-frame
+// x/y/heading (main process, fleet/geo.js).  Pure projection helpers
+// are exported for unit tests; colours come from the theme tokens.
+import { state, actions } from '../core/state.js';
+import { getVar } from '../core/theme.js';
+import { alertStyle, alertColor } from './points.js';
+
+// --- viewport state ----------------------------------------------- //
+const view = { s: 1, phi: 0, panx: 0, pany: 0 };   // scale, rot deg, pan px
+let gesture = null;                                  // {sx,sy, pan, moved}
+let suppressClick = false;
+
+export function resetView() {
+    view.s = 1; view.phi = 0; view.panx = 0; view.pany = 0;
+    renderSoon();
+}
+export function alignShow() { view.phi = 0; renderSoon(); }
+export function zoomBy(f) { zoomAt(undefined, undefined, f); }
+export function rotBy(deg) { view.phi = (view.phi + deg) % 360; renderSoon(); }
+export function viewRot() { return view.phi; }
+export function viewScale() { return view.s; }
+
+// projection (screen px, canvas centre cx/cy; north up at phi=0)
+function project(w, h, wx, wy) {
+    const cx = w / 2, cy = h / 2;
+    const r = view.phi * Math.PI / 180;
+    const dx = wx * Math.sin(r) + wy * Math.cos(r);
+    const dy = -wx * Math.cos(r) + wy * Math.sin(r);
+    return { x: cx + dx * view.s + view.panx,
+             y: cy + dy * view.s + view.pany };
+}
+function unproject(w, h, px, py) {
+    const cx = w / 2, cy = h / 2;
+    const r = view.phi * Math.PI / 180;
+    const ix = (px - cx - view.panx) / view.s;
+    const iy = (py - cy - view.pany) / view.s;
+    return { x: ix * Math.sin(r) - iy * Math.cos(r),
+             y: ix * Math.cos(r) + iy * Math.sin(r) };
+}
+export { project as projectToScreen, unproject as unprojectFromScreen };
+
+function zoomAt(mx, my, f) {
+    const w = cv().clientWidth || 300;
+    const h = cv().clientHeight || 200;
+    const cx = w / 2, cy = h / 2;
+    const ax = (mx === undefined) ? cx : mx;
+    const ay = (my === undefined) ? cy : my;
+    // keep the world point under the cursor fixed:
+    // pan' = pan*f + (anchor - centre) * (1 - f)
+    view.panx = view.panx * f + (ax - cx) * (1 - f);
+    view.pany = view.pany * f + (ay - cy) * (1 - f);
+    view.s = view.s * f;
+    renderSoon();
+}
+
+function cv() { return document.getElementById('points'); }
+
+let raf = null;
+function renderSoon() {
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = null; appRedraw(); });
+}
+let appRedraw = () => {};
+export function setRedraw(fn) { appRedraw = fn; }
+
+// --- helpers ------------------------------------------------------ //
+function mono() { return 'monospace'; }
+function color(name) {
+    return getVar('--' + name)
+        || (window.gcsTokens && window.gcsTokens.COLORS[name])
+        || '#35C4F0';
+}
+function visible() {
+    return state.matched
+        ? state.vehicles.filter((v) => state.matched.includes(v.sysid))
+        : state.vehicles;
+}
+
+// grid step: nice world-m spacing targeting ~64 screen px
+function gridStep(s) {
+    const target = 64 / s;
+    for (const m of [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]) {
+        if (m >= target) return m;
+    }
+    return 5000;
+}
+
+// --- draw --------------------------------------------------------- //
+export function draw(ctx) {
+    const cvEl = cv();
+    const w = cvEl.clientWidth || 300;
+    const h = cvEl.clientHeight || 200;
+    ctx.clearRect(0, 0, w, h);
+    const list = visible().filter((v) => v.x !== undefined);
+    ctx.save();
+    ctx.fillStyle = color('text-dim');
+    ctx.font = `12px ${mono()}`;
+
+    // grid (world-aligned, adapts to zoom)
+    const gs = gridStep(view.s);
+    const tl = unproject(w, h, 0, 0);
+    const br = unproject(w, h, w, h);
+    const minX = Math.min(tl.x, br.x), maxX = Math.max(tl.x, br.x);
+    const minY = Math.min(tl.y, br.y), maxY = Math.max(tl.y, br.y);
+    ctx.strokeStyle = color('line');
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let gx = Math.floor(minX / gs) * gs; gx <= maxX; gx += gs) {
+        const a = project(w, h, gx, minY);
+        const b = project(w, h, gx, maxY);
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+    }
+    for (let gy = Math.floor(minY / gs) * gs; gy <= maxY; gy += gs) {
+        const a = project(w, h, minX, gy);
+        const b = project(w, h, maxX, gy);
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);
+    }
+    ctx.stroke();
+
+    // origin cross + north tick
+    const o = project(w, h, 0, 0);
+    ctx.strokeStyle = color('text-dim');
+    ctx.beginPath();
+    ctx.moveTo(o.x - 10, o.y); ctx.lineTo(o.x + 10, o.y);
+    ctx.moveTo(o.x, o.y - 10); ctx.lineTo(o.x, o.y + 10);
+    ctx.stroke();
+    const nt = project(w, h, 0, 0);
+    const ntip = project(w, h, 0, -28);
+    drawArrow(ctx, nt.x, nt.y, ntip.x, ntip.y, color('accent'));
+    ctx.fillStyle = color('text-faint');
+    ctx.fillText('原点', o.x + 8, o.y + 16);
+
+    // vehicles: state shape + heading arrow + sysid
+    for (const v of list) {
+        const p = project(w, h, v.x, v.y);
+        if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) continue;
+        const st = alertStyle(v.alert);
+        const rad = Math.max(4, Math.min(9, 7 / view.s));
+        ctx.fillStyle = alertColor(v.alert);
+        ctx.globalAlpha = 0.95;
+        ctx.beginPath();
+        if (st.shape === 'diamond') {
+            diamond(ctx, p.x, p.y, rad * 1.3);
+        } else if (st.shape === 'square') {
+            ctx.rect(p.x - rad, p.y - rad, rad * 2, rad * 2);
+        } else {
+            ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+        }
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        // heading arrow (plane frame heading = v.heading)
+        if (typeof v.heading === 'number') {
+            const ha = v.heading * Math.PI / 180;
+            const len = rad * 2.2;
+            const tip = { x: p.x + len * Math.sin(ha),
+                          y: p.y - len * Math.cos(ha) };
+            drawArrow(ctx, p.x, p.y, tip.x, tip.y, alertColor(v.alert));
+        }
+        const selected = state.selectedSysids.has(v.sysid)
+            || v.sysid === state.selected;
+        if (selected) {
+            ctx.strokeStyle = color('accent');
+            ctx.lineWidth = 1.5;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, rad + 4, 0, Math.PI * 2);
+            ctx.stroke();
+        }
+        ctx.fillStyle = color('text-dim');
+        ctx.fillText(`sys${v.sysid}`, p.x + rad + 3, p.y - rad - 2);
+    }
+
+    // status text / empty states
+    if (list.length === 0) {
+        ctx.fillStyle = color('text-faint');
+        ctx.font = `13px ${mono()}`;
+        const msg = state.vehicles.length === 0
+            ? '编队离线'
+            : '未设置舞步原点或无 GPS——设置中配置原点后显示摆位';
+        const tw = ctx.measureText(msg).width;
+        ctx.fillText(msg, (w - tw) / 2, h / 2);
+    } else {
+        ctx.fillStyle = color('text-faint');
+        ctx.font = `11px ${mono()}`;
+        ctx.fillText(`1px ≈ ${(1 / view.s).toFixed(2)} m · 旋转 ${Math.round(view.phi)}°`,
+            8, h - 8);
+    }
+    ctx.restore();
+    return list.length;
+}
+
+function diamond(ctx, x, y, r) {
+    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y);
+    ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
+}
+function drawArrow(ctx, x0, y0, x1, y1, fill) {
+    const ang = Math.atan2(y1 - y0, x1 - x0);
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x1 - 8 * Math.cos(ang - 0.4), y1 - 8 * Math.sin(ang - 0.4));
+    ctx.lineTo(x1 - 8 * Math.cos(ang + 0.4), y1 - 8 * Math.sin(ang + 0.4));
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = fill;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, y0); ctx.lineTo(x1, y1);
+    ctx.stroke();
+}
+
+// hit - vehicle within ~12 px of the pointer.
+export function hit(x, y) {
+    const cvEl = cv();
+    const w = cvEl.clientWidth || 300;
+    const h = cvEl.clientHeight || 200;
+    let best = null; let bestD = 12;
+    for (const v of visible()) {
+        if (v.x === undefined) continue;
+        const p = project(w, h, v.x, v.y);
+        const d = Math.hypot(p.x - x, p.y - y);
+        if (d < bestD) { bestD = d; best = v.sysid; }
+    }
+    return best;
+}
+
+// --- interaction -------------------------------------------------- //
+export function onDown(e) {
+    const r = cv().getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (e.button !== 0) return;
+    gesture = { sx: x, sy: y, pan0x: view.panx, pan0y: view.pany,
+                moved: false };
+    suppressClick = false;
+}
+export function onMove(e) {
+    if (!gesture) return;
+    const r = cv().getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (!gesture.moved && Math.hypot(x - gesture.sx, y - gesture.sy) > 4) {
+        gesture.moved = true;
+        suppressClick = true;
+    }
+    if (gesture.moved) {
+        view.panx = gesture.pan0x + (x - gesture.sx);
+        view.pany = gesture.pan0y + (y - gesture.sy);
+        renderSoon();
+    }
+}
+export function onUp() {
+    const g = gesture;
+    gesture = null;
+    if (g && g.moved) suppressClick = true;   // pan release: no click
+}
+export function onWheel(e) {
+    const r = cv().getBoundingClientRect();
+    const x = e.clientX - r.left, y = e.clientY - r.top;
+    if (e.shiftKey) {
+        view.phi = (view.phi + (e.deltaY > 0 ? 15 : -15) + 360) % 360;
+        renderSoon();
+    } else {
+        const f = e.deltaY < 0 ? 1.2 : 1 / 1.2;
+        zoomAt(x, y, f);
+    }
+    return suppressClick;
+}
+export function consumedClick() { return suppressClick; }
+export function clearClick() { suppressClick = false; }
+export function pan(x, y) { view.panx = x; view.pany = y; }
+
+// _view - test hook (unit tests set s/phi/pan directly).
+export function _view() { return view; }
