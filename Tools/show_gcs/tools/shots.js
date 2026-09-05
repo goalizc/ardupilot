@@ -137,7 +137,7 @@ app.whenReady().then(async () => {
 
     // settings modal
     await js(win, `document.getElementById('b-settings').click()`);
-    await waitFor(win, `document.querySelectorAll('#group-editor .hrow').length === 9`);
+    await waitFor(win, `document.querySelectorAll('#group-editor button[data-group]').length === 10`);
     await shot(win, '4-settings.png');
     await js(win, `document.querySelector('#modal-root .head-actions .btn').click()`);
     await waitFor(win, `!document.querySelector('#modal-root .modal-overlay')`);

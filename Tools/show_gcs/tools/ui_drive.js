@@ -277,20 +277,20 @@ function main() {
             await keydown(win, '0');                     // back to all
             await waitFor(win, `${valueOf('#query')} === ''`, 4000, 'back to all');
 
-            // ---- settings modal: read-only group overview (no naming) ----
+            // ---- settings modal: theme + compact group picker ----
             await js(win, `document.getElementById('b-settings').click()`);
             await waitFor(win, modalOpen, 4000, 'settings modal opens');
-            check('settings opens as a modal with theme + groups',
-                await js(win, `${textOf('#modal-root')}.includes('地面站设置')
-                    && ${exists('#group-editor')}
-                    && ${exists('.theme-swatches button[data-theme="amber"]')}`));
             await waitFor(win,
-                `document.querySelectorAll('#group-editor .hrow').length === 9`,
-                4000, 'group overview rows');
-            check('groups are numbered slots without a name input',
-                await js(win, `!document.querySelector(
-                    '#group-editor input[data-g]')
-                    && ${textOf('#group-editor')}.includes('2 架')`));
+                `document.querySelectorAll('#group-editor button[data-group]')
+                    .length === 10`, 5000, 'group picker buttons');
+            check('settings opens with theme swatches and group buttons',
+                await js(win, `${textOf('#modal-root')}.includes('地面站设置')
+                    && ${exists('.theme-swatches button[data-theme="amber"]')}
+                    && !document.querySelector('#group-editor input')`));
+            check('group buttons carry member counts',
+                await js(win, `(() => { const c = document.querySelector(
+                    '#group-editor button[data-group="1"] .cnt');
+                    return c && c.textContent.includes('2 架'); })()`));
             // theme switch from the settings modal: applies + persists
             await js(win, `document.querySelector(
                 '.theme-swatches button[data-theme="amber"]').click()`);
@@ -303,17 +303,24 @@ function main() {
                         .getPropertyValue('--accent').trim();
                     return a === '#FF9500';
                 })()`));
-            await waitFor(win, `true`, 100);
             check('theme choice persists to settings',
-                settings.load().display.theme === 'amber');
+                (await new Promise((res) => setTimeout(res, 150)),
+                    settings.load().display.theme === 'amber'));
             await js(win, `document.querySelector(
                 '.theme-swatches button[data-theme="night-cyan"]').click()`);
             await waitFor(win,
                 `document.documentElement.dataset.theme === 'night-cyan'`,
                 3000, 'theme back');
-            await keydown(win, 'Escape');
-            await waitFor(win, `!(${modalOpen})`, 3000, 'settings closes');
-            check('Esc closes the settings modal', true);
+            // click a group button: switches the view and closes
+            await js(win, `document.querySelector(
+                '#group-editor button[data-group="1"]').click()`);
+            await waitFor(win, `!(${modalOpen})`, 4000, 'settings closes');
+            await waitFor(win, `${valueOf('#query')} === 'group:1'`, 4000,
+                'pick group 1');
+            check('clicking a group button selects that group', true);
+            await keydown(win, '0');                     // whole fleet
+            await waitFor(win, `${valueOf('#query')} === ''`, 4000,
+                'back to all after pick');
 
             // ---- preset filter + single-hit drill-down ----
             await js(win, `(() => { const s = document.getElementById('fpreset');

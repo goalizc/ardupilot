@@ -249,3 +249,11 @@ tbody tr:last-child td { border-bottom: 0; }
 .formrow input[type='number'] { width: 76px; }
 .hint { color: var(--text-faint); font-size: var(--fs-small);
         margin: var(--sp-1) 0 0; }
+
+/* group picker buttons (settings) */
+.group-picker .btn.group-pick { gap: 6px; }
+.group-picker .cnt { font-family: var(--font-mono);
+                     font-size: var(--fs-tiny); opacity: 0.8; }
+.group-picker .btn.group-pick.has { border-color: var(--accent);
+    color: var(--text); box-shadow: inset 0 0 0 1px transparent; }
+.group-picker .btn.group-pick:not(.has) { color: var(--text-faint); }

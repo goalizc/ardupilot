@@ -4,7 +4,7 @@
 import * as ipc from '../core/ipc.js';
 import * as modal from '../components/modal.js';
 import * as themeMenu from '../widgets/theme_menu.js';
-import { actions } from '../core/state.js';
+import * as filterbar from '../widgets/filterbar.js';
 
 let currentEl = null;
 export function isOpen() { return !!currentEl; }
@@ -13,20 +13,32 @@ function onClosed() {
     currentEl = null;
 }
 
-// renderGroupOverview - fill #group-editor with a member-count line
-// per slot; no name input.
-async function renderGroupOverview(box) {
+// renderGroupPicker - compact button row: 全队 + 组 1..9 with member
+// counts; clicking switches the fleet view to that group (and closes
+// the modal so the effect is visible).
+async function renderGroupPicker(box, close) {
     const groups = await ipc.groupsList();
-    actions.setGroups(groups);
     box.innerHTML = '';
+    const make = (label, n, count) => {
+        const b = document.createElement('button');
+        b.className = 'btn secondary group-pick';
+        b.dataset.group = String(n);
+        if (n === 0) {
+            b.textContent = label;
+        } else {
+            b.innerHTML = `组 ${n} <span class="cnt">${count} 架</span>`;
+            b.classList.toggle('has', count > 0);
+        }
+        b.addEventListener('click', async () => {
+            await filterbar.selectGroup(n);
+            close();
+        });
+        box.appendChild(b);
+    };
+    make('全队', 0, null);
     for (let i = 1; i <= 9; i++) {
         const g = groups[String(i)];
-        const row = document.createElement('div');
-        row.className = 'hrow';
-        row.innerHTML =
-            `<span class="chip off">组 ${i}</span>` +
-            `<span class="mono faint">${(g && g.sysids || []).length} 架</span>`;
-        box.appendChild(row);
+        make('', i, (g && g.sysids || []).length);
     }
 }
 
@@ -47,11 +59,11 @@ export async function open() {
         </div>
       </section>
       <section>
-        <h4 class="section-title">分组（1..9 快捷槽）</h4>
-        <p class="hint">选定无人机后 Ctrl+1..9 存入对应槽；按 1..9 只看该组，0 看全队。</p>
-        <div id="group-editor" class="stack"></div>
+        <h4 class="section-title">分组（点击直接查看）</h4>
+        <div id="group-editor" class="btnrow group-picker"></div>
+        <p class="hint">选定后 Ctrl+1..9 存入对应组；数字键 1..9 快速切组，0 全队。</p>
       </section>`;
-    const { el } = modal.openModal({
+    const { el, close } = modal.openModal({
         title: '地面站设置',
         body: host,
         onClose: onClosed,
@@ -64,5 +76,5 @@ export async function open() {
                 .forEach((x) => x.classList.toggle('active', x === b));
         });
     });
-    renderGroupOverview(host.querySelector('#group-editor'));
+    renderGroupPicker(host.querySelector('#group-editor'), close);
 }

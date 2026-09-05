@@ -35,6 +35,19 @@ export function setQueryValue(text) {
     queryEl().value = text;
 }
 
+// selectGroup - switch the fleet view to a group slot (shared by the
+// number keys and the settings picker).  n=0 shows the whole fleet.
+export async function selectGroup(n) {
+    if (n === 0) {
+        setQueryValue('');
+        actions.setMatched(null);
+        return;
+    }
+    const ids = await ipc.groupsGet(n);
+    actions.setMatched(ids.length ? ids : []);
+    setQueryValue(ids.length ? `group:${n}` : '');
+}
+
 function syncPreset() {
     const p = presetEl();
     if (p.value) {

@@ -172,17 +172,6 @@ canvas.addEventListener('click', (e) => {
 });
 
 // ---- global shortcuts -------------------------------------------- //
-async function groupSwitch(n) {
-    if (n === 0) {
-        filterbar.setQueryValue('');
-        actions.setMatched(null);
-        return;
-    }
-    const ids = await ipc.groupsGet(n);
-    actions.setMatched(ids.length ? ids : []);
-    filterbar.setQueryValue(ids.length ? `group:${n}` : '');
-}
-
 document.addEventListener('keydown', (e) => {
     if (e.key === '/') { e.preventDefault(); filterbar.focusQuery(); return; }
     if (e.key === 'Escape') {
@@ -191,7 +180,7 @@ document.addEventListener('keydown', (e) => {
         return;
     }
     if (!e.ctrlKey && /^[0-9]$/.test(e.key)) {
-        groupSwitch(Number(e.key));
+        filterbar.selectGroup(Number(e.key));
         return;
     }
     if (e.ctrlKey && /^[1-9]$/.test(e.key)) {
