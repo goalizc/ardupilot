@@ -198,11 +198,13 @@ document.addEventListener('keydown', (e) => {
         e.preventDefault();
         const n = Number(e.key);
         const sysids = [...state.selectedSysids];
-        ipc.groupsUpdate(n, { sysids }).then(() => {
+        ipc.groupsUpdate(n, { sysids }).then((r) => {
             const g = state.groups ? state.groups[String(n)] : null;
             const named = g && g.name !== `组 ${n}`;
-            toast.show(`已存入组 ${n}${named ? `（${g.name}）` : ''}` +
-                `：${sysids.length} 架`);
+            toast.show(r && r.ok
+                ? `已存入组 ${n}${named ? `（${g.name}）` : ''}` +
+                  `：${sysids.length} 架`
+                : `组 ${n} 保存失败：配置目录不可写`);
         });
         return;
     }

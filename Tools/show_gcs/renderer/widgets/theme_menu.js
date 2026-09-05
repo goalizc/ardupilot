@@ -3,6 +3,7 @@
 // the settings IPC; the settings modal's appearance section reuses
 // switchTheme so both entry points stay in sync.
 import * as ipc from '../core/ipc.js';
+import * as toast from './toast.js';
 import { THEMES, applyTheme, DEFAULT_THEME } from '../core/theme.js';
 
 const ICON = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" '
@@ -18,7 +19,10 @@ const current = () => document.documentElement.dataset.theme
 export async function switchTheme(name) {
     if (!THEMES[name]) return;
     applyTheme(name);
-    try { await ipc.settingsSet({ theme: name }); } catch (e) { /* noop */ }
+    try {
+        const r = await ipc.settingsSet({ theme: name });
+        if (r && !r.ok) toast.show('主题未能保存：配置目录不可写');
+    } catch (e) { /* noop */ }
     markActive();
 }
 

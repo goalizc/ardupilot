@@ -3,3 +3,5 @@ node_modules/
 # for generated parameter docs).  show_gcs' renderer HTML is real
 # source, so re-include it here; git check-ignore confirms.
 !renderer/index.html
+# runtime fallback config when the home config dir is read-only
+.showgcs-runtime.json

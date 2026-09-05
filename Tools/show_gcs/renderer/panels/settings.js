@@ -5,6 +5,7 @@ import * as ipc from '../core/ipc.js';
 import * as modal from '../components/modal.js';
 import * as themeMenu from '../widgets/theme_menu.js';
 import { actions } from '../core/state.js';
+import * as toast from '../widgets/toast.js';
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;')
     .replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -34,7 +35,10 @@ async function renderGroupEditor(box) {
     }
     box.querySelectorAll('input').forEach((inp) => {
         inp.addEventListener('change', () => {
-            ipc.groupsUpdate(Number(inp.dataset.g), { name: inp.value });
+            ipc.groupsUpdate(Number(inp.dataset.g), { name: inp.value })
+                .then((r) => { if (r && !r.ok) {
+                    toast.show('分组改名保存失败：配置目录不可写');
+                } });
         });
     });
 }
