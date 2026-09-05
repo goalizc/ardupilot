@@ -200,13 +200,15 @@ function buildViewBar() {
         `<button data-zb="-1" title="缩小">−</button>
          <button data-zb="1" title="放大">＋</button>
          <span class="vsep"></span>
+         <button data-act="fit" title="框住编队">适配</button>
          <button data-act="reset" title="回到原点并复位">⤾</button>
          <button data-act="align" title="对齐舞步朝向">对齐</button>`;
     bar.addEventListener('click', (e) => {
         const zb = e.target.dataset.zb;
         if (zb) { plane2d.zoomBy(zb === '1' ? 1.25 : 0.8); return; }
         const act = e.target.dataset.act;
-        if (act === 'reset') plane2d.resetView();
+        if (act === 'fit') plane2d.fitView();
+        else if (act === 'reset') plane2d.resetView();
         else if (act === 'align') plane2d.alignShow();
     });
     const stage = document.getElementById('stage');
@@ -261,6 +263,14 @@ themeMenu.init();
 topbar.init();
 subscribe(renderFrame);          // canvas follows store + marquee
 plane2d.setRedraw(renderFrame);
+// auto-fit the fleet the first time the 二维 view becomes active
+let lastView = state.view;
+subscribe(() => {
+    if (state.view !== lastView) {
+        if (state.view === 'plane2d') plane2d.onEnter();
+        lastView = state.view;
+    }
+});
 filterbar.addViewSwitcher(Object.entries(viewModes)
     .map(([name, v]) => ({ name, label: v.label })));
 buildViewBar();
