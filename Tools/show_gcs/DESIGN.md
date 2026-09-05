@@ -1,63 +1,74 @@
-# ShowGCS Design System
+# ShowGCS Design System v2（演出控台）
 
-地面指挥台的视觉与交互规范。**任何新增 UI 必须遵守本文件**，防风格漂移。
+地面指挥台的视觉与交互规范 v2：**深色「夜空指挥台」语言 + 多配色主题 + 弹窗式信息架构**。
+任何新增 UI 必须遵守本文件，防风格漂移。
 
 ## 铁律
 
-1. **颜色/间距/圆角/动效只用 token**：CSS 侧 `renderer/tokens.css`（含 Pico 变量映射），JS/canvas 侧 `renderer/tokens.js`（两文件同源）。新样式先加 token，禁止散值。
-2. **状态色语义化 + 双编码**：正常圆点 / 告警◇ / 危险□ / 离线灰——不得只用颜色表达状态。
-3. **文案**：按钮动词与回执同词（"解除授权"→回执"已解除"）；sentence case（不用全大写标签）；错误给方向不道歉；数字单位格式统一（时间 mm:ss、电压 x.xx V、信号 dBm、百分比 %）。
-4. **动效只响应动作**（展开/确认/状态变化）；自发动画仅告警闪烁可用。遵守 reduced-motion。
-5. **危险操作分级确认**（spec 5.5.5）：强确认=输确认词或倒计时逃生（急停/ESC 校准/日志擦除）；普通确认=确认弹窗（解除授权/arm/重启/电机测试/清舞步）；直接执行=授权/设起播/过滤/分组。新增危险操作先定级再实现。
-6. **触屏目标 ≥44px**；键盘可用（焦点可见，快捷键见 spec 5.5.3）。
+1. **颜色/间距/圆角/动效只用 token**：CSS 侧 `renderer/styles/tokens.css`（结构层固定 +
+   `data-theme` accent 族：night-cyan 默认 / amber / magenta），JS/canvas 侧
+   `renderer/tokens.js` 同源结构常量 + `renderer/core/theme.js getVar()` 读主题色。
+   canvas 与 UI 一律取 token，禁止散值。
+2. **状态色语义化 + 双编码**：正常圆点/告警◇/危险□/离线灰（canvas 形状），列表/徽章另有
+   文字/色 chip 兜底——不得只用颜色表达状态。
+3. **文案**：按钮动词与回执同词（"解除授权"→回执"已解除"）；错误给方向不道歉；数字单位
+   统一（时间 mm:ss、电压 x.xx V、dBm、%）。
+4. **动效只响应动作**（modal 进入/状态确认）；告警光晕可用但遵守 reduced-motion。
+5. **危险操作分级确认**：急停等用危险按钮 + **两段确认**（点击变 `armed` "再点一次确认"，
+   3s 超时复位）；解除授权/arm/重启/电机测试等沿用；直接执行=授权/设起播/过滤/分组。
+6. **触屏目标 ≥44px**（键鼠场景控件 36-40 允许）；焦点环可见（`--accent-focus`）。
+7. **离线自足**：字体 vendor（Inter/JetBrains Mono OFL variable），无 CDN。
 
-## 架构与维护规则（重构后固化，spec 4.4）
+## 架构与维护规则（spec 4.4 / 视觉 v2）
 
-renderer 为 **ES modules** 分层（浏览器按 `<script type="module">` 加载，Node 可用
-`node --test` 直测纯逻辑；`renderer/package.json` 声明 type:module）：
+- renderer 为 ES modules 分层：`app.js` 装配（共享 canvas + viewMode 注册表——
+  目前仅点阵；注册 ≥2 视图时工具栏才出现切换 seg）、`core/{state,ipc,theme}`、
+  `views/*`、`panels/*`、`widgets/*`、`components/modal.js`。
+- 样式分层 `styles/{base,tokens,components,layout,utilities}.css`（弃 Pico）。
+- **模块不跨层摸 DOM 他人区域**；状态只经 core/state；后端只经 core/ipc（Electron
+  preload 或浏览器 HTTP/SSE 自适应）。
+- **UI 交互必过驱动回归** `tools/ui_drive.js`（31 断言：读数/弹窗页签/分组/设置/就绪
+  行下钻/主题切换持久化）；改 UI 先跑它，新交互先补断言。
+- **patch 必验证**：改 HTML/CSS/JS 后核对 id/类并跑回归。
+- **纯逻辑必单测**（布局数学/主题表/命令映射/就绪/telemetry 等 `node --test`）。
 
-| 层 | 职责 | 守则 |
-|---|---|---|
-| `app.js` | 装配入口：共享 canvas、viewMode 注册表、全局快捷键编排 | 注册新视图只加 registry 项 |
-| `core/state.js` | 中央状态单写多读 + subscribe/actions | 状态改动只经 actions |
-| `core/ipc.js` | 后端唯一封装：Electron preload（window.gcs）或 HTTP/SSE 浏览器模式 | 新 IPC 调用来这里加包装 |
-| `views/*` | 纯绘制 + 命中；布局/命中纯函数导出 | 只读 state；不摸 DOM（canvas 由 app 提供） |
-| `panels/*` | 侧卡（detail/settings）：open/close 自管 | 只碰自己的卡片 DOM |
-| `widgets/*` | topbar/filterbar/events/toast | 只碰自己的区域 DOM |
+## 布局（信息架构 v2）
 
-- **模块不跨层摸 DOM 他人区域**；模块间通信走 core/state 或模块公开函数。
-- 颜色/字体等 canvas 与 CSS 两侧只读 tokens；`tokens.js` 经 `window.gcsTokens`（classic UMD 脚本）。
-- **UI 交互必过驱动回归**：`tools/ui_drive.js`（隐藏窗口真实 Electron，合成机队断言
-  读数/点选详情/视图切换/filter/分组/设置）——任何 UI 改动（HTML/CSS/JS）后先跑它，
-  新增交互先补断言再实现。
-- **patch 必验证**：改 HTML/CSS 后核对 id/类存在（吸取"replace 静默失败"教训）。
-- **纯逻辑必单测**：gridDims/命中/读数聚合等 `test/renderer_*.test.js`。
+- 页面 min-width 1280；`#topbar`(56) 字标+链路灯｜中央读数｜右侧操作组；告警条；
+- 内容行 80/20：`#stage.card`（工具行 #filterbar 内嵌 + 点阵）｜`#log-col` 日志竖栏
+  （事件流常驻）；**无时间线视图**（时间线产品概念已移除；viewMode 机制保留）。
+- 弹窗（components/modal）：单机窗=**详情|调试页签**；设置窗（外观主题+分组）；
+  就绪窗（汇总+表格，行点击直达单机窗）；✕/Esc/遮罩关闭；Esc 关最上层弹窗，无弹窗时清选。
+
+## 主题系统
+
+- `html data-theme` 切换 accent 族；顶栏色板 + 设置窗外观区即时切换并持久化
+  `settings display.theme`（IPC settings:get/set / 浏览器 /api 同义），启动恢复。
+- canvas 状态色/选中环读 CSS 变量（theme.getVar），随主题联动。
 
 ## 新增功能流程（强制）
 
-1. 查本文件与 token——现有组件/变量够用就直接复用。
-2. 需要新视觉：先在 tokens.css/tokens.js 加 token → 再写组件（Pico 组件样式不够时经
-   `tokens.css` 的 `--pico-*` 映射调整，禁散值）。
-3. 需要新交互/危险操作：先在 spec 5.5 的任务流/确认分级找对应模式，没有则补设计。
+1. 查本文件与 styles/tokens.css——够用就复用。
+2. 新视觉：先加 token/主题（若属 accent 族需三主题同步）→ 再写组件到 styles/components.css。
+3. 新交互/危险操作：先按确认分级与 modal 模式设计。
 4. 新交互先补 `tools/ui_drive.js` 断言。
-5. 完成前自查：无散色值/散间距；颜色有形状或文字兜底；文案动词一致。
+5. 完成前自查：无散色值/散间距；状态有形状/文字兜底；文案动词一致；切一次主题无破绽。
 
 ## 组件速查
 
 | 组件 | 规格 |
 |---|---|
-| 顶栏读数 | 等宽大字（--fs-hero），主值 + 小标签，状态色前缀点 |
-| 主按钮 | accent 底白字（Pico primary），圆角 --r-md，高 ≥44px；危险变体 `.danger` 经 `--pico-*` 变量改色 |
-| 按钮态 | disabled 时 --off 色 + 不可点；操作中显示进度（x/y） |
-| 侧卡（详情/设置） | 与点阵同风格 `<article class="card">`（同 bg/radius/shadow）；**隐藏即 `display:none` 不占位**，点阵自动让位 |
-| 弹窗/确认 | --panel 底 + --line 边；标题+说明+确认/取消；强确认含输入框或倒计时 |
-| 事件条目 | 时间(等宽)+机 label+级别色条+文本；新上旧下，上限 200 |
-| 表格（就绪/详情） | 行 hover 高亮，状态列色点+文字 |
-| 空/错误态 | 给方向不给 mood（"没有匹配的机——换个条件试试"） |
+| 顶栏读数 | 等宽大字 --fs-hero，主值+小标签+状态点 |
+| 按钮族 | primary(accent)/secondary(浮雕)/outline/ghost/danger + `.armed` 两段确认 + aria-busy |
+| 侧栏卡 | `.card` panel 底+细描边；卡头 raised 分隔 |
+| 弹窗 | `.modal` 居中、遮罩、卡头+关闭、body 滚动；modal-lg 大表 |
+| 徽章/表格 | chip（ok/warn/err/off）、表格行 hover+状态双编码、`row-notready` 红字 |
+| 事件条目 | 时间(mono)+sys+级别点+文本，新上旧下，上限 200 |
+| 空态 | `#emptystate` 方向文案（图标可选） |
 
-## 模式（从 spec 5.5 固化）
+## 模式
 
-- 近场（链路在）：顶栏读数+点阵+filter+事件流；点选进详情
-- 远场（表演中）：预期时间线为主视图；恢复后核对实际 vs 预期
-- 告警：视觉 + 可选声音（设置开关，error/warn 分级音）
-- 快捷键：1-9 切组、Ctrl+1..9 存组、Esc 取消/关侧卡、/ 聚焦 filter
+- 近场：点阵+filter+日志+就绪/设置弹窗；点选开单机窗（详情|调试）
+- 告警：视觉（横幅+日志+顶栏计数）可选声音留占位
+- 快捷键：1-9 切组、Ctrl+1..9 存组、Esc 关弹窗/清选、`/` 聚焦查询
+- 主题：顶栏色板切换三主题并记忆

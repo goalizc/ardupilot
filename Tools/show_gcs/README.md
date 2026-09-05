@@ -43,6 +43,15 @@ node Tools/show_gcs/tools/gcs_server.js --ports 14650 --http 8787
 # 任意浏览器打开 http://127.0.0.1:8787
 ```
 
+## 视觉与主题（v2 演出控台）
+
+深色「夜空指挥台」设计系统（自建 styles/ 五件套，弃 Pico）：结构 token 固定、
+`data-theme` 切换 accent 族——`night-cyan`（默认）/ `amber` / `magenta`；顶栏色板与
+设置窗可切换并持久化（settings `display.theme`）；canvas 读 CSS 变量随主题。
+字体 vendor（OFL variable）：`renderer/vendor/fonts/{inter-var,jbmono-var}.ttf`，
+缺失自动回退系统字体（补文件命令见 `docs/superpowers/plans/2026-09-05-show-gcs-visual-v2-evidence.md`）。
+组件与布局规范见 `DESIGN.md`。
+
 ## SITL 演示（3 机 UDP）
 
 ```bash
