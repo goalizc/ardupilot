@@ -66,5 +66,14 @@ export async function open(sysid) {
     detail.renderInto(vdetail(), d);
     debug.renderInto(vdebug(), sysid);     // fire and forget
     show('detail');
+    // keep the 详情 tab live: re-fetch and re-render on every snapshot so
+    // telemetry/health/network updates without reopening the window.
+    const refresh = () => {
+        if (!currentEl || currentSysid !== sysid) return;
+        ipc.detail(sysid).then((nd) => {
+            if (currentEl && nd) detail.renderInto(vdetail(), nd);
+        }).catch(() => {});
+    };
+    ipc.onSnapshot(refresh);
     return true;
 }
