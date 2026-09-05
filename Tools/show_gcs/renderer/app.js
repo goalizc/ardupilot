@@ -271,9 +271,13 @@ function buildViewBar() {
          <span class="vsep"></span>
          <span class="viewbar-scale" data-scale>一格 = -- m</span>`;
     bar.addEventListener('click', (e) => {
-        const zb = e.target.dataset.zb;
+        // clicks on the SVG icon bubble to the button; resolve the
+        // nearest control so icon-area clicks work too.
+        const btn = e.target.closest('button[data-zb], button[data-act]');
+        if (!btn) return;
+        const zb = btn.dataset.zb;
         if (zb) { plane2d.zoomBy(zb === '1' ? 1.25 : 0.8); return; }
-        const act = e.target.dataset.act;
+        const act = btn.dataset.act;
         if (act === 'fit') plane2d.fitView();
         else if (act === 'reset') plane2d.resetView();
         else if (act === 'align') plane2d.alignShow();

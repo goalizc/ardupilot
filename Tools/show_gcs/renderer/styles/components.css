@@ -359,10 +359,12 @@ tbody tr:last-child td { border-bottom: 0; }
     background: color-mix(in srgb, var(--bg-panel) 88%, transparent);
     border: 1px solid var(--line-strong);
     box-shadow: var(--shadow-1); }
-.viewbar button { height: 26px; min-width: 26px; padding: 0 8px;
+.viewbar button { height: 26px; min-width: 26px; padding: 0 6px;
     border: 0; border-radius: calc(var(--r-sm) - 2px);
     background: transparent; color: var(--text-dim);
-    font-size: var(--fs-read); cursor: pointer; }
+    font-size: var(--fs-read); cursor: pointer;
+    display: inline-flex; align-items: center; justify-content: center; }
+.viewbar button svg { display: block; }
 .viewbar button:hover { background: var(--bg-raised); color: var(--text); }
 .viewbar .vsep { width: 1px; height: 16px; background: var(--line-strong);
     margin: 0 2px; }
