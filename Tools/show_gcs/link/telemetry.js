@@ -1,0 +1,59 @@
+// link/telemetry - pure translation of decoded telemetry messages into
+// the per-vehicle telemetry cache fields (spec 4.2).  The link layer
+// calls fromMessage(m) per relevant message; field names here are the
+// single map from streams to the telemetry shape (mirror in
+// fleet/filters.js TELEMETRY_ALIAS when extending).
+const { mavlink20: M } = require('../mavlink.js');
+
+const RTK_FIX = [M.GPS_FIX_TYPE_RTK_FLOAT, M.GPS_FIX_TYPE_RTK_FIXED];
+
+// ekfHealthy - EKF_STATUS_REPORT has a single flags word; the five
+// core estimates (attitude, vel horiz/vert, pos horiz/vert) are the
+// usable-health proxy for this tool.
+function ekfHealthy(flags) {
+    return (flags & 0x1F) === 0x1F;
+}
+
+function healthFrom(m) {
+    const present = m.onboard_control_sensors_present || 0;
+    const health = m.onboard_control_sensors_health || 0;
+    const ok = (bit) => !!(present & bit) && !!(health & bit);
+    return {
+        gps: ok(M.MAV_SYS_STATUS_SENSOR_GPS),
+        mag: ok(M.MAV_SYS_STATUS_SENSOR_3D_MAG),
+        ekf: true,          // placeholder; refined by EKF_STATUS_REPORT
+    };
+}
+
+function fromMessage(m) {
+    switch (m.name) {
+    case 'ATTITUDE':
+        return { roll: m.roll, pitch: m.pitch };
+    case 'BATTERY_STATUS': {
+        const t = {};
+        if (Array.isArray(m.voltages) && m.voltages.length) {
+            t.battVolt = m.voltages[0];
+        }
+        if (m.battery_remaining !== undefined && m.battery_remaining !== -1) {
+            t.battPct = m.battery_remaining;
+        }
+        return t;
+    }
+    case 'GPS_RAW_INT':
+        return {
+            gpsFix: m.fix_type,
+            rtkFix: RTK_FIX.includes(m.fix_type) ? m.fix_type : null,
+            satellites: m.satellites_visible,
+        };
+    case 'RADIO_STATUS':
+        return { rssi: m.rssi };
+    case 'SYS_STATUS':
+        return { health: healthFrom(m) };
+    case 'EKF_STATUS_REPORT':
+        return { health: { ekf: ekfHealthy(m.flags) } };
+    default:
+        return null;
+    }
+}
+
+module.exports = { fromMessage, ekfHealthy };

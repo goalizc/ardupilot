@@ -65,9 +65,19 @@
 
     <article id="detail" class="card side hidden">
       <div class="card-head"><h3>无人机详情</h3>
-        <button id="b-detail-close" class="ghost" title="关闭 (Esc)">✕</button>
+        <div class="head-actions">
+          <button id="b-debug" class="btn secondary outline">调试</button>
+          <button id="b-detail-close" class="ghost" title="关闭 (Esc)">✕</button>
+        </div>
       </div>
       <div id="detail-body"></div>
+    </article>
+
+    <article id="debug" class="card side hidden">
+      <div class="card-head"><h3>单机调试 <span id="debug-target" class="mono dim"></span></h3>
+        <button id="b-debug-close" class="ghost" title="关闭 (Esc)">✕</button>
+      </div>
+      <div id="debug-body"></div>
     </article>
 
     <article id="settings" class="card side hidden">
@@ -80,6 +90,20 @@
     </article>
   </div>
 </main>
+
+<div id="readiness" class="overlay hidden">
+  <div class="modal card">
+    <div class="card-head"><h3>编队就绪报告</h3>
+      <div class="head-actions">
+        <span id="ready-summary" class="mono dim"></span>
+        <button id="b-ready-sub" class="btn secondary outline" title="近场：向全队订阅遥测流">订阅遥测</button>
+        <button id="b-ready-refresh" class="btn secondary outline">刷新</button>
+        <button id="b-ready-close" class="ghost" title="关闭">✕</button>
+      </div>
+    </div>
+    <div id="ready-table"></div>
+  </div>
+</div>
 
 <footer id="events"></footer>
 

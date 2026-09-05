@@ -111,6 +111,9 @@ function newVehicleState(sysid, label) {
         clock: null,         // decodeClock() result or null
         telemetry: null,     // near-field subscription cache (spec 4.2)
         lastStatustext: null,
+        params: {},          // param cache (PARAM_VALUE echoes, spec 5.0b)
+        lastParam: null,     // {name, value} of the most recent PARAM_VALUE
+        autopilot: null,     // AUTOPILOT_VERSION summary (spec 5.0a)
         // derived fields, refreshed by the fleet manager:
         linkAgeMs: 0,        // ms since the last heartbeat
         alert: 'none',       // 'none' | 'warn' | 'error'

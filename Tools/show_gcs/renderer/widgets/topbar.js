@@ -4,6 +4,7 @@
 import * as ipc from '../core/ipc.js';
 import { state, subscribe } from '../core/state.js';
 import * as settingsPanel from '../panels/settings.js';
+import * as readiness from './readiness.js';
 
 // summarize - pure readout aggregation over a snapshot's vehicles
 // (exported for unit tests).
@@ -42,8 +43,11 @@ export function render() {
 }
 
 export function init() {
-    // action buttons that exist today; ready/auth/start gain handlers
-    // as their features land (S4 debug/readiness panel).
+    // action buttons; ready/auth/start wire up as their features land.
+    document.getElementById('b-ready').addEventListener('click', () => {
+        if (readiness.isOpen()) readiness.close();
+        else readiness.open();
+    });
     document.getElementById('b-estop').addEventListener('click', () => {
         const sysids = state.vehicles.map((v) => v.sysid);
         ipc.runCommand({ targets: sysids, kind: 'estop', args: { modeNum: 9 } });

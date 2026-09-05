@@ -9,10 +9,12 @@ import * as pointsView from './views/points.js';
 import * as timelineView from './views/timeline.js';
 import * as detail from './panels/detail.js';
 import * as settingsPanel from './panels/settings.js';
+import * as debugPanel from './panels/debug.js';
 import * as topbar from './widgets/topbar.js';
 import * as filterbar from './widgets/filterbar.js';
 import * as events from './widgets/events.js';
 import * as toast from './widgets/toast.js';
+import * as readiness from './widgets/readiness.js';
 
 const canvas = document.getElementById('points');
 const ctx = canvas.getContext('2d');
@@ -65,6 +67,7 @@ function closePanels() {
         actions.clearSelection();
         detail.close();
     }
+    if (debugPanel.isOpen()) debugPanel.close();
     if (settingsPanel.isOpen()) settingsPanel.close();
 }
 
@@ -96,9 +99,12 @@ async function groupSwitch(n) {
 document.addEventListener('keydown', (e) => {
     if (e.key === '/') { e.preventDefault(); filterbar.focusQuery(); return; }
     if (e.key === 'Escape') {
-        if (detail.isOpen()) {
+        if (readiness.isOpen()) {
+            readiness.close();
+        } else if (detail.isOpen()) {
             actions.clearSelection();
             detail.close();
+            if (debugPanel.isOpen()) debugPanel.close();
         } else if (settingsPanel.isOpen()) {
             settingsPanel.close();
         }
@@ -130,6 +136,8 @@ filterbar.init(Object.keys(viewModes));
 events.init();
 detail.init();
 settingsPanel.init();
+debugPanel.init();
+readiness.init();
 topbar.init();                 // binds store subscription + renders
 subscribe(redraw);             // canvas follows every store change
 fitCanvas();

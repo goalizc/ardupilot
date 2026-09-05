@@ -18,4 +18,9 @@ contextBridge.exposeInMainWorld('gcs', {
     groupsList() { return ipcRenderer.invoke('groups:list'); },
     groupsUpdate(n, patch) { return ipcRenderer.invoke('groups:update', n, patch); },
     groupsGet(n) { return ipcRenderer.invoke('groups:get', n); },
+    runDebug(sysid, action, args) {
+        return ipcRenderer.invoke('debug:run', sysid, action, args);
+    },
+    subscribeDebug(mode) { return ipcRenderer.invoke('debug:subscribe', mode); },
+    readiness() { return ipcRenderer.invoke('fleet:readiness'); },
 });

@@ -30,10 +30,40 @@ class FleetManager {
         v.status = s; v.lastSeenMs = Math.max(v.lastSeenMs, nowMs);
         this._touch(sysid);
     }
+    // onTelemetry - merge one telemetry message's fields into the
+    // vehicle cache (messages arrive per sensor stream, so later calls
+    // must not clobber earlier ones); health bits merge per sensor.
     onTelemetry(sysid, fields, nowMs) {
         const v = this._v.get(sysid);
         if (!v) return;
-        v.telemetry = fields; v.lastSeenMs = Math.max(v.lastSeenMs, nowMs);
+        const prev = v.telemetry || {};
+        const merged = { ...prev };
+        for (const [k, val] of Object.entries(fields)) {
+            if (k === 'health') {
+                merged.health = { ...(prev.health || {}), ...(val || {}) };
+            } else {
+                merged[k] = val;
+            }
+        }
+        v.telemetry = merged;
+        v.lastSeenMs = Math.max(v.lastSeenMs, nowMs);
+        this._touch(sysid);
+    }
+    // onParamValue - cache the param echo and remember the last one
+    // (the UI shows read/write receipts through it, spec 5.0b).
+    onParamValue(sysid, name, value, nowMs) {
+        const v = this._v.get(sysid);
+        if (!v) return;
+        v.params[name] = value;
+        v.lastParam = { name, value };
+        v.lastSeenMs = Math.max(v.lastSeenMs, nowMs);
+        this._touch(sysid);
+    }
+    // onAutopilotVersion - record the firmware version summary.
+    onAutopilotVersion(sysid, summary) {
+        const v = this._v.get(sysid);
+        if (!v) return;
+        v.autopilot = summary;
         this._touch(sysid);
     }
     onClock(sysid, c) {

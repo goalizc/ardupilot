@@ -33,7 +33,7 @@ class UdpCollector {
                 src = {
                     send,
                     handler: this._makeHandler
-                        ? this._makeHandler(this.manager, send)
+                        ? this._makeHandler(this.manager, send, sysid)
                         : null,
                 };
                 this._sources.set(sysid, src);

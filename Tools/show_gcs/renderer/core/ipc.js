@@ -24,6 +24,15 @@ export async function groupsGet(n) {
 export async function runCommand(op) {
     return gcs().runCommand(op);
 }
+export async function runDebug(sysid, action, args) {
+    return gcs().runDebug(sysid, action, args);
+}
+export async function subscribeDebug(mode) {
+    return gcs().subscribeDebug(mode);
+}
+export async function readiness() {
+    return gcs().readiness();
+}
 // onSnapshot/onEvent are the two push channels from the main process.
 export function onSnapshot(cb) {
     gcs().onSnapshot(cb);

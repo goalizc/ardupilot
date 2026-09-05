@@ -3,15 +3,18 @@
 // ingest() and receives commands through the returned helper methods.
 const { mavlink20, MAVLink20Processor } = require('../mavlink.js');
 const P = require('../protocol.js');
+const telemetry = require('./telemetry.js');
 
 // makeHandler(manager, sendFn, opts) -> handler.
 // sendFn(buf) writes bytes to the vehicle.  ingest(bytes, sysidHint):
 // the transport knows the frame's source sysid (UDP routing), and the
 // generated library does not expose it on message objects, so the hint
 // is passed through per frame.  opts.onAck(sysid, result) is called for
-// COMMAND_ACK messages (drives the command bus).
+// COMMAND_ACK messages (drives the command bus); opts.sysid sets the
+// target of outgoing commands (defaults to 1, matching TCP/SITL).
 function makeHandler(manager, sendFn, opts) {
     const mav = new MAVLink20Processor(undefined, 255, 0);
+    const sysid = (opts && opts.sysid) || 1;
     let sysidHint;
     const onAck = opts && opts.onAck;
     const send = (msg) => sendFn(Buffer.from(msg.pack(mav)));
@@ -19,39 +22,80 @@ function makeHandler(manager, sendFn, opts) {
         // commands (all go through MAV_CMD_USER_1, param1 = SUB_CMD)
         sendUser1(p1, p2 = 0, p3 = 0) {
             send(new mavlink20.messages.command_long(
-                1, 1, mavlink20.MAV_CMD_USER_1, 0, p1, p2, p3, 0, 0, 0, 0));
+                sysid, 1, mavlink20.MAV_CMD_USER_1, 0, p1, p2, p3, 0, 0, 0, 0));
         },
         sendSetMode(modeNum) {
             send(new mavlink20.messages.set_mode(
-                mavlink20.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, modeNum));
+                sysid, mavlink20.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, modeNum));
         },
         sendHeartbeat() {
             send(new mavlink20.messages.heartbeat(
                 mavlink20.MAV_TYPE_GCS, mavlink20.MAV_AUTOPILOT_INVALID,
                 0, 0, 0, 3));
         },
-        ingest(bytes, sysid) {
-            if (sysid !== undefined) sysidHint = sysid;
+        // run - execute a debug/telemetry wire op (link/debug_cmds.js
+        // builds ops; the renderer never touches MAVLink).
+        run(op) {
+            switch (op.kind) {
+            case 'cmd':
+                send(new mavlink20.messages.command_long(
+                    sysid, 1, op.cmd, 0,
+                    op.params[0] || 0, op.params[1] || 0, op.params[2] || 0,
+                    op.params[3] || 0, op.params[4] || 0, op.params[5] || 0,
+                    op.params[6] || 0));
+                break;
+            case 'param_read':
+                send(new mavlink20.messages.param_request_read(
+                    sysid, 1, op.name, -1));
+                break;
+            case 'param_set':
+                send(new mavlink20.messages.param_set(
+                    sysid, 1, op.name, op.value,
+                    op.type !== undefined ? op.type
+                        : mavlink20.MAV_PARAM_TYPE_REAL32));
+                break;
+            case 'set_mode':
+                this.sendSetMode(op.modeNum);
+                break;
+            default:
+                throw new Error(`unknown op kind ${op.kind}`);
+            }
+        },
+        ingest(bytes, sysidHintArg) {
+            if (sysidHintArg !== undefined) sysidHint = sysidHintArg;
             mav.parseBuffer(bytes);
         },
     };
     mav.on('message', (m) => {
-        const sysid = (sysidHint !== undefined) ? sysidHint
+        const srcSysid = (sysidHint !== undefined) ? sysidHint
             : (m.sysid !== undefined) ? m.sysid : 1;
         const now = Date.now();
         if (m.name === 'HEARTBEAT') {
-            manager.onHeartbeat(sysid, !!(m.base_mode &
+            manager.onHeartbeat(srcSysid, !!(m.base_mode &
                 mavlink20.MAV_MODE_FLAG_SAFETY_ARMED), m.custom_mode, now);
         } else if (m.name === 'DATA16'
                    && m.data[0] === String.fromCharCode(P.PACKET.STATUS)) {
-            manager.onStatus(sysid, P.decodeStatus(m.data), now);
+            manager.onStatus(srcSysid, P.decodeStatus(m.data), now);
         } else if (m.name === 'DATA32'
                    && m.data[0] === String.fromCharCode(P.PACKET.CLOCK)) {
-            manager.onClock(sysid, P.decodeClock(m.data));
+            manager.onClock(srcSysid, P.decodeClock(m.data));
         } else if (m.name === 'STATUSTEXT') {
-            manager.onText(sysid, m.text.replace(/\0/g, '').trim(), now);
+            manager.onText(srcSysid, m.text.replace(/\0/g, '').trim(), now);
         } else if (m.name === 'COMMAND_ACK' && onAck) {
-            onAck(sysid, m.result);
+            onAck(srcSysid, m.result);
+        } else if (m.name === 'PARAM_VALUE') {
+            manager.onParamValue(srcSysid,
+                m.param_id.replace(/\0/g, '').trim(), m.param_value, now);
+        } else if (m.name === 'AUTOPILOT_VERSION') {
+            manager.onAutopilotVersion(srcSysid, {
+                flightSw: m.flight_sw_version,
+                board: m.board_version,
+                vendor: m.vendor_id,
+                product: m.product_id,
+            });
+        } else {
+            const fields = telemetry.fromMessage(m);
+            if (fields) manager.onTelemetry(srcSysid, fields, now);
         }
     });
     return handler;

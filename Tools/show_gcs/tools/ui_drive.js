@@ -210,7 +210,10 @@ function main() {
                 const ids = ['r-online','r-alert','r-linkage','links','selcount',
                     'b-ready','b-auth','b-start','b-estop','b-settings',
                     'fpreset','query','viewmode','points','detail','events',
-                    'settings','group-editor','emptystate'];
+                    'settings','group-editor','emptystate',
+                    'debug','b-debug','b-debug-close','debug-body',
+                    'readiness','b-ready-close','b-ready-refresh','b-ready-sub',
+                    'ready-table','ready-summary'];
                 return ids.every((id) => document.getElementById(id));
             })()`), 'core ids present');
             check('action buttons disabled while offline',
@@ -355,6 +358,53 @@ function main() {
                     { key: 'Escape', bubbles: true })); return true; })()`);
             await waitFor(win, `!(${shown('#emptystate')})`, 4000, 'filter clear');
             check('Esc clears the filter and restores the fleet', true);
+
+            // ---- readiness report modal (S4) ----
+            await js(win, `document.getElementById('b-ready').click()`);
+            await waitFor(win, shown('#readiness'), 4000, 'readiness opens');
+            check('就绪报告 opens as an overlay', true);
+            await waitFor(win, `document.querySelectorAll('#ready-table tbody tr')
+                .length === 3`, 4000, 'readiness rows');
+            check('readiness lists every vehicle',
+                await js(win, `${textOf('#ready-table')}.includes('Unit-1')
+                    && ${textOf('#ready-table')}.includes('Unit-3')`));
+            check('readiness summary counts ready/total',
+                await js(win, `${textOf('#ready-summary')}.includes('0/3')`));
+            check('not-ready vehicles are marked',
+                await js(win, `document.querySelectorAll(
+                    '#ready-table .row-notready').length === 3`));
+            await js(win, `document.getElementById('b-ready-close').click()`);
+            await waitFor(win, `!(${shown('#readiness')})`, 3000, 'ready closes');
+            check('✕ closes the readiness report', true);
+
+            // ---- per-vehicle debug card (S4) ----
+            await clickGrid(win, 3, 0);
+            await waitFor(win, shown('#detail'), 4000, 'detail for debug');
+            await js(win, `document.getElementById('b-debug').click()`);
+            await waitFor(win, shown('#debug'), 3000, 'debug card opens');
+            await waitFor(win,
+                `!!document.getElementById('dbg-cal-gyro')`, 4000,
+                'debug body rendered');
+            check('调试 opens the per-vehicle debug card', true);
+            check('debug card targets the selected vehicle',
+                await js(win, `${textOf('#debug-target')}.includes('sys1')`));
+            check('debug card has calibration/param/system controls',
+                await js(win, `(() => ['dbg-cal-gyro','dbg-cal-accel',
+                    'dbg-cal-baro','dbg-motor','dbg-throttle','dbg-pname',
+                    'dbg-pread','dbg-arm','dbg-disarm','dbg-reboot','dbg-mode']
+                    .every((id) => document.getElementById(id)))()`));
+            // a debug action with no link surfaces a clear toast
+            await js(win, `document.getElementById('dbg-cal-gyro').click()`);
+            await waitFor(win, `${textOf('#toast')}.includes('无链路')`, 4000,
+                'no-link feedback');
+            check('debug action without link reports clearly', true);
+            await js(win, `document.getElementById('b-debug-close').click()`);
+            await waitFor(win, `!(${shown('#debug')})`, 3000, 'debug closes');
+            check('✕ closes the debug card', true);
+            // Esc now also closes the remaining detail card
+            await keydown(win, 'Escape');
+            await waitFor(win, `!(${shown('#detail')})`, 3000, 'esc detail');
+            check('Esc closes the detail card after debug', true);
 
             // ---- screenshot (optional) ----
             const shot = process.env.UI_DRIVE_SHOT;

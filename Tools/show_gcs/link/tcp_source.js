@@ -35,6 +35,7 @@ class TcpSource {
     }
     sendUser1(p1, p2, p3) { if (this._handler) this._handler.sendUser1(p1, p2, p3); }
     sendSetMode(m) { if (this._handler) this._handler.sendSetMode(m); }
+    run(op) { if (this._handler) this._handler.run(op); }
     close() { if (this._socket) this._socket.destroy(); }
 }
 

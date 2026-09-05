@@ -29,11 +29,14 @@ function parseArgs(argv) {
 // sendForSysid - route one command message to a vehicle.  UDP vehicles
 // register a per-sysid handler in the collector on first frame; TCP
 // vehicles are TcpSource objects keyed by sysid.
+function resolveTarget(collector, tcpBySysid, sysid) {
+    const udp = collector.source(sysid);
+    return (udp && udp.handler) ? udp.handler : tcpBySysid.get(sysid);
+}
+
 function makeSendForSysid(collector, tcpBySysid) {
     return (sysid, msg) => {
-        const udp = collector.source(sysid);
-        const target = (udp && udp.handler) ? udp.handler
-            : tcpBySysid.get(sysid);
+        const target = resolveTarget(collector, tcpBySysid, sysid);
         if (!target) return;
         if (msg.user1) target.sendUser1(...msg.user1);
         if (msg.setMode) target.sendSetMode(msg.setMode);
@@ -54,9 +57,14 @@ class ShowGcsApp {
         void sendForSysid;
 
         // collector
-        const onAck = (sysid, result) => { if (this.bus) this.bus.ack(sysid); };
+        const onAck = (sysid, result) => {
+            if (this.bus) this.bus.ack(sysid);
+            this.logEvent(sysid, result === 0 ? 'none' : 'warn',
+                `命令回执 sys${sysid} result=${result}`);
+        };
         this.collector = new UdpCollector(this.manager,
-            (mgr, send) => makeHandler(mgr, send, { onAck }));
+            (mgr, send, sysid) =>
+                makeHandler(mgr, send, { onAck, sysid }));
         for (const p of ports) this.collector.attach(p);
 
         // TCP sources (SITL local validation, sysid 1)
@@ -159,6 +167,36 @@ ipcMain.handle('groups:update', (_e, n, patch) => {
 ipcMain.handle('groups:get', (_e, n) => {
     const g = loadSettings().groups[String(n)];
     return g ? g.sysids : [];
+});
+// debug ops (near-field panel, spec 5.0b): run one semantic action for
+// one vehicle, or broadcast the telemetry subscription on/off.
+const { actionToOps } = require('./link/debug_cmds.js');
+ipcMain.handle('debug:run', (_e, sysid, action, args) => {
+    const target = resolveTarget(inst.collector, inst.tcpBySysid, sysid);
+    if (!target || !action) return { ok: false };
+    try {
+        for (const op of actionToOps(action, args || {})) target.run(op);
+        return { ok: true };
+    } catch (err) {
+        return { ok: false, error: String(err && err.message || err) };
+    }
+});
+ipcMain.handle('debug:subscribe', (_e, mode) => {
+    let targets = 0;
+    for (const sysid of inst.manager.vehicles().keys()) {
+        const t = resolveTarget(inst.collector, inst.tcpBySysid, sysid);
+        if (!t) continue;
+        for (const op of actionToOps('subscribe', { on: mode === 'on' })) {
+            t.run(op);
+        }
+        targets++;
+    }
+    return { ok: true, targets };
+});
+const { fleetReadiness } = require('./fleet/readiness.js');
+ipcMain.handle('fleet:readiness', () => {
+    const r = fleetReadiness(inst.manager.vehicles());
+    return { ...r, ts: Date.now() };
 });
 }
 

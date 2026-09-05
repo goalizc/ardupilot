@@ -70,3 +70,76 @@ test('ingest sysidHint routes to the right vehicle', () => {
     assert.strictEqual(fm.vehicle(1).status, null);
     assert.strictEqual(fm.vehicle(2).status.stageName, 'performing');
 });
+
+// decodeSent - parse a frame the handler sent back out.
+function decodeSent(buf) {
+    const { MAVLink20Processor } = require('../mavlink.js');
+    const dec = new MAVLink20Processor(undefined, 255, 0);
+    let got = null;
+    dec.on('message', (m) => { got = m; });
+    dec.parseBuffer(buf);
+    return got;
+}
+
+test('ATTITUDE frame feeds telemetry roll/pitch', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 's1');
+    const handler = makeHandler(fm, () => {});
+    const { mavlink20, MAVLink20Processor } = require('../mavlink.js');
+    const mav = new MAVLink20Processor(undefined, 1, 1);
+    const msg = new mavlink20.messages.attitude(100, 0.2, -0.4, 0, 0, 0, 0);
+    handler.ingest(Buffer.from(msg.pack(mav)));
+    const t = fm.vehicle(1).telemetry;
+    assert.ok(Math.abs(t.roll - 0.2) < 1e-6);
+    assert.ok(Math.abs(t.pitch + 0.4) < 1e-6);
+});
+
+test('PARAM_VALUE frame caches the param echo', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 's1');
+    const handler = makeHandler(fm, () => {});
+    const { mavlink20, MAVLink20Processor } = require('../mavlink.js');
+    const mav = new MAVLink20Processor(undefined, 1, 1);
+    const msg = new mavlink20.messages.param_value(
+        'SHOW_STATUS_HZ', 0.5, 9, 5, 3);
+    handler.ingest(Buffer.from(msg.pack(mav)));
+    const v = fm.vehicle(1);
+    assert.ok(Math.abs(v.params.SHOW_STATUS_HZ - 0.5) < 1e-6);
+    assert.strictEqual(v.lastParam.name, 'SHOW_STATUS_HZ');
+});
+
+test('run(cmd) sends a COMMAND_LONG with command and params', () => {
+    const sent = [];
+    const handler = makeHandler(new FleetManager(), (b) => sent.push(b));
+    handler.run({ kind: 'cmd', cmd: 241, params: [1, 0, 0, 0, 0, 0, 0] });
+    const m = decodeSent(sent[0]);
+    assert.strictEqual(m.name, 'COMMAND_LONG');
+    assert.strictEqual(m.command, 241);
+    assert.strictEqual(m.param1, 1);
+});
+
+test('run(param_read / param_set) packs the param protocol', () => {
+    const sent = [];
+    const handler = makeHandler(new FleetManager(), (b) => sent.push(b));
+    handler.run({ kind: 'param_read', name: 'SHOW_STATUS_HZ' });
+    const rd = decodeSent(sent[0]);
+    assert.strictEqual(rd.name, 'PARAM_REQUEST_READ');
+    assert.strictEqual(rd.param_id.replace(/\0/g, '').trim(), 'SHOW_STATUS_HZ');
+    assert.strictEqual(rd.param_index, -1);
+
+    handler.run({ kind: 'param_set', name: 'SHOW_STATUS_HZ', value: 0.5,
+                  type: 9 });
+    const st = decodeSent(sent[1]);
+    assert.strictEqual(st.name, 'PARAM_SET');
+    assert.strictEqual(st.param_type, 9);
+    assert.ok(Math.abs(st.param_value - 0.5) < 1e-6);
+});
+
+test('commands target the handler source sysid', () => {
+    const sent = [];
+    const handler = makeHandler(new FleetManager(), (b) => sent.push(b),
+        { sysid: 7 });
+    handler.run({ kind: 'cmd', cmd: 400, params: [1, 0, 0, 0, 0, 0, 0] });
+    const m = decodeSent(sent[0]);
+    assert.strictEqual(m.target_system, 7);
+});

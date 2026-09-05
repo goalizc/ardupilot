@@ -46,6 +46,42 @@ test('telemetry stored per vehicle', () => {
     assert.strictEqual(v.telemetry.health.gps, false);
 });
 
+test('telemetry fields merge across message types', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 'a1');
+    fm.onTelemetry(1, { roll: 0.1, pitch: -0.2 }, 1000);
+    fm.onTelemetry(1, { battVolt: 4.1, battPct: 90 }, 1001);
+    const t = fm.vehicle(1).telemetry;
+    assert.strictEqual(t.roll, 0.1);               // first fields kept
+    assert.strictEqual(t.battVolt, 4.1);           // second fields added
+});
+
+test('telemetry health merges per sensor, not wholesale', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 'a1');
+    fm.onTelemetry(1, { health: { gps: true, mag: false } }, 1000);
+    fm.onTelemetry(1, { health: { gps: false } }, 1001);
+    const h = fm.vehicle(1).telemetry.health;
+    assert.strictEqual(h.gps, false);
+    assert.strictEqual(h.mag, false);              // mag from first kept
+});
+
+test('param value cached and exposed as lastParam', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 'a1');
+    fm.onParamValue(1, 'SHOW_STATUS_HZ', 1.0, 1000);
+    const v = fm.vehicle(1);
+    assert.strictEqual(v.params.SHOW_STATUS_HZ, 1.0);
+    assert.deepStrictEqual(v.lastParam, { name: 'SHOW_STATUS_HZ', value: 1.0 });
+});
+
+test('autopilot version stored per vehicle', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 'a1');
+    fm.onAutopilotVersion(1, { flightSw: 0x06020000, board: 0 }, 1000);
+    assert.strictEqual(fm.vehicle(1).autopilot.flightSw, 0x06020000);
+});
+
 test('statustext keywords raise warn', () => {
     const fm = new FleetManager();
     fm.addVehicle(1, 'a1');
