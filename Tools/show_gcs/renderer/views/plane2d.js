@@ -36,21 +36,21 @@ export function headingDir(headingDeg, phiDeg) {
 }
 
 // dartPoints - the vehicle symbol: a symmetric concave dart (an
-// arrowhead).  Forward is +x (the heading direction): a sharp 30° nose,
-// two 30° wings, and a 270° reflex notch between the wings at the tail.
+// arrowhead).  Forward is +x (the heading direction): a sharp 45° nose,
+// two 27° wings, and a 261° reflex notch between the wings at the tail.
 // Vertices are local to a north-up frame centred on the vehicle, scaled
 // so the caller's `size` is one screen pixel of half-span.  The angles
-// were solved exactly (nose 30° / wings 30° / tail reflex 270°, summing
-// to 360°); forward +x, so the nose sits at +0.6597, the wings behind at
-// -0.3062 (+/- 0.2588), the tail notch at -0.0473.
+// were solved exactly (nose 45° / wings 27° / tail reflex 261°, summing
+// to 360°); forward +x, so the nose sits at +0.6111, the wings behind at
+// -0.3128 (+/- 0.3827), the tail notch at +0.0146.
 // Returns [ [x,y] x4 ] in traversal order (nose, wing+, tail, wing-).
 export function dartPoints(size) {
     const s = size;
     return [
-        [0.6597 * s, 0],             // nose (sharp 30°, points along heading)
-        [-0.3062 * s, 0.2588 * s],   // upper wing (30°)
-        [-0.0473 * s, 0],            // concave tail notch (270° reflex)
-        [-0.3062 * s, -0.2588 * s],  // lower wing (30°)
+        [0.6111 * s, 0],             // nose (sharp 45°, points along heading)
+        [-0.3128 * s, 0.3827 * s],   // upper wing (27°)
+        [0.0146 * s, 0],             // concave tail notch (261° reflex)
+        [-0.3128 * s, -0.3827 * s],  // lower wing (27°)
     ];
 }
 
@@ -188,12 +188,13 @@ function gridStep(s) {
 }
 
 // --- draw --------------------------------------------------------- //
-export function draw(ctx) {
+export function draw(ctx, live) {
     const cvEl = cv();
     const w = cvEl.clientWidth || 300;
     const h = cvEl.clientHeight || 200;
     ctx.clearRect(0, 0, w, h);
     const list = visible().filter((v) => v.x !== undefined);
+    const liveSet = live ? new Set(live) : null;
     ctx.save();
     ctx.fillStyle = color('text-dim');
     ctx.font = `12px ${mono()}`;
@@ -262,25 +263,30 @@ export function draw(ctx) {
         ctx.lineWidth = 1.5;
         ctx.stroke();
         ctx.globalAlpha = 1;
-        // status dot (north-up, top-right of the symbol): the shape is
-        // now a uniform dart, so the alert level reads again via a small
-        // marker in addition to the fill colour.
-        const dotColor = alertColor(v.alert);
-        ctx.fillStyle = dotColor;
-        ctx.beginPath();
-        ctx.arc(p.x + size * 0.9, p.y - size * 0.9, 2.6, 0, Math.PI * 2);
-        ctx.fill();
         const selected = state.selectedSysids.has(v.sysid)
             || v.sysid === state.selected;
-        if (selected) {
-            ctx.strokeStyle = color('accent');
+        if (selected || (liveSet && liveSet.has(v.sysid))) {
+            ctx.strokeStyle = liveSet && liveSet.has(v.sysid)
+                ? color('accent') : color('accent');
             ctx.lineWidth = 1.5;
             ctx.beginPath();
             ctx.arc(p.x, p.y, size * 1.4, 0, Math.PI * 2);
             ctx.stroke();
+        } else if (liveSet && state.selectedSysids.has(v.sysid)) {
+            // old member about to be dropped by the marquee -> dimmed
+            ctx.strokeStyle = color('off');
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.arc(p.x, p.y, size * 1.4, 0, Math.PI * 2);
+            ctx.stroke();
         }
+        // sysid directly below the icon (the dart fill colour already
+        // encodes status, so there is no separate status dot).
         ctx.fillStyle = color('text-dim');
-        ctx.fillText(`sys${v.sysid}`, p.x + size + 3, p.y - size - 2);
+        ctx.font = `11px ${mono()}`;
+        const label = `sys${v.sysid}`;
+        const lw = ctx.measureText(label).width;
+        ctx.fillText(label, p.x - lw / 2, p.y + size + 14);
     }
 
     // status text / empty states
@@ -333,17 +339,37 @@ export function hit(x, y) {
     return best;
 }
 
+// boxSelect - the sysids whose projected position lies inside the screen
+// rect (x0,y0)-(x1,y1) in canvas coordinates.  Used by the left-button
+// marquee in the 二维 view (mirrors the point-field box select).
+export function boxSelect(x0, y0, x1, y1) {
+    const cvEl = cv();
+    const w = cvEl.clientWidth || 300;
+    const h = cvEl.clientHeight || 200;
+    const left = Math.min(x0, x1), right = Math.max(x0, x1);
+    const top = Math.min(y0, y1), bottom = Math.max(y0, y1);
+    const hitIds = [];
+    for (const v of visible()) {
+        if (v.x === undefined) continue;
+        const p = project(w, h, v.x, v.y);
+        if (p.x >= left && p.x <= right && p.y >= top && p.y <= bottom) {
+            hitIds.push(v.sysid);
+        }
+    }
+    return hitIds;
+}
+
 // --- interaction -------------------------------------------------- //
 export function onDown(e) {
     const r = cv().getBoundingClientRect();
     const x = e.clientX - r.left, y = e.clientY - r.top;
-    if (e.button !== 0) return;
+    if (e.button !== 1) return;       // middle-button drag pans the view
     gesture = { sx: x, sy: y, pan0x: view.panx, pan0y: view.pany,
                 moved: false };
     suppressClick = false;
 }
 export function onMove(e) {
-    if (e.buttons === 0) {           // pointer not pressed: never pan
+    if (e.buttons !== 4) {           // middle button not held: no pan
         if (gesture && !gesture.moved) gesture = null;
         return;
     }

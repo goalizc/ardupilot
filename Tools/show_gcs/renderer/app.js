@@ -30,7 +30,7 @@ const viewModes = {
     },
     plane2d: {
         label: '二维',
-        draw: () => plane2d.draw(ctx),
+        draw: (live) => plane2d.draw(ctx, live),
         hit: (x, y) => plane2d.hit(x, y),
     },
 };
@@ -67,6 +67,16 @@ function computePreview(g, x, y, ctrl, shift) {
     const hits = pointsView.vehiclesInRect(
         canvas.clientWidth || 300, canvas.clientHeight || 200,
         pointsView.filteredVehicles(), g.x0, g.y0, x, y);
+    const sel = [...state.selectedSysids];
+    if (shift) return sel.filter((id) => !hits.includes(id));
+    if (ctrl) return [...new Set([...sel, ...hits])];
+    return hits;
+}
+
+// planePreview - same modifier semantics for the 二维 box select (uses
+// the projected world positions via the plane view's boxSelect).
+function planePreview(g, x, y, ctrl, shift) {
+    const hits = plane2d.boxSelect(g.x0, g.y0, x, y);
     const sel = [...state.selectedSysids];
     if (shift) return sel.filter((id) => !hits.includes(id));
     if (ctrl) return [...new Set([...sel, ...hits])];
@@ -117,7 +127,7 @@ function renderFrame() {
         : null;
     const n = state.view === 'points'
         ? pointsView.draw(ctx, live)
-        : vm.draw();
+        : vm.draw(live);
     emptyState.classList.toggle('hidden', n > 0);
     if (gesture && gesture.active) drawMarquee(gesture);
 }
@@ -129,7 +139,16 @@ function queueFrame() {
 }
 
 canvas.addEventListener('mousedown', (e) => {
-    if (state.view !== 'points') { plane2d.onDown(e); return; }
+    if (state.view !== 'points') {
+        // 二维: middle-button drags to pan; left-button runs the same
+        // marquee/select as the point-field view.
+        if (e.button === 1) { plane2d.onDown(e); return; }
+        if (e.button !== 0) return;
+        const p = canvasPos(e);
+        gesture = { x0: p.x, y0: p.y, active: false, live: null };
+        suppressClick = false;
+        return;
+    }
     if (e.button !== 0) return;
     const p = canvasPos(e);
     gesture = { x0: p.x, y0: p.y, active: false, live: null };
@@ -137,7 +156,23 @@ canvas.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mousemove', (e) => {
-    if (state.view !== 'points') { plane2d.onMove(e); return; }
+    if (state.view !== 'points') {
+        if (e.buttons === 4) { plane2d.onMove(e); return; }   // middle btn pan
+        if (!gesture) return;
+        const p = canvasPos(e);
+        if (!gesture.active
+            && (Math.abs(p.x - gesture.x0) > 4 || Math.abs(p.y - gesture.y0) > 4)) {
+            gesture.active = true;      // a drag, not a click
+            suppressClick = true;
+        }
+        if (gesture.active) {
+            gesture.x1 = p.x; gesture.y1 = p.y;
+            gesture.live = planePreview(gesture, p.x, p.y,
+                e.ctrlKey || e.metaKey, e.shiftKey);
+            queueFrame();
+        }
+        return;
+    }
     if (!gesture) return;
     const p = canvasPos(e);
     if (!gesture.active
@@ -154,14 +189,19 @@ window.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('mouseup', (e) => {
+    if (state.view !== 'points' && e.button === 1) {
+        plane2d.onUp();
+        return;
+    }
     const g = gesture;
     if (!g) return;
     gesture = null;
     if (!g.active) return;          // a plain click; click handler runs
     suppressClick = true;           // drag release must not re-click
     const p = canvasPos(e);
-    const live = computePreview(g, p.x, p.y,
-        e.ctrlKey || e.metaKey, e.shiftKey);
+    const live = (state.view !== 'points')
+        ? planePreview(g, p.x, p.y, e.ctrlKey || e.metaKey, e.shiftKey)
+        : computePreview(g, p.x, p.y, e.ctrlKey || e.metaKey, e.shiftKey);
     actions.setMultiSelect(live);
     renderFrame();
 });

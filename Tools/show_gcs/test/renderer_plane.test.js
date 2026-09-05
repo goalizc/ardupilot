@@ -152,17 +152,17 @@ test('dart is symmetric and forward = +x', async () => {
     assert.ok(Math.abs(pts[2][1]) < 1e-9);
 });
 
-test('dart interior angles are 30 / 30 / 30 / 270', async () => {
+test('dart interior angles are 45 / 27 / 27 / 261', async () => {
     const { dartPoints } = await load();
     const pts = dartPoints(10);
     const angles = pts.map((_, i) => interiorAngle(pts, i));
     // traversal order: nose(0), wing+(1), tail(2), wing-(3).  The dart is
     // concave at the tail, so the interior angle there is the reflex
     // (360 - acute); the other three are convex.
-    assert.ok(Math.abs(angles[0] - 30) < 0.5, 'nose ' + angles[0]);
-    assert.ok(Math.abs(angles[1] - 30) < 0.5, 'wing+ ' + angles[1]);
-    assert.ok(Math.abs(angles[2] - 90) < 0.5, 'tail acute ' + angles[2]);
-    assert.ok(Math.abs(angles[3] - 30) < 0.5, 'wing- ' + angles[3]);
+    assert.ok(Math.abs(angles[0] - 45) < 0.5, 'nose ' + angles[0]);
+    assert.ok(Math.abs(angles[1] - 27) < 0.5, 'wing+ ' + angles[1]);
+    assert.ok(Math.abs(angles[2] - 99) < 0.5, 'tail acute ' + angles[2]);
+    assert.ok(Math.abs(angles[3] - 27) < 0.5, 'wing- ' + angles[3]);
     const reflexSum = angles[0] + angles[1] + angles[3]
         + (360 - angles[2]);
     assert.ok(Math.abs(reflexSum - 360) < 1, 'reflex sum ' + reflexSum);
