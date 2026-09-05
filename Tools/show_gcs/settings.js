@@ -6,7 +6,11 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 
-const FILE = path.join(os.homedir(), '.config', 'show-gcs.json');
+// FILE - config location.  SHOW_GCS_CONFIG lets automated drivers
+// (tools/ui_drive.js) run against a throwaway file instead of the
+// operator's real configuration.
+const FILE = process.env.SHOW_GCS_CONFIG
+    || path.join(os.homedir(), '.config', 'show-gcs.json');
 
 function defaults() {
     const groups = {};
