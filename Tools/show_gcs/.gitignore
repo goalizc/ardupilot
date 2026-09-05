@@ -1,1 +1,5 @@
 node_modules/
+# The repo-root .gitignore ignores every index.html (an artifact rule
+# for generated parameter docs).  show_gcs' renderer HTML is real
+# source, so re-include it here; git check-ignore confirms.
+!renderer/index.html
