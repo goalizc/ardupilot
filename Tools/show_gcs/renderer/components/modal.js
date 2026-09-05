@@ -26,7 +26,8 @@ export function openModal({ title, body, size, onClose } = {}) {
     const overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
     const modal = document.createElement('div');
-    modal.className = 'modal' + (size === 'lg' ? ' modal-lg' : '');
+    modal.className = 'modal' + (size === 'lg' ? ' modal-lg'
+        : size === 'xl' ? ' modal-xl' : '');
     modal.innerHTML =
         `<div class="card-head"><h3></h3><div class="head-actions">
            <button class="btn ghost" aria-label="关闭" title="关闭 (Esc)"></button>

@@ -198,6 +198,7 @@ tbody tr:last-child td { border-bottom: 0; }
     animation: modal-in var(--t-med) ease-out;
 }
 .modal.modal-lg { width: min(980px, 96vw); }
+.modal.modal-xl { width: min(1320px, 97vw); max-height: 94vh; }
 @keyframes modal-in {
     from { opacity: 0; transform: translateY(8px) scale(0.99); }
     to { opacity: 1; transform: none; }
@@ -296,3 +297,21 @@ tbody tr:last-child td { border-bottom: 0; }
     opacity: 0.75; }
 .btn.group-pick.has { border-color: var(--accent); color: var(--text); }
 .btn.group-pick:not(.has) { color: var(--text-faint); }
+
+/* info table (readiness etc): dense, status-coloured, sortable */
+.info-table { font-size: var(--fs-note); }
+.info-table th.sortable { cursor: pointer; user-select: none; }
+.info-table th.sortable:hover { color: var(--text); }
+.info-table th .arrow { color: var(--accent); margin-left: 4px;
+    font-size: 11px; }
+.info-table td.num, .info-table th.num { text-align: right;
+    font-family: var(--font-mono); }
+.info-table tr.row-notready td { background: rgba(255, 77, 94, 0.05); }
+.info-table tr.row-notready:hover td {
+    background: rgba(255, 77, 94, 0.10); }
+.info-table .st { display: inline-flex; align-items: center; gap: 6px; }
+.info-table .st .dot { width: 8px; height: 8px; }
+.info-table .st.ok { color: var(--ok); }
+.info-table .st.bad { color: var(--danger); font-weight: 600; }
+.info-table .okc { color: var(--ok); }
+.info-table .badd { color: var(--danger); font-weight: 600; }

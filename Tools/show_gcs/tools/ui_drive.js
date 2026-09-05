@@ -382,18 +382,43 @@ function main() {
                 'filter clear');
             check('Esc clears the filter and restores the fleet', true);
 
-            // ---- readiness modal + row drill-down ----
+            // ---- readiness modal: xl info table with sorting ----
             await js(win, `document.getElementById('b-ready').click()`);
             await waitFor(win,
                 `${exists('#ready-table')} && document.querySelectorAll(
                     '#ready-table tbody tr').length === 3`, 6000,
                 'readiness rows');
-            check('readiness modal lists every vehicle',
-                await js(win, `${textOf('#ready-table')}.includes('Unit-1')
+            check('readiness opens as the extra-large info table',
+                await js(win, `!!document.querySelector('#modal-root .modal-xl')
+                    && ${textOf('#ready-table')}.includes('Unit-1')
                     && ${textOf('#ready-table')}.includes('Unit-3')`));
             check('not-ready rows are marked',
                 await js(win, `document.querySelectorAll(
                     '#ready-table .row-notready').length === 3`));
+            check('sortable column headers exist',
+                await js(win, `document.querySelectorAll(
+                    '#ready-table th.sortable').length >= 10`));
+            // default order is sysid asc -> first row sys1
+            check('default order starts with sys1',
+                await js(win, `(() => { const tr = document.querySelector(
+                    '#ready-table tbody tr[data-sysid]');
+                    return tr && tr.dataset.sysid === '1'; })()`));
+            // sort by 电量 asc -> lowest (Unit-2 3.55V) first
+            await js(win, `document.querySelector(
+                '#ready-table th[data-key="volt"]').click()`);
+            await waitFor(win, `(() => { const tr = document.querySelector(
+                '#ready-table tbody tr[data-sysid]');
+                return tr && tr.dataset.sysid === '2'; })()`, 4000,
+                'sort volt asc');
+            check('clicking 电量 sorts ascending (lowest first)', true);
+            // again -> desc -> Unit-1 (4.0V) first
+            await js(win, `document.querySelector(
+                '#ready-table th[data-key="volt"]').click()`);
+            await waitFor(win, `(() => { const tr = document.querySelector(
+                '#ready-table tbody tr[data-sysid]');
+                return tr && tr.dataset.sysid === '1'; })()`, 4000,
+                'sort volt desc');
+            check('clicking again flips to descending (highest first)', true);
             await js(win, `document.querySelector(
                 '#ready-table tr[data-sysid="3"]').click()`);
             await waitFor(win, exists('#modal-root .tabbar'), 4000,

@@ -159,6 +159,13 @@ app.whenReady().then(async () => {
     await waitFor(win,
         `document.querySelectorAll('#ready-table tbody tr').length === 3`);
     await shot(win, '5-readiness.png');
+    // sorted by 电量 desc
+    await js(win, `document.querySelector(
+        '#ready-table th[data-key="volt"]').click()`);
+    await js(win, `document.querySelector(
+        '#ready-table th[data-key="volt"]').click()`);
+    await new Promise((r) => setTimeout(r, 400));
+    await shot(win, '5b-readiness-sorted.png');
     await js(win, `document.querySelector('#modal-root .head-actions .btn').click()`);
     await waitFor(win, `!document.querySelector('#modal-root .modal-overlay')`);
 
