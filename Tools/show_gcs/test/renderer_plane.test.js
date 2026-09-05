@@ -125,3 +125,62 @@ test('headingDir unchanged length and sign-invariant', async () => {
         assert.ok(Math.abs(Math.hypot(d.x, d.y) - 1) < 1e-9, 'unit ' + phiDeg);
     }
 });
+
+// dartPoints / rotatePoints - the vehicle dart symbol.  The nose (index
+// 0) must be the sharp 30° point and point along +x before rotation;
+// rotatePoints then spins it to follow a screen heading direction.
+function interiorAngle(pts, i) {
+    const n = pts.length;
+    const p = pts[(i - 1 + n) % n], q = pts[i], r = pts[(i + 1) % n];
+    const u = [q[0] - p[0], q[1] - p[1]], v = [q[0] - r[0], q[1] - r[1]];
+    const dot = u[0] * v[0] + u[1] * v[1];
+    const a = Math.acos(dot / (Math.hypot(u[0], u[1]) * Math.hypot(v[0], v[1])));
+    return a * 180 / Math.PI;
+}
+
+test('dart is symmetric and forward = +x', async () => {
+    const { dartPoints } = await load();
+    const pts = dartPoints(10);
+    assert.strictEqual(pts.length, 4);
+    // nose at +x with y=0
+    assert.ok(Math.abs(pts[0][0]) > 0 && Math.abs(pts[0][1]) < 1e-9);
+    // wings at equal +-y, same x
+    assert.ok(Math.abs(pts[1][0] - pts[3][0]) < 1e-9);
+    assert.ok(pts[1][1] > 0 && pts[3][1] < 0);
+    assert.ok(Math.abs(pts[1][1] + pts[3][1]) < 1e-9);
+    // tail notch on the axis, x between nose and wings
+    assert.ok(Math.abs(pts[2][1]) < 1e-9);
+});
+
+test('dart interior angles are 30 / 30 / 30 / 270', async () => {
+    const { dartPoints } = await load();
+    const pts = dartPoints(10);
+    const angles = pts.map((_, i) => interiorAngle(pts, i));
+    // traversal order: nose(0), wing+(1), tail(2), wing-(3).  The dart is
+    // concave at the tail, so the interior angle there is the reflex
+    // (360 - acute); the other three are convex.
+    assert.ok(Math.abs(angles[0] - 30) < 0.5, 'nose ' + angles[0]);
+    assert.ok(Math.abs(angles[1] - 30) < 0.5, 'wing+ ' + angles[1]);
+    assert.ok(Math.abs(angles[2] - 90) < 0.5, 'tail acute ' + angles[2]);
+    assert.ok(Math.abs(angles[3] - 30) < 0.5, 'wing- ' + angles[3]);
+    const reflexSum = angles[0] + angles[1] + angles[3]
+        + (360 - angles[2]);
+    assert.ok(Math.abs(reflexSum - 360) < 1, 'reflex sum ' + reflexSum);
+});
+
+test('rotatePoints spins the nose to a heading direction', async () => {
+    const { dartPoints, rotatePoints } = await load();
+    const pts = dartPoints(10);
+    // north (0,-1): nose should point up (negative y is up in screen)
+    const north = rotatePoints(pts, { x: 0, y: -1 });
+    assert.ok(Math.abs(north[0][0]) < 1e-9 && north[0][1] < 0,
+        'nose up ' + JSON.stringify(north[0]));
+    // east (1,0): nose should point right
+    const east = rotatePoints(pts, { x: 1, y: 0 });
+    assert.ok(Math.abs(east[0][1]) < 1e-9 && east[0][0] > 0,
+        'nose right ' + JSON.stringify(east[0]));
+    // rotation preserves distances from the origin
+    const d0 = Math.hypot(pts[1][0], pts[1][1]);
+    const d1 = Math.hypot(north[1][0], north[1][1]);
+    assert.ok(Math.abs(d0 - d1) < 1e-9, 'wing distance preserved');
+});

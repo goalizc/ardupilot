@@ -5,7 +5,7 @@
 // are exported for unit tests; colours come from the theme tokens.
 import { state, actions } from '../core/state.js';
 import { getVar } from '../core/theme.js';
-import { alertStyle, alertColor } from './points.js';
+import { alertColor } from './points.js';
 
 // --- viewport state ----------------------------------------------- //
 const view = { s: 1, phi: 0, panx: 0, pany: 0 };   // scale, rot deg, pan px
@@ -33,6 +33,32 @@ export function headingDir(headingDeg, phiDeg) {
     const sy = -nx * Math.cos(r) + ny * Math.sin(r);   // project().dy
     const m = Math.hypot(sx, sy) || 1;
     return { x: sx / m, y: sy / m };
+}
+
+// dartPoints - the vehicle symbol: a symmetric concave dart (an
+// arrowhead).  Forward is +x (the heading direction): a sharp 30° nose,
+// two 30° wings, and a 270° reflex notch between the wings at the tail.
+// Vertices are local to a north-up frame centred on the vehicle, scaled
+// so the caller's `size` is one screen pixel of half-span.  The angles
+// were solved exactly (nose 30° / wings 30° / tail reflex 270°, summing
+// to 360°); forward +x, so the nose sits at +0.6597, the wings behind at
+// -0.3062 (+/- 0.2588), the tail notch at -0.0473.
+// Returns [ [x,y] x4 ] in traversal order (nose, wing+, tail, wing-).
+export function dartPoints(size) {
+    const s = size;
+    return [
+        [0.6597 * s, 0],             // nose (sharp 30°, points along heading)
+        [-0.3062 * s, 0.2588 * s],   // upper wing (30°)
+        [-0.0473 * s, 0],            // concave tail notch (270° reflex)
+        [-0.3062 * s, -0.2588 * s],  // lower wing (30°)
+    ];
+}
+
+// rotatePoints - spin local dart vertices so the nose follows a screen
+// direction (dx, dy).  Returns a new array of [x, y]; pts untouched.
+export function rotatePoints(pts, dir) {
+    const c = dir.x, s = dir.y;
+    return pts.map(([x, y]) => [x * c - y * s, x * s + y * c]);
 }
 
 // fitViewport - given fleet world points (show-frame m) and a canvas of
@@ -210,75 +236,51 @@ export function draw(ctx) {
     ctx.font = `11px ${mono()}`;
     ctx.fillText('原点', o.x + 10, o.y + 14);
 
-    // vehicles: state shape + heading arrow + sysid
+    // vehicles: dart symbol (nose = heading) + status dot + sysid
     for (const v of list) {
         const p = project(w, h, v.x, v.y);
         if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) continue;
-        const st = alertStyle(v.alert);
         // symbol stays a constant screen size under zoom
-        const rad = 7;
-        ctx.fillStyle = alertColor(v.alert);
-        ctx.globalAlpha = 0.95;
+        const size = 26;                       // dart half-wing px (screen)
+        const col = alertColor(v.alert);
+        const dir = (typeof v.heading === 'number')
+            ? headingDir(v.heading, view.phi)
+            : { x: 1, y: 0 };                  // no heading: nose points east
+        const pts = rotatePoints(dartPoints(1), dir);
+        ctx.globalAlpha = 0.96;
+        ctx.fillStyle = col;
         ctx.beginPath();
-        if (st.shape === 'diamond') {
-            diamond(ctx, p.x, p.y, rad * 1.3);
-        } else if (st.shape === 'square') {
-            ctx.rect(p.x - rad, p.y - rad, rad * 2, rad * 2);
-        } else {
-            ctx.arc(p.x, p.y, rad, 0, Math.PI * 2);
+        for (let i = 0; i < pts.length; i++) {
+            const x = p.x + pts[i][0] * size;
+            const y = p.y + pts[i][1] * size;
+            if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
         }
+        ctx.closePath();
         ctx.fill();
+        // page-colour outline keeps the dart legible on any theme/grid
+        ctx.strokeStyle = color('bg-page');
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
         ctx.globalAlpha = 1;
-        // heading indicator: bold shaft + large arrowhead that follows
-        // the view rotation (headingDir, not the raw heading angle) so
-        // the arrow tracks the vehicle after the user spins the view.
-        if (typeof v.heading === 'number') {
-            const col = alertColor(v.alert);
-            const dir = headingDir(v.heading, view.phi);
-            const len = rad * 4.2;
-            const start = { x: p.x + dir.x * 5, y: p.y + dir.y * 5 };
-            const tip = { x: p.x + dir.x * len, y: p.y + dir.y * len };
-            // page-colour under-stroke keeps the arrow legible on grid
-            const strokeArrow = (line, width) => {
-                ctx.strokeStyle = line;
-                ctx.lineWidth = width;
-                ctx.lineCap = 'round';
-                ctx.beginPath();
-                ctx.moveTo(start.x, start.y);
-                ctx.lineTo(tip.x, tip.y);
-                ctx.stroke();
-                ctx.lineCap = 'butt';
-            };
-            strokeArrow(color('bg-page'), 5.5);
-            strokeArrow(col, 3);
-            const hs = 16;
-            const ang = Math.atan2(dir.y, dir.x);
-            const bx = tip.x - hs * Math.cos(ang - 0.42);
-            const by = tip.y - hs * Math.sin(ang - 0.42);
-            const cx2 = tip.x - hs * Math.cos(ang + 0.42);
-            const cy2 = tip.y - hs * Math.sin(ang + 0.42);
-            ctx.fillStyle = col;
-            ctx.beginPath();
-            ctx.moveTo(tip.x, tip.y);
-            ctx.lineTo(bx, by);
-            ctx.lineTo(cx2, cy2);
-            ctx.closePath();
-            ctx.fill();
-            ctx.strokeStyle = color('bg-page');
-            ctx.lineWidth = 2;
-            ctx.stroke();
-        }
+        // status dot (north-up, top-right of the symbol): the shape is
+        // now a uniform dart, so the alert level reads again via a small
+        // marker in addition to the fill colour.
+        const dotColor = alertColor(v.alert);
+        ctx.fillStyle = dotColor;
+        ctx.beginPath();
+        ctx.arc(p.x + size * 0.9, p.y - size * 0.9, 2.6, 0, Math.PI * 2);
+        ctx.fill();
         const selected = state.selectedSysids.has(v.sysid)
             || v.sysid === state.selected;
         if (selected) {
             ctx.strokeStyle = color('accent');
             ctx.lineWidth = 1.5;
             ctx.beginPath();
-            ctx.arc(p.x, p.y, rad + 4, 0, Math.PI * 2);
+            ctx.arc(p.x, p.y, size * 1.4, 0, Math.PI * 2);
             ctx.stroke();
         }
         ctx.fillStyle = color('text-dim');
-        ctx.fillText(`sys${v.sysid}`, p.x + rad + 3, p.y - rad - 2);
+        ctx.fillText(`sys${v.sysid}`, p.x + size + 3, p.y - size - 2);
     }
 
     // status text / empty states
@@ -300,10 +302,6 @@ export function draw(ctx) {
     return list.length;
 }
 
-function diamond(ctx, x, y, r) {
-    ctx.moveTo(x, y - r); ctx.lineTo(x + r, y);
-    ctx.lineTo(x, y + r); ctx.lineTo(x - r, y); ctx.closePath();
-}
 function drawArrow(ctx, x0, y0, x1, y1, fill) {
     const ang = Math.atan2(y1 - y0, x1 - x0);
     ctx.fillStyle = fill;
