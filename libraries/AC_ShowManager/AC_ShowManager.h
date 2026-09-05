@@ -141,7 +141,19 @@ public:
     // current show stage (0=off,1=waiting,2=takeoff,3=performing,4=end);
     // reported by ModeShow via set_stage
     uint8_t stage() const { return _stage; }
-    void set_stage(uint8_t stage) { _stage = stage; }
+    void set_stage(uint8_t stage) {
+        _stage = stage;
+        if (stage != 0) {
+            // entering any show stage arms periodic reporting and pushes
+            // an immediate STATUS report (stage change notification)
+            _report_active = true;
+            request_status_send();
+        }
+    }
+
+    // is periodic STATUS reporting active (vehicle has been in SHOW mode
+    // since the last clear)?
+    bool report_active() const { return _report_active; }
 
 private:
 
@@ -174,6 +186,9 @@ private:
     AP_Float _takeoff_err_m;        // max horizontal distance from launch point (m)
     AP_Int8 _post_action;           // action at the end of the show
     AP_Float _vel_ff_gain;          // velocity feedforward gain for the show player
+    AP_Float _status_hz;            // periodic STATUS report rate while in SHOW (Hz)
+    bool _report_active;            // periodic reporting armed (in SHOW since clear)
+    uint32_t _last_status_ms;       // wall time of the last periodic STATUS push
 
     // P5 protocol state
     AP_Int8 _authorization;         // 0=revoked, 1=granted

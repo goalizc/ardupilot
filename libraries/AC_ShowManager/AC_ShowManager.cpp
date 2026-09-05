@@ -146,6 +146,21 @@ const AP_Param::GroupInfo AC_ShowManager::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("AUTH", 15, AC_ShowManager, _authorization, 1),
 
+    // @Param: STATUS_HZ
+    // @DisplayName: Show status report rate
+    // @Description: How often the vehicle pushes a show status report
+    //   (DATA16 STATUS) to the GCS while it is in SHOW mode.  The ground
+    //   station receives status without polling, so its command rate is
+    //   independent of the fleet size.  A status change (stage,
+    //   authorization, error) is reported immediately regardless of this
+    //   rate.  0 disables periodic reporting; the STATUS_REQUEST command
+    //   still works for a manual refresh.
+    // @Units: Hz
+    // @Range: 0 10
+    // @Increment: 0.1
+    // @User: Advanced
+    AP_GROUPINFO("STATUS_HZ", 16, AC_ShowManager, _status_hz, 0.5f),
+
     AP_GROUPEND
 };
 
@@ -161,6 +176,8 @@ AC_ShowManager::AC_ShowManager(void)
     _stage = 0;
     _status_requested = false;
     _clock_requested = false;
+    _report_active = false;
+    _last_status_ms = 0;
     _load_attempted = false;
 }
 
@@ -294,6 +311,19 @@ void AC_ShowManager::update()
         _clock_requested = false;
         gcs().send_message(MSG_SHOW_CLOCK);
     }
+
+    // periodic status reporting (SHOW_STATUS_HZ): while the vehicle has
+    // been in SHOW mode, push STATUS at a fixed rate so the ground
+    // station does not have to poll.  Same scheduler-driven send path as
+    // the request above.
+    if (_report_active && _status_hz > 0) {
+        const uint32_t now_ms = AP_HAL::millis();
+        const uint32_t period_ms = uint32_t(1000.0f / _status_hz);
+        if (now_ms - _last_status_ms >= period_ms) {
+            _last_status_ms = now_ms;
+            gcs().send_message(MSG_SHOW_STATUS);
+        }
+    }
 }
 
 // handle_start_config - apply a START_CONFIG from the GCS
@@ -422,6 +452,7 @@ bool AC_ShowManager::clear()
         return false;
     }
     _reader.close();
+    _report_active = false;         // no show loaded: stop periodic reports
     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Show cleared");
     return true;
 }
