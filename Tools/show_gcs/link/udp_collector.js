@@ -46,6 +46,9 @@ class UdpCollector {
         return this;
     }
     source(sysid) { return this._sources.get(sysid); }
+    // all - every known source (for the ground heartbeat ticker; SITL
+    // udpclient links only start streaming once a GCS talks to them).
+    all() { return this._sources; }
     close() { for (const s of this._sockets) s.close(); }
 }
 

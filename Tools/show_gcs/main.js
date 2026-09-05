@@ -90,6 +90,13 @@ class ShowGcsApp {
             const dirty = this.manager.refreshDerived(Date.now());
             if (dirty.length) this._pushSnapshot();
         }, 1000);
+        // ground heartbeat to every UDP source: SITL udpclient links
+        // only start streaming while a GCS is talking to them
+        setInterval(() => {
+            for (const src of this.collector.all().values()) {
+                if (src.handler) src.handler.sendHeartbeat();
+            }
+        }, 1000);
     }
 
     _pushSnapshot() {
