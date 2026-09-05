@@ -5,9 +5,13 @@ const { mavlink20, MAVLink20Processor } = require('../mavlink.js');
 const P = require('../protocol.js');
 
 // makeHandler(manager, sendFn) -> handler.
-// sendFn(buf) writes bytes to the vehicle.
+// sendFn(buf) writes bytes to the vehicle.  ingest(bytes, sysidHint):
+// the transport knows the frame's source sysid (UDP routing), and the
+// generated library does not expose it on message objects, so the hint
+// is passed through per frame.
 function makeHandler(manager, sendFn) {
     const mav = new MAVLink20Processor(undefined, 255, 0);
+    let sysidHint;
     const send = (msg) => sendFn(Buffer.from(msg.pack(mav)));
     const handler = {
         // commands (all go through MAV_CMD_USER_1, param1 = SUB_CMD)
@@ -24,11 +28,14 @@ function makeHandler(manager, sendFn) {
                 mavlink20.MAV_TYPE_GCS, mavlink20.MAV_AUTOPILOT_INVALID,
                 0, 0, 0, 3));
         },
-        ingest(bytes) { mav.parseBuffer(bytes); },
+        ingest(bytes, sysid) {
+            if (sysid !== undefined) sysidHint = sysid;
+            mav.parseBuffer(bytes);
+        },
     };
     mav.on('message', (m) => {
-        const sysid = (m.sysid !== undefined) ? m.sysid
-            : (m._header ? m._header.srcSystem : 1);
+        const sysid = (sysidHint !== undefined) ? sysidHint
+            : (m.sysid !== undefined) ? m.sysid : 1;
         const now = Date.now();
         if (m.name === 'HEARTBEAT') {
             manager.onHeartbeat(sysid, !!(m.base_mode &
