@@ -13,9 +13,6 @@
          font-family: var(--font-mono); font-size: var(--fs-read);
          font-weight: 700; letter-spacing: 0.08em; }
 .brand-dim { color: var(--text-faint); font-weight: 500; }
-.brand .linkstate { margin-left: var(--sp-2); align-self: center; }
-.linkstate.online { color: var(--ok); }
-.linkstate.offline { color: var(--off); }
 
 .readout { display: flex; gap: var(--sp-5); margin-left: var(--sp-2); }
 .read { display: flex; align-items: baseline; gap: var(--sp-1); }
@@ -29,17 +26,18 @@
 #topbar .actions .btn { height: 40px; }
 .links { color: var(--text-dim); font-family: var(--font-mono);
          font-size: var(--fs-small); }
+.links.online { color: var(--ok); }
+.links.offline { color: var(--off); }
 
-/* main row: stage card (80%) | log column (20%) -------------------- */
+/* main row: stage card (80%) | log column (20%), symmetric pads --- */
 main { display: flex; flex: 1; min-height: 0; }
-#content { display: flex; flex: 1; min-width: 0; min-height: 0; }
-
-#main-col {
-    flex: 4 1 0%; min-width: 0;
-    display: flex; flex-direction: column;
-    padding: var(--sp-3) 0 var(--sp-3) var(--sp-4);
+#content {
+    display: flex; flex: 1; min-width: 0; min-height: 0;
     gap: var(--sp-3);
+    padding: var(--sp-3);
 }
+#main-col { flex: 4 1 0%; min-width: 0; display: flex; }
+#log-col { flex: 1 1 0%; min-width: 250px; max-width: 360px; }
 /* stage card embeds the toolbar row on top of the canvas */
 #stage.card {
     flex: 1; min-height: 0; min-width: 0;
@@ -64,12 +62,14 @@ main { display: flex; flex: 1; min-height: 0; }
               display: flex; align-items: center; justify-content: center;
               color: var(--text-faint); pointer-events: none; }
 
-/* log column (20%) ------------------------------------------------- */
+/* log column (20%) - card look like the stage card */
 #log-col {
-    flex: 1 1 0%; min-width: 250px; max-width: 360px;
     display: flex; flex-direction: column; min-height: 0;
     background: var(--bg-panel);
-    border-left: 1px solid var(--line);
+    border: 1px solid var(--line);
+    border-radius: var(--r-md);
+    box-shadow: var(--shadow-1);
+    overflow: hidden;
 }
 #log-col .log-head {
     display: flex; align-items: center; justify-content: space-between;

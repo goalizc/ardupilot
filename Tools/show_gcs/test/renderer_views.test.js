@@ -1,39 +1,49 @@
 // renderer_views - pure layout/hit math of the point-field view and
-// readout aggregation (timeline was removed in visual v2).
+// readout aggregation (visual v2: ground-plane tiling from top-left).
 const test = require('node:test');
 const assert = require('node:assert');
 
-test('points gridDims lays a square-ish grid covering all vehicles', async () => {
-    const { gridDims } = await import('../renderer/views/points.js');
-    const { cols, rows } = gridDims(1000, 500, 3);
-    assert.ok(cols * rows >= 3);
-    assert.strictEqual(gridDims(2000, 2000, 1).cols, 1);
-    assert.strictEqual(gridDims(2000, 2000, 1).rows, 1);
-    const nine = gridDims(300, 300, 9);
-    assert.deepStrictEqual([nine.cols, nine.rows], [3, 3]);
+test('points tile from the top-left at nominal cell pitch', async () => {
+    const { layoutFor, cellCenter, CELL_BASE, PAD } =
+        await import('../renderer/views/points.js');
+    const L = layoutFor(1000, 600, 3);
+    assert.strictEqual(L.cell, CELL_BASE);         // sparse: full pitch
+    assert.ok(L.cols >= 10);
+    const p0 = cellCenter(1000, 600, 3, 0);
+    assert.ok(p0.x < CELL_BASE + PAD && p0.y < CELL_BASE + PAD,
+        'first point sits in the top-left corner');
+    const p1 = cellCenter(1000, 600, 3, 1);
+    assert.ok(p1.x > p0.x && p1.y === p0.y, 'second point rows right');
+    // not centred: a lone vehicle stays at the corner
+    assert.ok(cellCenter(1000, 600, 1, 0).x < CELL_BASE + PAD);
 });
 
-test('points radiusOf caps at 7px and never below 3px', async () => {
-    const { radiusOf } = await import('../renderer/views/points.js');
-    assert.strictEqual(radiusOf(200, 200), 7);        // cap
-    assert.strictEqual(radiusOf(10, 10), 3);          // floor
-    assert.strictEqual(radiusOf(40, 40), 7);          // 11.2 -> capped
-    const mid = radiusOf(20, 20);                     // 5.6 -> in band
-    assert.ok(mid > 3 && mid < 7);
+test('points shrink pitch only when the fleet overflows', async () => {
+    const { layoutFor } = await import('../renderer/views/points.js');
+    const big = layoutFor(400, 200, 2000);          // 2000 points, small field
+    assert.ok(big.cell < 30);
+    const rows = Math.ceil(2000 / big.cols);
+    assert.ok(big.m + rows * big.cell <= 200, 'all rows stay in the field');
 });
 
 test('points indexAt maps a click to the owning vehicle row-major', async () => {
-    const { indexAt } = await import('../renderer/views/points.js');
-    // 3x3 grid on 300x300
-    assert.strictEqual(indexAt(300, 300, 9, 10, 10), 0);
-    assert.strictEqual(indexAt(300, 300, 9, 250, 250), 8);
-    assert.strictEqual(indexAt(300, 300, 9, 150, 150), 4);
-    // sparse: n=3 on a wide field -> 3 columns, 1 row
-    assert.strictEqual(indexAt(900, 300, 3, 80, 150), 0);
-    assert.strictEqual(indexAt(900, 300, 3, 800, 150), 2);
-    // outside the grid -> -1
-    assert.strictEqual(indexAt(300, 300, 3, 299, 299), -1);
-    assert.strictEqual(indexAt(300, 300, 0, 10, 10), -1);
+    const { indexAt, cellCenter, layoutFor, PAD } =
+        await import('../renderer/views/points.js');
+    const p0 = cellCenter(1000, 600, 9, 0);
+    assert.strictEqual(indexAt(1000, 600, 9, p0.x, p0.y), 0);
+    const p8 = cellCenter(1000, 600, 9, 8);
+    assert.strictEqual(indexAt(1000, 600, 9, p8.x, p8.y), 8);
+    // left of the margin, or one cell past the last point, misses
+    assert.strictEqual(indexAt(1000, 600, 9, PAD - 2, p0.y), -1);
+    assert.strictEqual(indexAt(1000, 600, 9, p8.x + layoutFor(1000, 600, 9)
+        .cell + 1, p8.y), -1);
+    assert.strictEqual(indexAt(1000, 600, 0, 10, 10), -1);
+});
+
+test('points radiusOf caps and floors', async () => {
+    const { radiusOf } = await import('../renderer/views/points.js');
+    assert.strictEqual(radiusOf(42), 8);            // cap
+    assert.strictEqual(radiusOf(12), 3);            // floor
 });
 
 test('topbar summarize aggregates readouts from a snapshot', async () => {

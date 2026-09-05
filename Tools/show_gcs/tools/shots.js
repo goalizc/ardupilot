@@ -84,9 +84,16 @@ app.whenReady().then(async () => {
     await js(win, `(() => { const cv = document.getElementById('points');
         const r = cv.getBoundingClientRect();
         const w = cv.clientWidth, h = cv.clientHeight;
+        const PAD = 12, CELL = 42, n = 3;
+        const iw = Math.max(10, w - PAD * 2), ih = Math.max(10, h - PAD * 2);
+        const cols = Math.max(1, Math.floor(iw / CELL));
+        const rows = Math.max(1, Math.ceil(n / cols));
+        let cell = Math.min(CELL, Math.floor(iw / cols));
+        if (rows * cell > ih) cell = Math.max(3, Math.min(cell,
+            Math.floor(ih / rows)));
         cv.dispatchEvent(new MouseEvent('click', {
-            clientX: r.left + w / 6, clientY: r.top + h / 2, bubbles: true }));
-        return true; })()`);
+            clientX: r.left + PAD + cell / 2, clientY: r.top + PAD + cell / 2,
+            bubbles: true })); return true; })()`);
     await waitFor(win, `!!document.querySelector('#modal-root .tabbar')`);
     await waitFor(win, `!!document.querySelector('#v-detail')`);
     await shot(win, '2-vehicle-detail.png');

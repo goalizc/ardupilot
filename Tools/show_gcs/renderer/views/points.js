@@ -34,32 +34,59 @@ export function filteredVehicles() {
         : state.vehicles;
 }
 
-// gridDims - square-ish grid covering the field; the layout that draw
-// and hitTest share, so a click always lands where the point is drawn.
-export function gridDims(cssW, cssH, n) {
+// Ground-plane tiling (visual v2, user decision): vehicles tile from
+// the top-left towards bottom-right at a nominal cell size instead of
+// being stretched/centred across the field, so sparse fleets sit in
+// the corner at their "real" relative size.
+export const CELL_BASE = 42;        // nominal cell (css px)
+export const PAD = 12;              // field margin
+const MIN_CELL = 3;                 // never go below readable pitch
+
+// layoutFor - shared geometry for draw/hit: fixed pitch from the
+// top-left, shrunk only as far as needed so every point stays in the
+// field (a sparse fleet keeps its nominal size in the corner).
+export function layoutFor(cssW, cssH, n) {
     const w = cssW || 300;
     const h = cssH || 200;
-    const cols = Math.max(1, Math.min(
-        Math.ceil(Math.sqrt(n * (w / h))), n));
-    const rows = Math.max(1, Math.ceil(n / cols));
-    return { cols, rows, w, h };
+    const innerW = Math.max(10, w - PAD * 2);
+    const innerH = Math.max(10, h - PAD * 2);
+    let cell = Math.min(CELL_BASE, innerW);
+    let cols = Math.max(1, Math.floor(innerW / cell));
+    let rows = Math.max(1, Math.ceil(n / cols));
+    while (cell > MIN_CELL && rows * cell > innerH) {
+        cell -= 1;
+        cols = Math.max(1, Math.floor(innerW / cell));
+        rows = Math.max(1, Math.ceil(n / cols));
+    }
+    cols = Math.max(1, Math.floor(innerW / cell));
+    rows = Math.max(1, Math.ceil(n / cols));
+    return { cell, cols, rows, w, h, m: PAD };
 }
 
-// radiusOf - point size scales with the grid but never becomes a blob
-// on a sparse field (cap at 7 css px, min 3).
-export function radiusOf(cellW, cellH) {
-    const r = Math.max(3, Math.min(cellW, cellH) * 0.28);
-    return Math.min(r, 7);
+// cellCenter - css-px centre of vehicle i under layoutFor.
+export function cellCenter(cssW, cssH, n, i) {
+    const L = layoutFor(cssW, cssH, n);
+    return {
+        x: L.m + (i % L.cols) * L.cell + L.cell / 2,
+        y: L.m + Math.floor(i / L.cols) * L.cell + L.cell / 2,
+    };
+}
+
+// radiusOf - point size tied to the cell, capped so sparse fleets do
+// not become blobs.
+export function radiusOf(cell) {
+    const r = cell * 0.21;
+    return Math.max(3, Math.min(r, 8));
 }
 
 // indexAt - which vehicle index owns the css-px position, or -1.
 export function indexAt(cssW, cssH, n, x, y) {
-    const { cols, rows } = gridDims(cssW, cssH, n);
-    const cellW = cssW / cols;
-    const cellH = cssH / rows;
-    const col = Math.floor(x / cellW);
-    const row = Math.floor(y / cellH);
-    const idx = row * cols + col;
+    if (n <= 0) return -1;
+    const L = layoutFor(cssW, cssH, n);
+    const col = Math.floor((x - L.m) / L.cell);
+    const row = Math.floor((y - L.m) / L.cell);
+    if (col < 0 || row < 0) return -1;
+    const idx = row * L.cols + col;
     return (idx >= 0 && idx < n) ? idx : -1;
 }
 
@@ -74,15 +101,9 @@ export function draw(ctx) {
     if (list.length === 0) return 0;
 
     const n = list.length;
-    const { cols, rows } = gridDims(w, h, n);
-    const cellW = w / cols;
-    const cellH = h / rows;
-    const r = radiusOf(cellW, cellH);
+    const r = radiusOf(layoutFor(w, h, n).cell);
     list.forEach((v, i) => {
-        const col = i % cols;
-        const row = Math.floor(i / cols);
-        const x = col * cellW + cellW / 2;
-        const y = row * cellH + cellH / 2;
+        const { x, y } = cellCenter(w, h, n, i);
         const st = alertStyle(v.alert);
         ctx.fillStyle = alertColor(v.alert);
         ctx.globalAlpha = 0.9;

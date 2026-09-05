@@ -42,28 +42,27 @@ async function waitFor(win, code, timeoutMs = 5000, label = '') {
         await sleep(60);
     }
 }
+// clickGrid - click the idx-th visible vehicle.  Mirrors the view's
+// top-left tiling layout (CELL_BASE 42, PAD 12).
 async function clickGrid(win, n, idx, ctrl = false) {
     await js(win, `(() => {
         const cv = document.getElementById('points');
         const w = cv.clientWidth || 300, h = cv.clientHeight || 200;
-        const cols = Math.max(1, Math.min(Math.ceil(Math.sqrt(${n} * (w / h))), ${n}));
+        const PAD = 12, CELL = 42;
+        const iw = Math.max(10, w - PAD * 2), ih = Math.max(10, h - PAD * 2);
+        const cols = Math.max(1, Math.floor(iw / CELL));
         const rows = Math.max(1, Math.ceil(${n} / cols));
+        let cell = Math.min(CELL, Math.floor(iw / cols));
+        if (rows * cell > ih) cell = Math.max(6, Math.min(cell, Math.floor(ih / rows)));
         const r = cv.getBoundingClientRect();
-        const col = ${idx} % cols, row = Math.floor(${idx} / cols);
+        const x = PAD + (${idx} % cols) * cell + cell / 2;
+        const y = PAD + Math.floor(${idx} / cols) * cell + cell / 2;
         cv.dispatchEvent(new MouseEvent('click', {
-            clientX: r.left + (col + 0.5) * (w / cols),
-            clientY: r.top + (row + 0.5) * (h / rows),
+            clientX: r.left + x, clientY: r.top + y,
             bubbles: true, ctrlKey: ${ctrl}, metaKey: ${ctrl},
         }));
         return true;
     })()`);
-}
-async function centerClick(win) {
-    await js(win, `(() => { const cv = document.getElementById('points');
-        const r = cv.getBoundingClientRect();
-        cv.dispatchEvent(new MouseEvent('click', {
-            clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
-            bubbles: true })); return true; })()`);
 }
 function keydown(win, key, ctrl = false) {
     return js(win, `(() => { document.dispatchEvent(new KeyboardEvent(
@@ -132,7 +131,7 @@ function main() {
             await waitFor(win, '!!document.getElementById("r-online")', 6000,
                 'renderer boot');
             check('renderer boots with shell DOM hooks', await js(win, `(() => {
-                const ids = ['r-online','r-alert','r-linkage','linkstate','links',
+                const ids = ['r-online','r-alert','r-linkage','links',
                     'selcount','b-ready','b-auth','b-start','b-estop','b-settings',
                     'fpreset','query','points','emptystate','events','log-col',
                     'modal-root','toast'];
@@ -156,10 +155,10 @@ function main() {
             check('online readout counts 3', true);
             check('alert readout counts warn+error',
                 await js(win, `${textOf('#r-alert')} === '2'`));
-            check('status line + state dot online',
-                await js(win, `${textOf('#links')}.includes('编队在线 3')
-                    && document.getElementById('linkstate').classList
-                        .contains('ok')`));
+            check('link line shows state (no count duplication)',
+                await js(win, `${textOf('#links')} === '链路在线'
+                    && document.getElementById('links').classList
+                        .contains('online')`));
             check('action buttons enabled when online',
                 await js(win, `(() => ['b-ready','b-auth','b-start','b-estop']
                     .every((id) => !document.getElementById(id).disabled))()`));
@@ -274,7 +273,7 @@ function main() {
                 return true; })()`);
             await waitFor(win, `${valueOf('#query')} === 'alert:error'`, 4000,
                 'preset query');
-            await centerClick(win);
+            await clickGrid(win, 1, 0);
             await waitFor(win, `${textOf('#modal-root')}.includes('Unit-3')`, 4000,
                 'filtered drill-down');
             check('preset filter narrows the fleet; click opens Unit-3', true);

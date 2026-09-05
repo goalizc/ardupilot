@@ -28,10 +28,12 @@ export function render() {
     document.getElementById('r-alert').textContent = c.warn + c.error;
     document.getElementById('r-linkage').textContent =
         online ? `${(c.maxAge / 1000).toFixed(1)}s` : '-';
-    document.getElementById('links').textContent =
-        online ? `编队在线 ${online}` : '未连接';
-    const dot = document.getElementById('linkstate');
-    dot.className = 'dot linkstate ' + (online ? 'ok' : 'off');
+    // link line carries the link state through its colour (no count:
+    // the readout already shows it)
+    const links = document.getElementById('links');
+    links.textContent = online ? '链路在线' : '未连接';
+    links.classList.toggle('online', online);
+    links.classList.toggle('offline', !online);
     const any = online > 0;
     for (const id of ['b-ready', 'b-auth', 'b-start', 'b-estop']) {
         document.getElementById(id).disabled = !any;
