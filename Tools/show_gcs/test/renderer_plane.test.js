@@ -210,3 +210,48 @@ test('scaleLabel reads the current view zoom', async () => {
         v.s = 1;
     }
 });
+
+// The grid must cover the whole canvas even with the view rotated.  A
+// screen corner maps to a rotated world point, so the visible world area
+// is the bbox of all four screen corners; deriving it from just the two
+// diagonal corners (0,0)-(w,h) drops the other two and leaves empty bands
+// once phi != 0.
+function visWorldCorners(unproject, w, h) {
+    return [unproject(w, h, 0, 0), unproject(w, h, w, 0),
+            unproject(w, h, 0, h), unproject(w, h, w, h)];
+}
+function bbox(pts) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of pts) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+    }
+    return { minX, maxX, minY, maxY, sx: maxX - minX, sy: maxY - minY };
+}
+
+test('all four screen corners bound the world area at 45° rotation', async () => {
+    const { unprojectFromScreen, projectToScreen, _view } = await load();
+    const v = _view();
+    v.s = 1; v.phi = 45; v.panx = 0; v.pany = 0;
+    const W = 1090, H = 820;
+    const cs = visWorldCorners(unprojectFromScreen, W, H);
+    const b4 = bbox(cs);
+    // the two-diagonal-corner version (the old bug)
+    const diag = bbox([cs[0], cs[3]]);
+    // every screen corner's world point is inside the 4-corner bbox
+    for (const p of cs) {
+        assert.ok(p.x >= b4.minX && p.x <= b4.maxX, 'x in bbox ' + JSON.stringify(p));
+        assert.ok(p.y >= b4.minY && p.y <= b4.maxY, 'y in bbox ' + JSON.stringify(p));
+    }
+    // at 45° the diagonal-only extent badly under-covers the X span
+    assert.ok(b4.sx > diag.sx * 3, `4-corner spans more than diagonal: ${b4.sx} vs ${diag.sx}`);
+    // and every corner round-trips back onto the canvas
+    for (const p of cs) {
+        const s = projectToScreen(W, H, p.x, p.y);
+        assert.ok(s.x > -0.01 && s.x < W + 0.01 && s.y > -0.01 && s.y < H + 0.01,
+            'corner projects within canvas ' + JSON.stringify(s));
+    }
+    v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+});

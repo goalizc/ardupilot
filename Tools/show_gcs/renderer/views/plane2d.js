@@ -212,10 +212,19 @@ export function draw(ctx, live) {
 
     // grid (world-aligned, adapts to zoom)
     const gs = gridStep(view.s);
-    const tl = unproject(w, h, 0, 0);
-    const br = unproject(w, h, w, h);
-    const minX = Math.min(tl.x, br.x), maxX = Math.max(tl.x, br.x);
-    const minY = Math.min(tl.y, br.y), maxY = Math.max(tl.y, br.y);
+    // the view can be rotated: a screen corner maps to a rotated world
+    // point, so the visible world area is the bbox of ALL four screen
+    // corners.  Using just the two diagonal corners (0,0)-(w,h) silently
+    // drops the other two and leaves large empty bands once phi != 0.
+    const ts = [unproject(w, h, 0, 0), unproject(w, h, w, 0),
+                unproject(w, h, 0, h), unproject(w, h, w, h)];
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of ts) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+    }
     ctx.strokeStyle = color('line');
     ctx.lineWidth = 1;
     ctx.beginPath();
