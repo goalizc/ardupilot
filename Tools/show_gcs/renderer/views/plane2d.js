@@ -270,14 +270,14 @@ export function draw(ctx, live) {
                 ? color('accent') : color('accent');
             ctx.lineWidth = 1.5;
             ctx.beginPath();
-            ctx.arc(p.x, p.y, size * 1.4, 0, Math.PI * 2);
+            ctx.arc(p.x, p.y, size * 0.7, 0, Math.PI * 2);
             ctx.stroke();
         } else if (liveSet && state.selectedSysids.has(v.sysid)) {
             // old member about to be dropped by the marquee -> dimmed
             ctx.strokeStyle = color('off');
             ctx.lineWidth = 1;
             ctx.beginPath();
-            ctx.arc(p.x, p.y, size * 1.4, 0, Math.PI * 2);
+            ctx.arc(p.x, p.y, size * 0.7, 0, Math.PI * 2);
             ctx.stroke();
         }
         // sysid directly below the icon (the dart fill colour already
