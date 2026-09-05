@@ -30,12 +30,6 @@ const viewModes = {
 };
 const registeredViews = () => Object.keys(viewModes);
 
-function redraw() {
-    const vm = viewModes[state.view];
-    const n = vm.draw();
-    emptyState.classList.toggle('hidden', n > 0);
-}
-
 function fitCanvas() {
     const r = canvas.parentElement.getBoundingClientRect();
     const dpr = window.devicePixelRatio || 1;
@@ -215,5 +209,5 @@ filterbar.init();
 events.init();
 themeMenu.init();
 topbar.init();
-subscribe(redraw);
+subscribe(renderFrame);          // canvas follows store + marquee
 fitCanvas();
