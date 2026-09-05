@@ -1,0 +1,18 @@
+// preload - exposes a minimal, explicit API to the renderer.  The
+// renderer never touches Node/Electron APIs directly.
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('gcs', {
+    onSnapshot(cb) {
+        ipcRenderer.on('fleet:snapshot', (_e, snap) => cb(snap));
+    },
+    onEvent(cb) {
+        ipcRenderer.on('fleet:event', (_e, ev) => cb(ev));
+    },
+    runCommand(op) { return ipcRenderer.invoke('cmd:run', op); },
+    summary() { return ipcRenderer.invoke('fleet:summary'); },
+    detail(sysid) { return ipcRenderer.invoke('fleet:detail', sysid); },
+    applyFilter(query) {
+        return ipcRenderer.invoke('filter:apply', query);
+    },
+});

@@ -1,0 +1,49 @@
+/* tokens.css - single source of truth for ShowGCS visual design.
+   UI components MUST use these variables; no raw colour/spacing/radius
+   values anywhere else (see DESIGN.md).  Keep in sync with tokens.js. */
+
+:root {
+    /* base surfaces (night-sky palette, spec 5.1) */
+    --bg: #0B1017;
+    --panel: #111A24;
+    --panel-raised: #16222F;
+    --line: #1E2936;
+
+    /* text */
+    --text: #E6EDF3;
+    --text-dim: #8B98A9;
+
+    /* status semantics (colour + shape double-encoded for colour-blind) */
+    --ok: #7FD1C0;
+    --warn: #E8A33D;
+    --danger: #E5484D;
+    --off: #3A4350;
+    --accent: #4C8DFF;
+
+    /* type */
+    --font-ui: system-ui, "Noto Sans", sans-serif;
+    --font-mono: ui-monospace, "JetBrains Mono", "Noto Sans Mono", monospace;
+    --fs-hero: 28px;      /* top-bar readings */
+    --fs-read: 15px;      /* numbers/counts */
+    --fs-body: 13px;
+    --fs-small: 11px;
+    --lh-body: 1.45;
+
+    /* spacing scale */
+    --sp-1: 4px;
+    --sp-2: 8px;
+    --sp-3: 12px;
+    --sp-4: 16px;
+    --sp-5: 24px;
+
+    /* radii (deliberately small; night-console, not SaaS cards) */
+    --r-sm: 3px;
+    --r-md: 6px;
+
+    /* motion (response-only; no idle animation except alert blink) */
+    --t-fast: 90ms;
+    --t-med: 160ms;
+
+    /* touch target minimum */
+    --min-touch: 44px;
+}
