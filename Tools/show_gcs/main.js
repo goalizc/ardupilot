@@ -118,50 +118,58 @@ function createWindow() {
     return win;
 }
 
+// registerIpc - wire renderer-facing IPC handlers to an app instance.
+// Separated from app startup so automated harnesses can drive a
+// ShowGcsApp with the same handlers (no hidden duplication).
+function registerIpc(inst) {
+ipcMain.handle('cmd:run', (e, op) => {
+    if (inst.bus) inst.bus.run(op);
+    return { ok: true };
+});
+ipcMain.handle('fleet:detail', (e, sysid) => {
+    const v = inst.manager.vehicle(sysid);
+    return v ? vehicleDetail(v) : null;
+});
+ipcMain.handle('fleet:summary', () => {
+    const snap = snapshot(inst.manager);
+    const counts = { online: 0, warn: 0, error: 0 };
+    for (const v of snap.vehicles) {
+        if (v.alert === 'error') counts.error++;
+        else if (v.alert === 'warn') counts.warn++;
+        else counts.online++;
+    }
+    return { ...counts, total: snap.vehicles.length, ts: snap.ts };
+});
+ipcMain.handle('filter:apply', (_e, query) => {
+    const { parseQuery, matchAll } = require('./fleet/filters.js');
+    const trimmed = (query || '').trim();
+    if (!trimmed) return null;
+    return matchAll(inst.manager.vehicles(), parseQuery(trimmed));
+});
+const { load: loadSettings, save: saveSettings } = require('./settings.js');
+ipcMain.handle('groups:list', () => loadSettings().groups);
+ipcMain.handle('groups:update', (_e, n, patch) => {
+    const cfg = loadSettings();
+    const g = cfg.groups[String(n)];
+    if (!g) return { ok: false };
+    if (patch.name !== undefined) g.name = patch.name;
+    if (patch.sysids !== undefined) g.sysids = patch.sysids;
+    return { ok: saveSettings(cfg) };
+});
+ipcMain.handle('groups:get', (_e, n) => {
+    const g = loadSettings().groups[String(n)];
+    return g ? g.sysids : [];
+});
+}
+
+function main() {
 app.whenReady().then(() => {
     const args = parseArgs(process.argv);
     appInst = new ShowGcsApp(args);
     appInst.start();
+    registerIpc(appInst);
     createWindow();
 
-    ipcMain.handle('cmd:run', (e, op) => {
-        if (appInst.bus) appInst.bus.run(op);
-        return { ok: true };
-    });
-    ipcMain.handle('fleet:detail', (e, sysid) => {
-        const v = appInst.manager.vehicle(sysid);
-        return v ? vehicleDetail(v) : null;
-    });
-    ipcMain.handle('fleet:summary', () => {
-        const snap = snapshot(appInst.manager);
-        const counts = { online: 0, warn: 0, error: 0 };
-        for (const v of snap.vehicles) {
-            if (v.alert === 'error') counts.error++;
-            else if (v.alert === 'warn') counts.warn++;
-            else counts.online++;
-        }
-        return { ...counts, total: snap.vehicles.length, ts: snap.ts };
-    });
-    ipcMain.handle('filter:apply', (_e, query) => {
-        const { parseQuery, matchAll } = require('./fleet/filters.js');
-        const trimmed = (query || '').trim();
-        if (!trimmed) return null;
-        return matchAll(appInst.manager.vehicles(), parseQuery(trimmed));
-    });
-    const { load: loadSettings, save: saveSettings } = require('./settings.js');
-    ipcMain.handle('groups:list', () => loadSettings().groups);
-    ipcMain.handle('groups:update', (_e, n, patch) => {
-        const cfg = loadSettings();
-        const g = cfg.groups[String(n)];
-        if (!g) return { ok: false };
-        if (patch.name !== undefined) g.name = patch.name;
-        if (patch.sysids !== undefined) g.sysids = patch.sysids;
-        return { ok: saveSettings(cfg) };
-    });
-    ipcMain.handle('groups:get', (_e, n) => {
-        const g = loadSettings().groups[String(n)];
-        return g ? g.sysids : [];
-    });
     app.on('activate', () => {
         if (BrowserWindow.getAllWindows().length === 0) createWindow();
     });
@@ -170,5 +178,10 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
 });
+}
 
-module.exports = { ShowGcsApp, parseArgs, snapshot };
+if (require.main === module) {
+    main();
+}
+
+module.exports = { ShowGcsApp, parseArgs, snapshot, registerIpc };

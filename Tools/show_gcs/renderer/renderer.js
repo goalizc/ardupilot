@@ -73,6 +73,15 @@ function drawTimeline() {
     });
 }
 
+function gridDims(n) {
+    const w = canvas.clientWidth || 300;
+    const h = canvas.clientHeight || 200;
+    const cols = Math.max(1, Math.min(
+        Math.ceil(Math.sqrt(n * (w / h))), n));
+    const rows = Math.max(1, Math.ceil(n / cols));
+    return { cols, rows, w, h };
+}
+
 function drawPoints() {
     const w = canvas.clientWidth || 300;
     const h = canvas.clientHeight || 200;
@@ -86,8 +95,7 @@ function drawPoints() {
     document.getElementById('emptystate').classList.add('hidden');
     // grid layout: square-ish field, one point per vehicle
     const n = list.length;
-    const cols = Math.ceil(Math.sqrt(n * (w / h)));
-    const rows = Math.ceil(n / cols);
+    const { cols, rows } = gridDims(n);
     const cellW = w / cols;
     const cellH = h / rows;
     // point size scales with the grid but never becomes a blob on a
@@ -211,25 +219,28 @@ presetEl.addEventListener('change', () => {
 });
 
 function vehicleAtPoint(e) {
-    const w = canvas.clientWidth;
-    const h = canvas.clientHeight;
     const n = state.matched ? state.matched.length
         : state.vehicles.length;
     if (!n) return null;
-    const cols = Math.ceil(Math.sqrt(n * (w / h)));
-    const rows = Math.ceil(n / cols);
     const rect = canvas.getBoundingClientRect();
     const mx = e.clientX - rect.left;
     const my = e.clientY - rect.top;
-    const col = Math.floor(mx / cellW(w, cols));
-    const row = Math.floor(my / cellH(h, rows));
+    if (state.view === 'timeline') {
+        // rows from top: label gutter + bar; select by y
+        const h = canvas.clientHeight || 200;
+        const rowH = Math.max(22, h / n);
+        const idx = Math.floor(my / rowH);
+        const list = state.vehicles;
+        return (idx >= 0 && idx < list.length) ? list[idx].sysid : null;
+    }
+    const { cols, rows } = gridDims(n);
+    const col = Math.floor(mx / (canvas.clientWidth / cols));
+    const row = Math.floor(my / (canvas.clientHeight / rows));
     const idx = row * cols + col;
     const list = state.matched ? state.vehicles.filter((v) =>
         state.matched.includes(v.sysid)) : state.vehicles;
     return (idx >= 0 && idx < list.length) ? list[idx].sysid : null;
 }
-function cellW(w, cols) { return w / cols; }
-function cellH(h, rows) { return h / rows; }
 
 document.getElementById('b-detail-close').addEventListener('click', closeDetail);
 detailEl.addEventListener('click', (e) => {
