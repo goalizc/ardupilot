@@ -57,13 +57,44 @@ async function clickGrid(win, n, idx, ctrl = false) {
         const r = cv.getBoundingClientRect();
         const x = PAD + (${idx} % cols) * cell + cell / 2;
         const y = PAD + Math.floor(${idx} / cols) * cell + cell / 2;
-        cv.dispatchEvent(new MouseEvent('click', {
-            clientX: r.left + x, clientY: r.top + y,
-            bubbles: true, ctrlKey: ${ctrl}, metaKey: ${ctrl},
-        }));
+        const base = { bubbles: true, button: 0, ctrlKey: ${ctrl},
+            metaKey: ${ctrl}, clientX: r.left + x, clientY: r.top + y };
+        cv.dispatchEvent(new MouseEvent('mousedown', base));
+        cv.dispatchEvent(new MouseEvent('mouseup', base));
+        cv.dispatchEvent(new MouseEvent('click', base));
         return true;
     })()`);
 }
+// marquee - drag a selection box from vehicle fromIdx to toIdx.
+async function marquee(win, fromIdx, toIdx, ctrl = false) {
+    await js(win, `(() => {
+        const cv = document.getElementById('points');
+        const r = cv.getBoundingClientRect();
+        const w = cv.clientWidth, h = cv.clientHeight;
+        const PAD = 12, CELL = 42, n = 3;
+        const iw = Math.max(10, w - PAD * 2), ih = Math.max(10, h - PAD * 2);
+        const cols = Math.max(1, Math.floor(iw / CELL));
+        const rows = Math.max(1, Math.ceil(n / cols));
+        let cell = Math.min(CELL, Math.floor(iw / cols));
+        if (rows * cell > ih) cell = Math.max(3, Math.min(cell,
+            Math.floor(ih / rows)));
+        const pt = (i) => ({ x: PAD + (i % cols) * cell + cell / 2,
+            y: PAD + Math.floor(i / cols) * cell + cell / 2 });
+        const A = pt(${fromIdx});
+        let B = pt(${toIdx});
+        if (${fromIdx} === ${toIdx}) B = { x: A.x + 6, y: A.y };  // tiny drag
+        const base = { bubbles: true, button: 0, ctrlKey: ${ctrl},
+            metaKey: ${ctrl} };
+        cv.dispatchEvent(new MouseEvent('mousedown',
+            { ...base, clientX: r.left + A.x, clientY: r.top + A.y }));
+        window.dispatchEvent(new MouseEvent('mousemove',
+            { ...base, clientX: r.left + B.x, clientY: r.top + B.y }));
+        window.dispatchEvent(new MouseEvent('mouseup',
+            { ...base, clientX: r.left + B.x, clientY: r.top + B.y }));
+        return true;
+    })()`);
+}
+
 function keydown(win, key, ctrl = false) {
     return js(win, `(() => { document.dispatchEvent(new KeyboardEvent(
         'keydown', { key: ${JSON.stringify(key)}, ctrlKey: ${ctrl}, bubbles: true }));
@@ -201,6 +232,25 @@ function main() {
             await waitFor(win, `${textOf('#selcount')} === ''`, 4000,
                 'selection cleared');
             check('Esc closes the modal and clears the selection', true);
+
+            // ---- marquee (box) selection + feedback ----
+            await marquee(win, 0, 2);                 // box over all three
+            await waitFor(win, `${textOf('#selcount')}.includes('已选 3')`, 4000,
+                'marquee count');
+            check('marquee over the fleet selects all points', true);
+            await keydown(win, 'Escape');
+            await waitFor(win, `${textOf('#selcount')} === ''`, 4000,
+                'marquee cleared');
+            await marquee(win, 0, 0);                 // one point
+            await waitFor(win, `${textOf('#selcount')}.includes('已选 1')`, 4000,
+                'marquee one');
+            await marquee(win, 1, 1, true);           // Ctrl: append second
+            await waitFor(win, `${textOf('#selcount')}.includes('已选 2')`, 4000,
+                'marquee append');
+            check('Ctrl+marquee appends to the selection', true);
+            await keydown(win, 'Escape');
+            await waitFor(win, `${textOf('#selcount')} === ''`, 4000,
+                'marquee cleared 2');
 
             // ---- ctrl multi-select + group save + switch ----
             await clickGrid(win, 3, 0, true);

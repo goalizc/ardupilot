@@ -48,11 +48,113 @@ function fitCanvas() {
 window.addEventListener('resize', fitCanvas);
 
 // ---- canvas interaction ------------------------------------------ //
-canvas.addEventListener('click', (e) => {
+// single view draw + optional marquee overlay
+let gesture = null;            // {x0,y0,meta,active,x1,y1}
+let suppressClick = false;
+let rafPending = false;
+
+function canvasPos(e) {
     const rect = canvas.getBoundingClientRect();
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
-    const sysid = viewModes[state.view].hit(x, y);
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+}
+
+// hexRgba - '#rrggbb' + alpha for the marquee wash.
+function hexRgba(hex, a) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(hex || '');
+    if (!m) return `rgba(53,196,240,${a})`;
+    const n = parseInt(m[1], 16);
+    return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
+}
+
+function drawMarquee(g) {
+    const left = Math.min(g.x0, g.x1);
+    const top = Math.min(g.y0, g.y1);
+    const w = Math.abs(g.x1 - g.x0);
+    const h = Math.abs(g.y1 - g.y0);
+    const accent = theme.getVar('--accent')
+        || (window.gcsTokens && window.gcsTokens.COLORS.accent)
+        || '#35C4F0';
+    const mono = (window.gcsTokens && window.gcsTokens.FONT_MONO)
+        || 'monospace';
+    const hits = pointsView.vehiclesInRect(
+        canvas.clientWidth || 300, canvas.clientHeight || 200,
+        pointsView.filteredVehicles(), g.x0, g.y0, g.x1, g.y1);
+    ctx.save();
+    ctx.fillStyle = hexRgba(accent, 0.10);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1;
+    ctx.fillRect(left, top, w, h);
+    ctx.strokeRect(left + 0.5, top + 0.5, w - 1, h - 1);
+    if (hits.length) {
+        ctx.font = `11px ${mono}`;
+        const label = `已选 ${hits.length}`;
+        const tw = ctx.measureText(label).width;
+        const lx = left + w + 6;
+        const ly = top - 6;
+        ctx.fillStyle = 'rgba(8,11,15,0.85)';
+        ctx.fillRect(lx - 4, ly - 10, tw + 8, 16);
+        ctx.fillStyle = accent;
+        ctx.fillText(label, lx, ly);
+    }
+    ctx.restore();
+}
+
+function renderFrame() {
+    const vm = viewModes[state.view];
+    const n = vm.draw();
+    emptyState.classList.toggle('hidden', n > 0);
+    if (gesture && gesture.active) drawMarquee(gesture);
+}
+
+function queueFrame() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => { rafPending = false; renderFrame(); });
+}
+
+canvas.addEventListener('mousedown', (e) => {
+    if (e.button !== 0) return;
+    const p = canvasPos(e);
+    gesture = { x0: p.x, y0: p.y, meta: e.ctrlKey || e.metaKey,
+                active: false };
+    suppressClick = false;
+});
+
+window.addEventListener('mousemove', (e) => {
+    if (!gesture) return;
+    const p = canvasPos(e);
+    if (!gesture.active
+        && (Math.abs(p.x - gesture.x0) > 4 || Math.abs(p.y - gesture.y0) > 4)) {
+        gesture.active = true;      // a drag, not a click
+        suppressClick = true;
+    }
+    if (gesture.active) {
+        gesture.x1 = p.x; gesture.y1 = p.y;
+        queueFrame();
+    }
+});
+
+window.addEventListener('mouseup', () => {
+    const g = gesture;
+    if (!g) return;
+    gesture = null;
+    if (!g.active) return;          // a plain click; click handler runs
+    suppressClick = true;           // drag release must not re-click
+    const hits = pointsView.vehiclesInRect(
+        canvas.clientWidth || 300, canvas.clientHeight || 200,
+        pointsView.filteredVehicles(), g.x0, g.y0, g.x1, g.y1);
+    let ids = hits;
+    if (g.meta && ids.length) {
+        ids = [...new Set([...state.selectedSysids, ...ids])];
+    }
+    actions.setMultiSelect(ids);
+    renderFrame();
+});
+
+canvas.addEventListener('click', (e) => {
+    if (suppressClick) { suppressClick = false; return; }
+    const p = canvasPos(e);
+    const sysid = viewModes[state.view].hit(p.x, p.y);
     if (sysid === null) { actions.clearSelection(); return; }
     if (e.ctrlKey || e.metaKey) {
         actions.toggleMulti(sysid);

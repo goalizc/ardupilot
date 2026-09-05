@@ -32,6 +32,13 @@ test('state actions update the store and notify subscribers', async () => {
     assert.strictEqual(state.selected, null);
     assert.strictEqual(state.selectedSysids.size, 0);
 
+    actions.setMultiSelect([1, 2]);
+    assert.deepStrictEqual([...state.selectedSysids], [1, 2]);
+    actions.setMultiSelect([3]);                     // replace semantics
+    assert.deepStrictEqual([...state.selectedSysids], [3]);
+    actions.setMultiSelect([]);
+    assert.strictEqual(state.selectedSysids.size, 0);
+
     actions.setView('timeline');
     assert.strictEqual(state.view, 'timeline');
 

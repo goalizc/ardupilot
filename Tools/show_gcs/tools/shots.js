@@ -80,6 +80,34 @@ app.whenReady().then(async () => {
 
     await shot(win, '1-points-console.png');
 
+    // marquee select all three (selection feedback)
+    await js(win, `(() => { const cv = document.getElementById('points');
+        const r = cv.getBoundingClientRect();
+        const w = cv.clientWidth, h = cv.clientHeight;
+        const PAD = 12, CELL = 42, n = 3;
+        const iw = Math.max(10, w - PAD * 2), ih = Math.max(10, h - PAD * 2);
+        const cols = Math.max(1, Math.floor(iw / CELL));
+        const rows = Math.max(1, Math.ceil(n / cols));
+        let cell = Math.min(CELL, Math.floor(iw / cols));
+        if (rows * cell > ih) cell = Math.max(3, Math.min(cell,
+            Math.floor(ih / rows)));
+        const pt = (i) => ({ x: PAD + (i % cols) * cell + cell / 2,
+            y: PAD + Math.floor(i / cols) * cell + cell / 2 });
+        const A = pt(0), B = pt(2);
+        cv.dispatchEvent(new MouseEvent('mousedown',
+            { bubbles: true, button: 0, clientX: r.left + A.x,
+              clientY: r.top + A.y }));
+        window.dispatchEvent(new MouseEvent('mousemove',
+            { bubbles: true, clientX: r.left + B.x, clientY: r.top + B.y }));
+        window.dispatchEvent(new MouseEvent('mouseup',
+            { bubbles: true, clientX: r.left + B.x, clientY: r.top + B.y }));
+        return true; })()`);
+    await new Promise((r) => setTimeout(r, 400));
+    await shot(win, '9-marquee-selected.png');
+    await js(win, `document.dispatchEvent(new KeyboardEvent('keydown',
+        { key: 'Escape', bubbles: true }))`);
+    await new Promise((r) => setTimeout(r, 300));
+
     // vehicle modal: detail tab
     await js(win, `(() => { const cv = document.getElementById('points');
         const r = cv.getBoundingClientRect();
@@ -91,9 +119,12 @@ app.whenReady().then(async () => {
         let cell = Math.min(CELL, Math.floor(iw / cols));
         if (rows * cell > ih) cell = Math.max(3, Math.min(cell,
             Math.floor(ih / rows)));
-        cv.dispatchEvent(new MouseEvent('click', {
-            clientX: r.left + PAD + cell / 2, clientY: r.top + PAD + cell / 2,
-            bubbles: true })); return true; })()`);
+        const base = { bubbles: true, button: 0,
+            clientX: r.left + PAD + cell / 2,
+            clientY: r.top + PAD + cell / 2 };
+        cv.dispatchEvent(new MouseEvent('mousedown', base));
+        cv.dispatchEvent(new MouseEvent('mouseup', base));
+        cv.dispatchEvent(new MouseEvent('click', base)); return true; })()`);
     await waitFor(win, `!!document.querySelector('#modal-root .tabbar')`);
     await waitFor(win, `!!document.querySelector('#v-detail')`);
     await shot(win, '2-vehicle-detail.png');

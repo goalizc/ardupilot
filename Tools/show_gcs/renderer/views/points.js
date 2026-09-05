@@ -90,6 +90,30 @@ export function indexAt(cssW, cssH, n, x, y) {
     return (idx >= 0 && idx < n) ? idx : -1;
 }
 
+// vehiclesInRect - the visible vehicles whose point (radius included)
+// intersects the css-px rectangle; marquee selection shares this with
+// the draw geometry so what you box is what you get.
+export function vehiclesInRect(cssW, cssH, list, x0, y0, x1, y1) {
+    const n = list.length;
+    if (n === 0) return [];
+    const L = layoutFor(cssW, cssH, n);
+    const r = radiusOf(L.cell);
+    const left = Math.min(x0, x1);
+    const right = Math.max(x0, x1);
+    const top = Math.min(y0, y1);
+    const bottom = Math.max(y0, y1);
+    const hit = [];
+    list.forEach((v, i) => {
+        const { x, y } = cellCenter(cssW, cssH, n, i);
+        const cx = Math.max(left, Math.min(x, right));
+        const cy = Math.max(top, Math.min(y, bottom));
+        const dx = x - cx;
+        const dy = y - cy;
+        if (dx * dx + dy * dy <= r * r) hit.push(v.sysid);
+    });
+    return hit;
+}
+
 // draw - render the point field onto ctx.canvas.  Returns the number
 // of vehicles drawn (0 = caller shows the empty state).
 export function draw(ctx) {
@@ -121,12 +145,15 @@ export function draw(ctx) {
         }
         ctx.fill();
         ctx.globalAlpha = 1;
-        if (v.sysid === state.selected) {
+        const inMulti = state.selectedSysids.has(v.sysid);
+        if (v.sysid === state.selected || inMulti) {
             ctx.strokeStyle = cssColor('accent');
-            ctx.lineWidth = 2;
+            ctx.lineWidth = inMulti ? 1.5 : 2;
+            ctx.globalAlpha = inMulti ? 0.9 : 1;
             ctx.beginPath();
             ctx.arc(x, y, r + 4, 0, Math.PI * 2);
             ctx.stroke();
+            ctx.globalAlpha = 1;
         }
     });
     return n;

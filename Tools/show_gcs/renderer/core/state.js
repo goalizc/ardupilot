@@ -58,6 +58,13 @@ export const actions = {
         }
         changed();
     },
+    // marquee selection: replace the multi-selection with ids (append
+    // when the caller already merged under Ctrl); leaves the single
+    // selection (detail window) untouched.
+    setMultiSelect(ids) {
+        state.selectedSysids = new Set(ids || []);
+        changed();
+    },
     clearSelection() {
         state.selected = null;
         state.selectedSysids.clear();

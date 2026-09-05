@@ -46,6 +46,25 @@ test('points radiusOf caps and floors', async () => {
     assert.strictEqual(radiusOf(12), 3);            // floor
 });
 
+test('vehiclesInRect selects what the marquee boxes', async () => {
+    const { vehiclesInRect, cellCenter, PAD, CELL_BASE } =
+        await import('../renderer/views/points.js');
+    const list = [1, 2, 3, 4, 5, 6].map((i) => ({ sysid: i }));
+    const a = cellCenter(1000, 600, list.length, 0);
+    const c = cellCenter(1000, 600, list.length, 2);
+    // box over the first three points of the row
+    const ids = vehiclesInRect(1000, 600, list,
+        PAD - 4, PAD - 4, c.x + CELL_BASE / 2, c.y + CELL_BASE / 2);
+    assert.deepStrictEqual(ids, [1, 2, 3]);
+    // tiny box between points selects nothing
+    const none = vehiclesInRect(1000, 600, list,
+        a.x + CELL_BASE * 0.6, a.y - 1, a.x + CELL_BASE * 0.6 + 2,
+        a.y + 1);
+    assert.deepStrictEqual(none, []);
+    // empty list stays empty
+    assert.deepStrictEqual(vehiclesInRect(1000, 600, [], 0, 0, 50, 50), []);
+});
+
 test('topbar summarize aggregates readouts from a snapshot', async () => {
     const { summarize } = await import('../renderer/widgets/topbar.js');
     const c = summarize([
