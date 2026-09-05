@@ -277,26 +277,20 @@ function main() {
             await keydown(win, '0');                     // back to all
             await waitFor(win, `${valueOf('#query')} === ''`, 4000, 'back to all');
 
-            // ---- settings modal: rename group 1 ----
+            // ---- settings modal: read-only group overview (no naming) ----
             await js(win, `document.getElementById('b-settings').click()`);
             await waitFor(win, modalOpen, 4000, 'settings modal opens');
             check('settings opens as a modal with theme + groups',
                 await js(win, `${textOf('#modal-root')}.includes('地面站设置')
                     && ${exists('#group-editor')}
                     && ${exists('.theme-swatches button[data-theme="amber"]')}`));
-            await waitFor(win, exists('#group-editor input[data-g="1"]'), 4000,
-                'group editor rows');
-            await js(win, `(() => { const inp = document
-                .querySelector('#group-editor input[data-g="1"]');
-                inp.value = 'waveA';
-                inp.dispatchEvent(new Event('change', { bubbles: true }));
-                return true; })()`);
-            for (let i = 0; i < 40; i++) {
-                if (settings.load().groups['1'].name === 'waveA') break;
-                await sleep(100);
-            }
-            check('settings rename persists to config',
-                settings.load().groups['1'].name === 'waveA');
+            await waitFor(win,
+                `document.querySelectorAll('#group-editor .hrow').length === 9`,
+                4000, 'group overview rows');
+            check('groups are numbered slots without a name input',
+                await js(win, `!document.querySelector(
+                    '#group-editor input[data-g]')
+                    && ${textOf('#group-editor')}.includes('2 架')`));
             // theme switch from the settings modal: applies + persists
             await js(win, `document.querySelector(
                 '.theme-swatches button[data-theme="amber"]').click()`);

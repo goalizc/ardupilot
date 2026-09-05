@@ -1,15 +1,10 @@
-// panels/settings - ground-station settings modal (spec v2): 外观
-// (accent theme swatches, applies immediately; persistence lands with
-// the settings IPC) and group naming 1..9.
+// panels/settings - ground-station settings modal: 外观 (accent theme
+// swatches) and a read-only group overview (groups are slots 1..9
+// filled with Ctrl+1..9 - naming was removed as meaningless).
 import * as ipc from '../core/ipc.js';
 import * as modal from '../components/modal.js';
 import * as themeMenu from '../widgets/theme_menu.js';
 import { actions } from '../core/state.js';
-import * as toast from '../widgets/toast.js';
-
-const esc = (s) => String(s ?? '').replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
 
 let currentEl = null;
 export function isOpen() { return !!currentEl; }
@@ -18,29 +13,21 @@ function onClosed() {
     currentEl = null;
 }
 
-// renderGroupEditor - fill #group-editor with rows 1..9.
-async function renderGroupEditor(box) {
+// renderGroupOverview - fill #group-editor with a member-count line
+// per slot; no name input.
+async function renderGroupOverview(box) {
     const groups = await ipc.groupsList();
     actions.setGroups(groups);
     box.innerHTML = '';
     for (let i = 1; i <= 9; i++) {
         const g = groups[String(i)];
         const row = document.createElement('div');
-        row.className = 'hrow grow';
+        row.className = 'hrow';
         row.innerHTML =
-            `<span class="mono dim">${i}</span>` +
-            `<input data-g="${i}" value="${esc(g && g.name)}">` +
+            `<span class="chip off">组 ${i}</span>` +
             `<span class="mono faint">${(g && g.sysids || []).length} 架</span>`;
         box.appendChild(row);
     }
-    box.querySelectorAll('input').forEach((inp) => {
-        inp.addEventListener('change', () => {
-            ipc.groupsUpdate(Number(inp.dataset.g), { name: inp.value })
-                .then((r) => { if (r && !r.ok) {
-                    toast.show('分组改名保存失败：配置目录不可写');
-                } });
-        });
-    });
 }
 
 export async function open() {
@@ -60,8 +47,8 @@ export async function open() {
         </div>
       </section>
       <section>
-        <h4 class="section-title">分组命名（1..9）</h4>
-        <p class="hint">选定无人机后 Ctrl+1..9 存入分组；按 1..9 切到该组，0 看全队。</p>
+        <h4 class="section-title">分组（1..9 快捷槽）</h4>
+        <p class="hint">选定无人机后 Ctrl+1..9 存入对应槽；按 1..9 只看该组，0 看全队。</p>
         <div id="group-editor" class="stack"></div>
       </section>`;
     const { el } = modal.openModal({
@@ -77,5 +64,5 @@ export async function open() {
                 .forEach((x) => x.classList.toggle('active', x === b));
         });
     });
-    renderGroupEditor(host.querySelector('#group-editor'));
+    renderGroupOverview(host.querySelector('#group-editor'));
 }
