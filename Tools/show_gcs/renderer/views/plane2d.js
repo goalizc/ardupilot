@@ -18,6 +18,23 @@ export function resetView() {
 }
 export function alignShow() { view.phi = 0; renderSoon(); }
 
+// headingDir - screen-space unit direction the vehicle nose points,
+// after the view rotation is applied.  World frame is x=north, y=east
+// (match project()); a compass heading h (0=north) is the world vector
+// (cos h, sin h) in (north, east).  project() rotates world offsets by
+// phi, so the nose direction must go through the SAME rotation -- using
+// the heading directly as a screen angle is wrong once the view turns
+// (the arrow would no longer follow the vehicle).
+export function headingDir(headingDeg, phiDeg) {
+    const r = phiDeg * Math.PI / 180;
+    const h = headingDeg * Math.PI / 180;
+    const nx = Math.cos(h), ny = Math.sin(h);          // world nose (north, east)
+    const sx = nx * Math.sin(r) + ny * Math.cos(r);    // project().dx
+    const sy = -nx * Math.cos(r) + ny * Math.sin(r);   // project().dy
+    const m = Math.hypot(sx, sy) || 1;
+    return { x: sx / m, y: sy / m };
+}
+
 // fitViewport - given fleet world points (show-frame m) and a canvas of
 // w x h, return a north-up viewport that frames the bbox with `margin`
 // pixels on every edge, or null when there is nothing to frame.  Pure
@@ -176,18 +193,22 @@ export function draw(ctx) {
     }
     ctx.stroke();
 
-    // origin cross + north tick
+    // origin marker: small cross + north tick, with the 「原点」 label set
+    // away from any vehicle so it never sits on a symbol.
     const o = project(w, h, 0, 0);
-    ctx.strokeStyle = color('text-dim');
+    ctx.strokeStyle = color('text-faint');
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(o.x - 10, o.y); ctx.lineTo(o.x + 10, o.y);
-    ctx.moveTo(o.x, o.y - 10); ctx.lineTo(o.x, o.y + 10);
+    ctx.moveTo(o.x - 7, o.y); ctx.lineTo(o.x + 7, o.y);
+    ctx.moveTo(o.x, o.y - 7); ctx.lineTo(o.x, o.y + 7);
     ctx.stroke();
-    const nt = project(w, h, 0, 0);
-    const ntip = project(w, h, 0, -28);
-    drawArrow(ctx, nt.x, nt.y, ntip.x, ntip.y, color('accent'));
+    const ntip = project(w, h, 0, -24);
+    drawArrow(ctx, o.x, o.y, ntip.x, ntip.y, color('accent'));
+    // place the label to the right-top (away from a vehicle at origin),
+    // shrinking the leader gap while the cross stays small.
     ctx.fillStyle = color('text-faint');
-    ctx.fillText('原点', o.x + 8, o.y + 16);
+    ctx.font = `11px ${mono()}`;
+    ctx.fillText('原点', o.x + 10, o.y + 14);
 
     // vehicles: state shape + heading arrow + sysid
     for (const v of list) {
@@ -208,29 +229,34 @@ export function draw(ctx) {
         }
         ctx.fill();
         ctx.globalAlpha = 1;
-        // heading indicator: bold shaft + large outlined arrowhead
-        // (outline in the page colour keeps it visible on any theme)
+        // heading indicator: bold shaft + large arrowhead that follows
+        // the view rotation (headingDir, not the raw heading angle) so
+        // the arrow tracks the vehicle after the user spins the view.
         if (typeof v.heading === 'number') {
-            const ha = v.heading * Math.PI / 180;
             const col = alertColor(v.alert);
-            const len = rad * 3.4;
-            const tip = { x: p.x + len * Math.sin(ha),
-                          y: p.y - len * Math.cos(ha) };
-            const start = { x: p.x + 3 * Math.sin(ha),
-                            y: p.y - 3 * Math.cos(ha) };
-            ctx.strokeStyle = col;
-            ctx.lineWidth = 2.4;
-            ctx.lineCap = 'round';
-            ctx.beginPath();
-            ctx.moveTo(start.x, start.y);
-            ctx.lineTo(tip.x, tip.y);
-            ctx.stroke();
-            ctx.lineCap = 'butt';
-            const hs = 13;
-            const bx = tip.x - hs * Math.cos(ha - 0.42);
-            const by = tip.y - hs * Math.sin(ha - 0.42);
-            const cx2 = tip.x - hs * Math.cos(ha + 0.42);
-            const cy2 = tip.y - hs * Math.sin(ha + 0.42);
+            const dir = headingDir(v.heading, view.phi);
+            const len = rad * 4.2;
+            const start = { x: p.x + dir.x * 5, y: p.y + dir.y * 5 };
+            const tip = { x: p.x + dir.x * len, y: p.y + dir.y * len };
+            // page-colour under-stroke keeps the arrow legible on grid
+            const strokeArrow = (line, width) => {
+                ctx.strokeStyle = line;
+                ctx.lineWidth = width;
+                ctx.lineCap = 'round';
+                ctx.beginPath();
+                ctx.moveTo(start.x, start.y);
+                ctx.lineTo(tip.x, tip.y);
+                ctx.stroke();
+                ctx.lineCap = 'butt';
+            };
+            strokeArrow(color('bg-page'), 5.5);
+            strokeArrow(col, 3);
+            const hs = 16;
+            const ang = Math.atan2(dir.y, dir.x);
+            const bx = tip.x - hs * Math.cos(ang - 0.42);
+            const by = tip.y - hs * Math.sin(ang - 0.42);
+            const cx2 = tip.x - hs * Math.cos(ang + 0.42);
+            const cy2 = tip.y - hs * Math.sin(ang + 0.42);
             ctx.fillStyle = col;
             ctx.beginPath();
             ctx.moveTo(tip.x, tip.y);
@@ -239,7 +265,7 @@ export function draw(ctx) {
             ctx.closePath();
             ctx.fill();
             ctx.strokeStyle = color('bg-page');
-            ctx.lineWidth = 1.2;
+            ctx.lineWidth = 2;
             ctx.stroke();
         }
         const selected = state.selectedSysids.has(v.sysid)

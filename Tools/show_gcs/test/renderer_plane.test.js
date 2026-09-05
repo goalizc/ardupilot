@@ -93,3 +93,35 @@ test('fitViewport handles a degenerate no-spread fleet', async () => {
     assert.ok(Number.isFinite(fp.s) && fp.s > 0, 'finite scale ' + fp.s);
     assert.strictEqual(fp.phi, 0);
 });
+
+// headingDir - the nose arrow must follow the vehicle under view rotation.
+test('headingDir east at north-up view', async () => {
+    const { headingDir } = await load();
+    const d = headingDir(90, 0);
+    assert.ok(Math.abs(d.x - 1) < 1e-9 && Math.abs(d.y) < 1e-9,
+        JSON.stringify(d));
+});
+
+test('headingDir north at north-up view', async () => {
+    const { headingDir } = await load();
+    const d = headingDir(0, 0);
+    assert.ok(Math.abs(d.x) < 1e-9 && Math.abs(d.y + 1) < 1e-9,
+        'north is up: ' + JSON.stringify(d));
+});
+
+test('headingDir follows a 90° view rotation', async () => {
+    const { headingDir } = await load();
+    // viewing rotated +90° (show-north now points screen-right): a
+    // vehicle heading north must point screen-right, not stay up-fixed.
+    const d = headingDir(0, 90);
+    assert.ok(Math.abs(d.x - 1) < 1e-9 && Math.abs(d.y) < 1e-9,
+        'rotated north is right: ' + JSON.stringify(d));
+});
+
+test('headingDir unchanged length and sign-invariant', async () => {
+    const { headingDir } = await load();
+    for (const phiDeg of [0, 45, 180, -90]) {
+        const d = headingDir(37, phiDeg);
+        assert.ok(Math.abs(Math.hypot(d.x, d.y) - 1) < 1e-9, 'unit ' + phiDeg);
+    }
+});
