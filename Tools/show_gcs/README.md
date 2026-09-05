@@ -32,6 +32,17 @@ npm install                 # jspack/underscore（mavlink.js 生成库的依赖�
 
 `--no-sandbox`：无 root/SUID sandbox 环境需要（如 WSL）。
 
+## 浏览器模式（无需 Electron）
+
+同一套 UI 也可在普通浏览器里操作：纯 Node 服务托管页面（静态）+ 命令（POST
+`/api`）+ 推送（Server-Sent Events `/events`）。渲染层经 `renderer/core/ipc.js`
+自动选择传输（Electron preload 或 HTTP/SSE），UI 代码零改动。
+
+```bash
+node Tools/show_gcs/tools/gcs_server.js --ports 14650 --http 8787
+# 任意浏览器打开 http://127.0.0.1:8787
+```
+
 ## SITL 演示（3 机 UDP）
 
 ```bash

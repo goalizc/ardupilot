@@ -20,7 +20,7 @@ renderer 为 **ES modules** 分层（浏览器按 `<script type="module">` 加�
 |---|---|---|
 | `app.js` | 装配入口：共享 canvas、viewMode 注册表、全局快捷键编排 | 注册新视图只加 registry 项 |
 | `core/state.js` | 中央状态单写多读 + subscribe/actions | 状态改动只经 actions |
-| `core/ipc.js` | window.gcs（preload）唯一封装 | 新 IPC 调用来这里加包装 |
+| `core/ipc.js` | 后端唯一封装：Electron preload（window.gcs）或 HTTP/SSE 浏览器模式 | 新 IPC 调用来这里加包装 |
 | `views/*` | 纯绘制 + 命中；布局/命中纯函数导出 | 只读 state；不摸 DOM（canvas 由 app 提供） |
 | `panels/*` | 侧卡（detail/settings）：open/close 自管 | 只碰自己的卡片 DOM |
 | `widgets/*` | topbar/filterbar/events/toast | 只碰自己的区域 DOM |
