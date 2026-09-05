@@ -339,12 +339,11 @@ tbody tr:last-child td { border-bottom: 0; }
     background: color-mix(in srgb, var(--text-faint) 12%, transparent);
     border: 1px solid color-mix(in srgb, var(--text-faint) 40%, transparent); }
 
-.health-grid { display: grid; grid-template-columns: repeat(auto-fit,
-    max-content); justify-content: start; gap: 4px; }
+.health-grid { display: flex; flex-wrap: wrap; gap: 4px; }
 .health-item { display: flex; align-items: center; gap: 6px;
     height: 28px; padding: 0 8px; border-radius: var(--r-sm);
     background: var(--bg-raised); border: 1px solid var(--line);
-    white-space: nowrap; }
+    white-space: nowrap; flex: none; }
 .health-item.ok   { color: var(--ok); }
 .health-item.warn { color: var(--warn); }
 .health-item.danger { color: var(--danger); font-weight: 600; }
