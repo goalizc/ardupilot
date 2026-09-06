@@ -350,7 +350,6 @@ function buildViewBar() {
            <span class="field-deg" data-fielddeg>0°</span>
          </span>
          <span class="vsep"></span>
-         
           <button data-act="placement" title="显示/隐藏 舞步对位图层">${VIS.map}</button>
           <span class="vsep"></span>
           <span class="viewbar-scale" data-scale>一格 = -- m</span>`;
