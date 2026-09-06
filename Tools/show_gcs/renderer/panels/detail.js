@@ -12,6 +12,17 @@ const fmt = (v, dp = 2) => (v === undefined || v === null ? '-'
     : Number(v).toFixed(dp));
 export { fmt };
 
+// fmtVersion - MAVLink flight stack version is packed: major.minor.
+// patch in the top 24 bits (0xMMmmpp00).  Render as "MM.mm.pp".
+function fmtVersion(fw) {
+    if (fw === undefined || fw === null) return '-';
+    const n = Number(fw) >>> 0;
+    const maj = (n >> 24) & 0xFF, min = (n >> 16) & 0xFF,
+        pat = (n >> 8) & 0xFF;
+    return `${maj}.${min}.${pat}`;
+}
+export { fmtVersion };
+
 // item(key, label, state, value, hint) - one graded health row.
 function item(key, label, state, value, hint) {
     return { key, label, state, value, hint };
@@ -144,7 +155,18 @@ export function renderInto(host, d) {
     }
     if (d.telemetry) {
         cells.push(f('横滚 / 俯仰', `${fmt(t.roll)} / ${fmt(t.pitch)}°`));
+        cells.push(f('航向角', `${fmt(t.yawDeg, 1)}°`));
+        cells.push(f('地面航向', `${fmt(t.cog, 1)}°`));
         cells.push(f('电池', `${fmt(t.battVolt)} V · ${t.battPct ?? '-'} %`));
+        cells.push(f('卫星数', t.satellites ?? '-'));
+        cells.push(f('RTK', t.rtkFix === 6 ? '固定'
+            : t.rtkFix === 5 ? '浮点' : '-'));
+        cells.push(f('经纬度',
+            `${fmt(t.lat, 6)}, ${fmt(t.lon, 6)}`));
+    }
+    if (d.autopilot) {
+        cells.push(f('固件版本', fmtVersion(d.autopilot.flightSw)));
+        cells.push(f('板卡', d.autopilot.board ?? '-'));
     }
     if (d.lastStatustext) cells.push(f('最后消息', esc(d.lastStatustext), false));
     if (d.clock) {

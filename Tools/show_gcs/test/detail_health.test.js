@@ -61,3 +61,12 @@ test('missing telemetry yields unknown subscription and sensors', async () => {
     assert.strictEqual(by.ekf, 'unk');
     assert.strictEqual(healthSummary(items), 'off');
 });
+
+test('fmtVersion decodes the packed flight stack version', async () => {
+    const { fmtVersion } = await load();
+    // 0x06020000 -> 6.2.0
+    assert.strictEqual(fmtVersion(0x06020000), '6.2.0');
+    assert.strictEqual(fmtVersion(0x04090000), '4.9.0');
+    assert.strictEqual(fmtVersion(null), '-');
+    assert.strictEqual(fmtVersion(undefined), '-');
+});

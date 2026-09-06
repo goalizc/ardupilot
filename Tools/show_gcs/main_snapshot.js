@@ -46,6 +46,7 @@ function vehicleDetail(v) {
         status: v.status, clock: v.clock, telemetry: v.telemetry,
         lastStatustext: v.lastStatustext,
         link: v.link || null,
+        autopilot: v.autopilot || null,
     };
 }
 
