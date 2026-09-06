@@ -142,75 +142,81 @@ function stageChip(d) {
 // renderInto - fill host with the detail content for record d.
 // opts.onSetOrigin(d) - optional; if provided and the vehicle has GPS the
 // head shows a 「设为原点」 button.
+// The built DOM is updated in place by updateInto() on later snapshots,
+// so opening the panel does not rebuild/reflash it every 200ms.
 export function renderInto(host, d, opts = {}) {
     const t = d.telemetry || {};
-    const items = healthItems(d);
-    const summary = healthSummary(items);
-    const cells = [];
     const onSetOrigin = opts.onSetOrigin;
     const hasGps = typeof t.lat === 'number' && typeof t.lon === 'number';
-    const f = (k, v, mono = true) =>
-        `<span class="k">${k}</span><span class="v${mono ? ' mono' : ''}">${v}</span>`;
-    // connection / network info (from the transport link)
+    const f = (key, k, v, mono = true) =>
+        `<span class="k">${k}</span>`
+        + `<span class="v${mono ? ' mono' : ''}" data-detail="${key}">${v}</span>`;
+    // build a list of [key, label, value, mono] pairs from d.
+    const cellPairs = [];
     const lk = d.link;
     if (lk) {
         const typeText = { udp: 'UDP', tcp: 'TCP' }[lk.type] || lk.type;
-        cells.push(f('连接方式', typeText));
-        cells.push(f('IP 地址', lk.address || '-'));
-        cells.push(f('端口', lk.port ?? '-'));
+        cellPairs.push(['link', '连接方式', typeText]);
+        cellPairs.push(['addr', 'IP 地址', lk.address || '-']);
+        cellPairs.push(['port', '端口', lk.port ?? '-']);
     }
-    cells.push(f('解锁', d.armed ? '已解锁' : '已上锁'));
-    cells.push(f('模式', d.mode ?? '-'));
-    cells.push(f('心跳龄', `${(d.linkAgeMs / 1000).toFixed(1)} s`));
+    cellPairs.push(['armed', '解锁', d.armed ? '已解锁' : '已上锁']);
+    cellPairs.push(['mode', '模式', String(d.mode ?? '-')]);
+    cellPairs.push(['age', '心跳龄', `${(d.linkAgeMs / 1000).toFixed(1)} s`]);
     if (d.status) {
-        cells.push(f('舞步', d.status.loaded ? '已加载' : '未加载'));
-        cells.push(f('授权', d.status.authorized ? '已授权' : '未授权'));
-        cells.push(f('起播', d.status.startSet ? '已设' : '未设'));
-        cells.push(f('时长', `${(d.status.durationMs / 1000).toFixed(0)} s`));
+        cellPairs.push(['loaded', '舞步', d.status.loaded ? '已加载' : '未加载']);
+        cellPairs.push(['auth', '授权', d.status.authorized ? '已授权' : '未授权']);
+        cellPairs.push(['start', '起播', d.status.startSet ? '已设' : '未设']);
+        cellPairs.push(['dur', '时长', `${(d.status.durationMs / 1000).toFixed(0)} s`]);
     }
     if (d.telemetry) {
-        cells.push(f('横滚 / 俯仰', `${fmt(t.roll)} / ${fmt(t.pitch)}°`));
-        cells.push(f('航向角', `${fmt(t.yawDeg, 1)}°`));
-        cells.push(f('地面航向', `${fmt(t.cog, 1)}°`));
-        cells.push(f('电池', `${fmt(t.battVolt)} V · ${t.battPct ?? '-'} %`));
-        cells.push(f('卫星数', t.satellites ?? '-'));
-        cells.push(f('RTK', t.rtkFix === 6 ? '固定'
-            : t.rtkFix === 5 ? '浮点' : '-'));
-        cells.push(f('经纬度',
-            `${fmt(t.lat, 6)}, ${fmt(t.lon, 6)}`));
+        cellPairs.push(['rp', '横滚 / 俯仰', `${fmt(t.roll)} / ${fmt(t.pitch)}°`]);
+        cellPairs.push(['yaw', '航向角', `${fmt(t.yawDeg, 1)}°`]);
+        cellPairs.push(['cog', '地面航向', `${fmt(t.cog, 1)}°`]);
+        cellPairs.push(['batt', '电池', `${fmt(t.battVolt)} V · ${t.battPct ?? '-'} %`]);
+        cellPairs.push(['sats', '卫星数', String(t.satellites ?? '-')]);
+        cellPairs.push(['rtk', 'RTK', t.rtkFix === 6 ? '固定'
+            : t.rtkFix === 5 ? '浮点' : '-']);
+        cellPairs.push(['latlon', '经纬度', `${fmt(t.lat, 6)}, ${fmt(t.lon, 6)}`]);
     }
     if (d.autopilot) {
-        cells.push(f('固件版本', fmtVersion(d.autopilot.flightSw)));
-        cells.push(f('板卡', d.autopilot.board ?? '-'));
+        cellPairs.push(['fw', '固件版本', fmtVersion(d.autopilot.flightSw)]);
+        cellPairs.push(['board', '板卡', d.autopilot.board ?? '-']);
     }
-    if (d.lastStatustext) cells.push(f('最后消息', esc(d.lastStatustext), false));
+    if (d.lastStatustext) cellPairs.push(['msg', '最后消息', esc(d.lastStatustext), false]);
     if (d.clock) {
-        cells.push(f('时钟', `GPS ${d.clock.gpsEpochUs} · 内部 ${d.clock.internalUs}`));
+        cellPairs.push(['clock', '时钟',
+            `GPS ${d.clock.gpsEpochUs} · 内部 ${d.clock.internalUs}`]);
     }
     if (d.lastParam) {
-        cells.push(f('最近参数',
-            esc(`${d.lastParam.name} = ${Number(d.lastParam.value).toFixed(4)}`)));
+        cellPairs.push(['param', '最近参数',
+            esc(`${d.lastParam.name} = ${Number(d.lastParam.value).toFixed(4)}`)]);
     }
+    const cells = cellPairs.map(([k, lbl, v, mono]) => f(k, lbl, v, mono));
+
+    // compute the health items and summary for the initial render
+    const items = healthItems(d);
+    const summary = healthSummary(items);
 
     host.innerHTML =
         `<div class="hrow veh-head">
            <h3>${esc(d.label)}</h3>
            <span class="mono dim">sys${d.sysid}</span>
-           ${stageChip(d)}
-           <span class="chip ${d.armed ? 'ok' : 'off'}">
+           <span data-detail="stage">${stageChip(d)}</span>
+           <span class="chip ${d.armed ? 'ok' : 'off'}" data-detail="armedchip">
              ${d.armed ? '已解锁' : '已上锁'}</span>
            ${onSetOrigin && hasGps
         ? `<button class="btn secondary" data-set-origin title="以本机为舞步原点">设为原点</button>` : ''}
            <span class="grow"></span>
-           <span class="health-badge ${healthClass(summary)}">
+           <span class="health-badge ${healthClass(summary)}" data-detail="badge">
              <span class="dot ${healthClass(summary)}"></span>
-             ${SUMMARY_TEXT[summary]}</span>
+             <span data-detail="badgetext">${SUMMARY_TEXT[summary]}</span></span>
          </div>
          <section class="sec">
            <h4 class="section-title">健康度</h4>
-           <div class="health-grid">${items.map((i) =>
+           <div class="health-grid" data-detail="healthgrid">${items.map((i) =>
         `<div class="health-item ${healthClass(i.state)}"
-              title="${esc(i.hint)}">
+              title="${esc(i.hint)}" data-detail="health:${esc(i.key)}">
                <span class="dot ${healthClass(i.state)}"></span>
                <span class="hname">${esc(i.label)}</span>
                <span class="hval mono">${esc(i.value)}</span>
@@ -223,4 +229,88 @@ export function renderInto(host, d, opts = {}) {
          </section>`;
     const btn = host.querySelector('[data-set-origin]');
     if (btn) btn.addEventListener('click', () => onSetOrigin(d));
+    host._detailD = d;          // latest record for updateInto
+    host._detailOnSet = onSetOrigin;
+}
+
+// updateInto - patch the already-rendered detail panel with a new record.
+// Updates only the value spans / health items / head chips by data-detail,
+// so the panel does not rebuild and flash, and the 设为原点 button keeps
+// its listener.  It is a no-op when the panel was built by a newer flow.
+export function updateInto(host, d) {
+    if (!host._detailD) return;
+    host._detailD = d;
+    // field values keyed by data-detail; mono flag reused from the build
+    const t = d.telemetry || {};
+    const vals = {};
+    const lk = d.link;
+    if (lk) {
+        vals.link = ({ udp: 'UDP', tcp: 'TCP' }[lk.type] || lk.type);
+        vals.addr = lk.address || '-';
+        vals.port = lk.port ?? '-';
+    }
+    vals.armed = d.armed ? '已解锁' : '已上锁';
+    vals.mode = String(d.mode ?? '-');
+    vals.age = `${(d.linkAgeMs / 1000).toFixed(1)} s`;
+    if (d.status) {
+        vals.loaded = d.status.loaded ? '已加载' : '未加载';
+        vals.auth = d.status.authorized ? '已授权' : '未授权';
+        vals.start = d.status.startSet ? '已设' : '未设';
+        vals.dur = `${(d.status.durationMs / 1000).toFixed(0)} s`;
+    }
+    if (d.telemetry) {
+        vals.rp = `${fmt(t.roll)} / ${fmt(t.pitch)}°`;
+        vals.yaw = `${fmt(t.yawDeg, 1)}°`;
+        vals.cog = `${fmt(t.cog, 1)}°`;
+        vals.batt = `${fmt(t.battVolt)} V · ${t.battPct ?? '-'} %`;
+        vals.sats = String(t.satellites ?? '-');
+        vals.rtk = t.rtkFix === 6 ? '固定' : t.rtkFix === 5 ? '浮点' : '-';
+        vals.latlon = `${fmt(t.lat, 6)}, ${fmt(t.lon, 6)}`;
+    }
+    if (d.autopilot) {
+        vals.fw = fmtVersion(d.autopilot.flightSw);
+        vals.board = d.autopilot.board ?? '-';
+    }
+    if (d.lastStatustext) vals.msg = esc(d.lastStatustext);
+    if (d.clock) vals.clock = `GPS ${d.clock.gpsEpochUs} · 内部 ${d.clock.internalUs}`;
+    if (d.lastParam) vals.param =
+        esc(`${d.lastParam.name} = ${Number(d.lastParam.value).toFixed(4)}`);
+    for (const el of host.querySelectorAll('[data-detail]')) {
+        const key = el.getAttribute('data-detail');
+        if (key === 'armedchip') {
+            const armed = !!d.armed;
+            el.classList.toggle('ok', armed);
+            el.classList.toggle('off', !armed);
+            el.textContent = armed ? '已解锁' : '已上锁';
+            continue;
+        }
+        if (key === 'badge') {
+            const items = healthItems(d);
+            const summary = healthSummary(items);
+            const cls = healthClass(summary);
+            el.className = `health-badge ${cls}`;
+            el.querySelector('.dot').className = `dot ${cls}`;
+            const txt = el.querySelector('[data-detail="badgetext"]');
+            if (txt) txt.textContent = SUMMARY_TEXT[summary];
+            continue;
+        }
+        if (key === 'stage') {
+            el.innerHTML = stageChip(d);
+            continue;
+        }
+        if (key.indexOf('health:') === 0) {
+            const k = key.slice(7);
+            const item = healthItems(d).find((x) => x.key === k);
+            if (item) {
+                el.className = `health-item ${healthClass(item.state)}`;
+                el.title = item.hint;
+                el.querySelector('.hname').textContent = item.label;
+                el.querySelector('.hval').textContent = item.value;
+                el.querySelector('.dot').className =
+                    `dot ${healthClass(item.state)}`;
+            }
+            continue;
+        }
+        if (key in vals) el.textContent = vals[key];
+    }
 }

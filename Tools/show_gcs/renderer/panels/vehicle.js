@@ -80,12 +80,13 @@ export async function open(sysid) {
     detail.renderInto(vdetail(), d, opts);
     debug.renderInto(vdebug(), sysid);     // fire and forget
     show('detail');
-    // keep the 详情 tab live: re-fetch and re-render on every snapshot so
-    // telemetry/health/network updates without reopening the window.
+    // keep the 详情 tab live: patch the existing DOM on every snapshot via
+    // updateInto instead of re-rendering the whole panel, so it does not
+    // flash and the 设为原点 button keeps its listener.
     const refresh = () => {
         if (!currentEl || currentSysid !== sysid) return;
         ipc.detail(sysid).then((nd) => {
-            if (currentEl && nd) detail.renderInto(vdetail(), nd, opts);
+            if (currentEl && nd) detail.updateInto(vdetail(), nd);
         }).catch(() => {});
     };
     ipc.onSnapshot(refresh);
