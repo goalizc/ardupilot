@@ -18,6 +18,16 @@ export function resetView() {
 }
 export function alignShow() { view.phi = 0; renderSoon(); }
 
+// fieldRotate - rotate a design-frame point (C_g: x=east, y=north)
+// clockwise about the origin by `deg` degrees, for the 场地 view mode.
+// The fleet keeps its relative spacing while its overall heading turns.
+//   x' = x·cosθ + y·sinθ ; y' = −x·sinθ + y·cosθ   (north -> east at +90)
+export function fieldRotate(x, y, deg) {
+    const r = deg * Math.PI / 180;
+    const c = Math.cos(r), s = Math.sin(r);
+    return { x: x * c + y * s, y: -x * s + y * c };
+}
+
 // headingDir - screen-space unit direction the vehicle nose points,
 // after the view rotation is applied.  World frame is x=north, y=east
 // (match project()); a compass heading h (0=north) is the world vector

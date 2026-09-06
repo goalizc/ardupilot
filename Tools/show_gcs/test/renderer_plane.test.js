@@ -255,3 +255,32 @@ test('all four screen corners bound the world area at 45° rotation', async () =
     }
     v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
 });
+
+// fieldRotate - the 场地 view mode rotates the design frame (C_g, x=east,
+// y=north) clockwise about the origin by fieldOrientation degrees, so the
+// fleet keeps its relative spacing while its overall heading changes.
+test('fieldRotate rotates north clockwise to east at +90', async () => {
+    const { fieldRotate } = await load();
+    // north = (y=+1 in C_g, x=0).  Clockwise +90 -> east (x=+1).
+    const r = fieldRotate(0, 1, 90);
+    assert.ok(Math.abs(r.x - 1) < 1e-9 && Math.abs(r.y) < 1e-9,
+        JSON.stringify(r));
+});
+
+test('fieldRotate rotates east clockwise to south at +90', async () => {
+    const { fieldRotate } = await load();
+    // east = (x=+1).  Clockwise +90 -> south (y=-1 in C_g).
+    const r = fieldRotate(1, 0, 90);
+    assert.ok(Math.abs(r.x) < 1e-9 && Math.abs(r.y + 1) < 1e-9,
+        JSON.stringify(r));
+});
+
+test('fieldRotate 0 is identity and 360 returns to start', async () => {
+    const { fieldRotate } = await load();
+    const id = fieldRotate(3, 4, 0);
+    assert.ok(Math.abs(id.x - 3) < 1e-9 && Math.abs(id.y - 4) < 1e-9,
+        JSON.stringify(id));
+    const full = fieldRotate(3, 4, 360);
+    assert.ok(Math.abs(full.x - 3) < 1e-9 && Math.abs(full.y - 4) < 1e-9,
+        JSON.stringify(full));
+});
