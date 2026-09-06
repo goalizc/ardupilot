@@ -1,0 +1,49 @@
+// fleet/showlib - load a show file set (firmware SHOW format) into a
+// GCS show library.  Pure parser, aligned with AC_ShowManager::ShowFile.
+const { nedToDesign } = require('./geo.js');
+const MAGIC = Buffer.from('SHOW');
+const HEADER_SIZE = 28;
+const EVENT_POSITION = 1;
+const EVENT_POS_SIZE = 25;   // type(1)+t_ms(4)+pos_x/y/z(12)+vel_x/y/z(6)+yaw(2)=25
+
+// parseShow - parse one firmware SHOW file.  Returns
+//   { ok: true, info: { droneId, durationMs, designed:{x,y}, crc } }
+//   { ok: false, reason }
+// `designed` is the design-frame C_g position (x=east, y=north, metres)
+// of the show's first position frame, from the show's own coordinates.
+function parseShow(buf) {
+    if (!buf || buf.length < 4 + HEADER_SIZE
+        || !buf.slice(0, 4).equals(MAGIC)) {
+        return { ok: false, reason: 'INVALID_MAGIC' };
+    }
+    const version = buf.readUInt8(4);
+    if (version !== 1) return { ok: false, reason: 'UNSUPPORTED_VERSION' };
+    const droneId = buf.readUInt16LE(6);
+    const durationMs = buf.readUInt32LE(8);
+    const eventCount = buf.readUInt32LE(12);
+    const keyframeCount = buf.readUInt32LE(16);
+    const lightCount = buf.readUInt32LE(20);
+    if (eventCount !== keyframeCount + lightCount) {
+        return { ok: false, reason: 'BAD_EVENT_COUNT' };
+    }
+    // scan events after the header for the first position frame
+    let p = 4 + HEADER_SIZE;
+    let designed = null;
+    for (let i = 0; i < eventCount; i++) {
+        const type = buf.readUInt8(p);
+        if (type === EVENT_POSITION) {
+            const px = buf.readInt32LE(p + 5);   // pos_x_mm (north)
+            const py = buf.readInt32LE(p + 9);   // pos_y_mm (east)
+            const d = nedToDesign(px / 1000, py / 1000, 0);   // NED -> C_g
+            designed = { x: d.x, y: d.y };
+            break;
+        }
+        // skip to the next event (type1=25 bytes, type2=9 bytes)
+        p += (type === EVENT_POSITION ? EVENT_POS_SIZE : 9);
+    }
+    if (!designed) return { ok: false, reason: 'NO_POSITION_FRAME' };
+    return { ok: true,
+             info: { droneId, durationMs, designed, crc: 0 } };
+}
+
+module.exports = { parseShow, MAGIC, HEADER_SIZE };
