@@ -4,9 +4,12 @@
 // per-widget popups.
 let current = null;
 
-// openPop({anchor, content}) -> { close }.  content: Node appended to
-// the .pop shell anchored under the button.
-export function openPop({ anchor, content }) {
+// openPop({anchor, content, ignoreAnchor}) -> { close }.  content: Node
+// appended to the .pop shell anchored under the button.  With
+// ignoreAnchor the outside-click check never exempts the anchor, so a
+// menu anchored to a large region (like a canvas) still closes when its
+// own region is clicked.
+export function openPop({ anchor, content, ignoreAnchor = false }) {
     closePop();
     const pop = document.createElement('div');
     pop.className = 'pop';
@@ -23,7 +26,9 @@ export function openPop({ anchor, content }) {
         if (current && current.el === pop) current = null;
     };
     const onDoc = (e) => {
-        if (!pop.contains(e.target) && e.target !== anchor) cleanup();
+        if (pop.contains(e.target)) return;
+        if (!ignoreAnchor && e.target === anchor) return;
+        cleanup();
     };
     const onKey = (e) => {
         if (e.key === 'Escape') cleanup();

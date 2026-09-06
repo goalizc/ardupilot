@@ -253,7 +253,8 @@ canvas.addEventListener('contextmenu', (e) => {
     b.className = 'item';
     b.textContent = '在此设置原点';
     menu.appendChild(b);
-    const pl = popover.openPop({ anchor: canvas, content: menu });
+    const pl = popover.openPop({ anchor: canvas, content: menu,
+                                 ignoreAnchor: true });
     // place the menu at the cursor instead of under the canvas anchor
     if (pl && pl.el) {
         pl.el.style.top = `${e.clientY + 6}px`;
