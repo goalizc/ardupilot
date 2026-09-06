@@ -246,10 +246,11 @@ function actions(inst) {
             inst._pushSnapshot();
             return { ok, planeOrigin: o };
         },
-        // screenToOrigin - convert a show-frame point (x, y in metres) to
-        // a lat/lng via the current origin with planeToGPS, keeping the
-        // orientation.  Only converts; the frontend saves via planeOriginSet
-        // so the fleet anchoring stays in one place (see core/origin.js).
+        // screenToOrigin - convert a design-frame point (x=east, y=north in
+        // metres) to a lat/lng via the current origin with planeToGPS,
+        // keeping the orientation.  Only converts; the frontend saves via
+        // planeOriginSet so the fleet anchoring stays in one place (see
+        // renderer/core/origin.js).
         screenToOrigin(world) {
             if (!world || typeof world.x !== 'number'
                 || typeof world.y !== 'number') {
@@ -262,6 +263,7 @@ function actions(inst) {
                          reason: '请先在「地面站设置」里设一个初始舞步原点' };
             }
             const { planeToGPS } = require('./geo.js');
+            // world is design-frame (east, north); planeToGPS inverts it.
             const ll = planeToGPS(world.x, world.y, cur);
             return { ok: true,
                      origin: { lat: ll.lat, lng: ll.lng,
