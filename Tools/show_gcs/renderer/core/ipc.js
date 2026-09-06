@@ -32,6 +32,7 @@ function electronTransport() {
         showlibLoadSet: (args) => gcs().showlibLoadSet(args),
         placementCompute: (args) => gcs().placementCompute(args),
         placementLayerSet: (args) => gcs().placementLayerSet(args),
+        showlibUpload: (args) => gcs().showlibUpload(args),
         onSnapshot: (cb) => gcs().onSnapshot(cb),
         onEvent: (cb) => gcs().onEvent(cb),
     };
@@ -92,6 +93,7 @@ function httpTransport() {
         showlibLoadSet: (args) => call('showlib:loadSet', [args]),
         placementCompute: (args) => call('placement:compute', [args]),
         placementLayerSet: (args) => call('plane:placementLayerSet', [args]),
+        showlibUpload: (args) => call('showlib:upload', [args]),
         onSnapshot(cb) {
             listeners.snapshot.add(cb);
             ensureStream();
@@ -138,6 +140,9 @@ export async function placementCompute(args) {
 }
 export async function placementLayerSet(args) {
     return transport.placementLayerSet(args);
+}
+export async function showlibUpload(args) {
+    return transport.showlibUpload(args);
 }
 export function onSnapshot(cb) { transport.onSnapshot(cb); }
 export function onEvent(cb) { transport.onEvent(cb); }

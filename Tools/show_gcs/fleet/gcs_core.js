@@ -305,6 +305,47 @@ function actions(inst) {
             inst._pushSnapshot();
             return { ok: true };
         },
+        // showlib:upload - upload each matched show file to its vehicle
+        // via MAVLink FTP (show/show.bin), then reload.  `filesBuf` is
+        // [{name, buf}] (buf as base64 in browser mode); `match` is the
+        // placement plan's match list [{file, sysid}].  Returns per-vehicle
+        // results; the caller may retry failures.
+        async showlibUpload({ filesBuf, match }) {
+            const { runUpload } = require('./uploader.js');
+            const results = [];
+            let allOk = true;
+            for (const m of match || []) {
+                const f = (filesBuf || []).find((x) => x.name === m.file);
+                if (!f) {
+                    results.push({ sysid: m.sysid, file: m.file,
+                                   ok: false, reason: 'no-file' });
+                    allOk = false;
+                    continue;
+                }
+                const buf = typeof f.buf === 'string'
+                    ? Buffer.from(f.buf, 'base64') : f.buf;
+                const handler = resolveTarget(inst.collector,
+                    inst.tcpBySysid, m.sysid);
+                if (!handler || typeof handler.sendFileTransfer !== 'function') {
+                    results.push({ sysid: m.sysid, file: m.file,
+                                   ok: false, reason: 'offline' });
+                    allOk = false;
+                    continue;
+                }
+                try {
+                    const r = await runUpload(handler, m.sysid,
+                        '/show/show.bin', buf);
+                    results.push({ sysid: m.sysid, file: m.file,
+                                   ok: !!r.ok, reason: r.reason });
+                    if (!r.ok) allOk = false;
+                } catch (e) {
+                    results.push({ sysid: m.sysid, file: m.file,
+                                   ok: false, reason: e.message });
+                    allOk = false;
+                }
+            }
+            return { ok: allOk, results };
+        },
     };
 }
 
