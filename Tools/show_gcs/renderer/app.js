@@ -311,12 +311,26 @@ function buildViewBar() {
          <button data-act="reset" title="回到原点并复位">${VIS.reset}</button>
          <button data-act="align" title="对齐舞步朝向">${VIS.align}</button>
          <span class="vsep"></span>
+         <span class="seg mode-seg" data-mode>
+           <button data-mode="design">设计系</button>
+           <button data-mode="field">场地</button>
+         </span>
+         <span class="fieldctl hidden">
+           <span class="field-dial" data-dial title="拖动调节场地朝向"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
+           <span class="field-deg" data-fielddeg>0°</span>
+         </span>
+         <span class="vsep"></span>
          <span class="viewbar-scale" data-scale>一格 = -- m</span>`;
     bar.addEventListener('click', (e) => {
         // clicks on the SVG icon bubble to the button; resolve the
         // nearest control so icon-area clicks work too.
-        const btn = e.target.closest('button[data-zb], button[data-act]');
+        const btn = e.target.closest('button[data-zb], button[data-act], button[data-mode]');
         if (!btn) return;
+        if (btn.dataset.mode) {
+            plane2d.setShowMode(btn.dataset.mode);
+            syncModeUI();
+            return;
+        }
         const zb = btn.dataset.zb;
         if (zb) { plane2d.zoomBy(zb === '1' ? 1.25 : 0.8); return; }
         const act = btn.dataset.act;
@@ -326,6 +340,38 @@ function buildViewBar() {
     });
     scaleLabelEl = bar.querySelector('[data-scale]');
     refreshScaleLabel();
+
+    // ---- field-mode controls: 设计系|场地 seg + draggable dial -------- //
+    const seg = bar.querySelector('[data-mode]');
+    const fieldctl = bar.querySelector('.fieldctl');
+    const deg = bar.querySelector('[data-fielddeg]');
+    const dial = bar.querySelector('[data-dial]');
+    function syncModeUI() {
+        const mode = plane2d.getShowMode();
+        if (!seg) return;
+        seg.querySelectorAll('button').forEach((b) =>
+            b.classList.toggle('active', b.dataset.mode === mode));
+        if (fieldctl) fieldctl.classList.toggle('hidden', mode !== 'field');
+        if (deg) deg.textContent = `${Math.round(plane2d.getFieldOrientation())}°`;
+    }
+    syncModeUI();
+    // draggable dial: pointer-x delta maps to degrees (10 px = 1 deg)
+    let drag = null;
+    const onDialMove = (e) => {
+        if (!drag) return;
+        const deg0 = drag.deg0 + (e.clientX - drag.x0) / 10 * (drag.inv ? -1 : 1);
+        plane2d.setFieldOrientation(deg0);
+        if (deg) deg.textContent = `${Math.round(plane2d.getFieldOrientation())}°`;
+    };
+    if (dial) {
+        dial.addEventListener('mousedown', (e) => {
+            drag = { x0: e.clientX, deg0: plane2d.getFieldOrientation(), inv: false };
+            e.preventDefault();
+        });
+        document.addEventListener('mousemove', onDialMove);
+        document.addEventListener('mouseup', () => { drag = null; });
+    }
+
     const stage = document.getElementById('stage');
     stage.appendChild(bar);
     // sit below the toolbar row, above the canvas.  Use the same -sp-3

@@ -371,3 +371,18 @@ tbody tr:last-child td { border-bottom: 0; }
 .viewbar .viewbar-scale { padding: 0 4px; color: var(--text-faint);
     font-size: var(--fs-small); font-family: var(--font-mono);
     white-space: nowrap; }
+.viewbar .mode-seg { display: inline-flex; gap: 2px;
+    align-items: center; }
+.viewbar .mode-seg button { height: 24px; min-width: 40px; padding: 0 6px;
+    font-size: var(--fs-note); }
+.viewbar .mode-seg button.active { background: var(--bg-raised);
+    color: var(--text); box-shadow: inset 0 0 0 1px var(--accent); }
+.viewbar .fieldctl { display: inline-flex; align-items: center; gap: 4px; }
+.viewbar .fieldctl.hidden { display: none; }
+.viewbar .field-dial { display: inline-flex; align-items: center;
+    justify-content: center; color: var(--accent); cursor: ew-resize;
+    user-select: none; }
+.viewbar .field-deg { color: var(--text-faint);
+    font-size: var(--fs-small); font-family: var(--font-mono);
+    min-width: 30px; text-align: center; white-space: nowrap; }
+.viewbar .hidden { display: none; }
