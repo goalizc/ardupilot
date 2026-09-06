@@ -397,11 +397,15 @@ function drawArrow(ctx, x0, y0, x1, y1, fill) {
 }
 
 // hit - vehicle within ~12 px of the pointer.
-export function hit(x, y) {
+export function hit(x, y) { return hitNear(x, y, 12); }
+// hitNear - nearest vehicle within `radius` px of the pointer.  The right
+// click menu uses a wider radius than the point-select hit, so a user can
+// right-click near a sparse formation's dart without pixel-perfect aim.
+export function hitNear(x, y, radius = 12) {
     const cvEl = cv();
     const w = cvEl.clientWidth || 300;
     const h = cvEl.clientHeight || 200;
-    let best = null; let bestD = 12;
+    let best = null; let bestD = radius;
     for (const v of visible()) {
         if (v.x === undefined) continue;
         const p = project(w, h, v.x, v.y);

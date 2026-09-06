@@ -248,7 +248,11 @@ canvas.addEventListener('wheel', (e) => {
 canvas.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     const p = canvasPos(e);
-    const sysid = viewModes[state.view].hit(p.x, p.y);
+    // use a wider hit radius for the context menu so right-clicking near a
+    // dart (rather than dead-centre) still opens it.
+    const sysid = state.view === 'plane2d'
+        ? plane2d.hitNear(p.x, p.y, 20)
+        : viewModes[state.view].hit(p.x, p.y);
     if (sysid === null) return;
     const v = state.vehicles.find((x) => x.sysid === sysid);
     if (!v) return;
