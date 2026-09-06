@@ -146,13 +146,14 @@ function unproject(w, h, px, py) {
 }
 export { project as projectToScreen, unproject as unprojectFromScreen };
 
-// screenToWorld - a canvas point (px, py) to show-frame metres (x, y),
-// so a right click anywhere can be turned into a lat/lng via geo.
+// screenToWorld - a canvas point (px, py) to design-frame metres (x=east,
+// y=north), so a right click anywhere can be turned into a lat/lng via geo.
 export function screenToWorld(px, py) {
     const cvEl = cv();
     const w = cvEl.clientWidth || 300;
     const h = cvEl.clientHeight || 200;
-    return unproject(w, h, px, py);
+    const ne = unproject(w, h, px, py);   // {x: north, y: east}
+    return { x: ne.y, y: ne.x };          // C_g: x=east, y=north
 }
 
 function zoomAt(mx, my, f) {
@@ -325,7 +326,7 @@ export function draw(ctx, live) {
 
     // vehicles: dart symbol (nose = heading) + status dot + sysid
     for (const v of list) {
-        const p = project(w, h, v.x, v.y);
+        const p = project(w, h, v.y, v.x);   // C_g (east,north) -> project(north,east)
         if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) continue;
         // symbol stays a constant screen size under zoom
         const size = 26;                       // dart half-wing px (screen)
@@ -457,7 +458,7 @@ export function hitNear(x, y, radius = 12) {
     let best = null; let bestD = radius;
     for (const v of visible()) {
         if (v.x === undefined) continue;
-        const p = project(w, h, v.x, v.y);
+        const p = project(w, h, v.y, v.x);   // C_g (east,north) -> project(north,east)
         const d = Math.hypot(p.x - x, p.y - y);
         if (d < bestD) { bestD = d; best = v.sysid; }
     }
@@ -476,7 +477,7 @@ export function boxSelect(x0, y0, x1, y1) {
     const hitIds = [];
     for (const v of visible()) {
         if (v.x === undefined) continue;
-        const p = project(w, h, v.x, v.y);
+        const p = project(w, h, v.y, v.x);   // C_g (east,north) -> project(north,east)
         if (p.x >= left && p.x <= right && p.y >= top && p.y <= bottom) {
             hitIds.push(v.sysid);
         }

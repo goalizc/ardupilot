@@ -12,8 +12,9 @@ test('snapshot attaches plane x/y/heading with an origin', () => {
     fm.addVehicle(1, 's1');
     fm.onTelemetry(1, { lat: 0, lon: 0.0008983, yawDeg: 90 }, 1000);
     const v = snapshot(fm, ORIGIN).vehicles[0];
-    assert.ok(Math.abs(v.x) < 0.5, `x=${v.x}`);
-    assert.ok(Math.abs(v.y - 100) < 0.5, `y=${v.y}`);
+    // C_g: x=east, y=north.  100m east -> x=+100, y≈0.
+    assert.ok(Math.abs(v.x - 100) < 0.5, `x=${v.x}`);
+    assert.ok(Math.abs(v.y) < 0.5, `y=${v.y}`);
     assert.strictEqual(v.heading, 90);
 });
 

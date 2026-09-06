@@ -30,7 +30,7 @@ function snapshot(fleet, origin) {
             const yaw = typeof t.yawDeg === 'number' ? t.yawDeg
                 : (typeof t.cog === 'number' ? t.cog : null);
             if (yaw !== null) {
-                item.heading = planeHeading(yaw, origin.orientation);
+                item.heading = planeHeading(yaw);
             }
         }
         vehicles.push(item);
