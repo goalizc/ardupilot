@@ -29,9 +29,12 @@ function makeHandler(manager, sendFn, opts) {
         },
         // sendFileTransfer - a MAVLink FILE_TRANSFER_PROTOCOL frame with
         // the given FAB payload bytes target at the vehicle (FTP session).
+        // The mavlink generator expects the payload as a latin1 string.
         sendFileTransfer(targetSysid, payloadBuf) {
+            const payload = Buffer.isBuffer(payloadBuf)
+                ? payloadBuf.toString('latin1') : payloadBuf;
             send(new mavlink20.messages.file_transfer_protocol(
-                0, targetSysid, 1, payloadBuf));
+                0, targetSysid, 1, payload));
         },
         // onFtpAck - register a callback for FTP ACK frames.
         onFtpAck(cb) { onFtpAck = cb; },
