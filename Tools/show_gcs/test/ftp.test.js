@@ -37,3 +37,37 @@ test('decodeFab reads a zero-length data (rename/terminate)', () => {
     assert.strictEqual(f.size, 0);
     assert.strictEqual(f.data.length, 0);
 });
+
+// FtpSession - tracks the current op and retries on a missing ack.
+test('FtpSession sends open, tracks ack, retries write on no ack', () => {
+    const { FtpSession, FTP_OP } = require('../link/ftp.js');
+    const sent = [];
+    const ses = new FtpSession((op, fab) => { sent.push(op); }, 3,
+        { timeoutMs: 100, maxTries: 2 });
+    const path = Buffer.from('/show/show.bin\0', 'latin1');
+    ses.open(path);
+    assert.strictEqual(sent[0], 'OPEN_FILE_WO');
+    assert.strictEqual(ses._pending, 'OPEN_FILE_WO');
+    ses.onAck();            // open acked -> pending cleared
+    assert.strictEqual(ses._pending, null);
+    ses.write(Buffer.from('abc', 'latin1'), 0);
+    assert.strictEqual(sent[1], 'WRITE');
+    // no ack -> tick twice retries the write
+    const now = Date.now();
+    ses.tick(now + 200);   // past deadline -> retry write
+    ses.tick(now + 400);   // again -> give up (maxTries)
+    assert.ok(sent.filter((o) => o === 'WRITE').length >= 2,
+        'write should be retried');
+});
+
+test('FtpSession gives up after maxTries', () => {
+    const { FtpSession } = require('../link/ftp.js');
+    const sent = [];
+    const ses = new FtpSession((op, fab) => { sent.push(op); }, 3,
+        { timeoutMs: 100, maxTries: 2 });
+    ses.open(Buffer.from('/x\0', 'latin1'));
+    ses._pending = 'OPEN_FILE_WO';   // never acked
+    const now = Date.now();
+    ses.tick(now + 300); ses.tick(now + 400);    // exceed timeout -> tries exhausted
+    assert.strictEqual(ses._pending, null);   // gave up
+});

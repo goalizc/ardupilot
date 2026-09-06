@@ -37,4 +37,71 @@ function decodeFab(payload) {
     };
 }
 
-module.exports = { FTP_OP, FAB_LEN, encodeFab, decodeFab };
+// FtpSession - send one FTP op at a time (open/write/rename/terminate),
+// tracking the outstanding op and retrying on a missing ack.  Callers
+// advance by calling the op methods and feeding ACKs with onAck().
+class FtpSession {
+    constructor(sendFrame, sysid, opts = {}) {
+        this.sendFrame = sendFrame;
+        this.sysid = sysid;
+        this.session = 0;
+        this._seq = 0;
+        this.timeoutMs = opts.timeoutMs || 1000;
+        this.maxTries = opts.maxTries || 2;
+        this._pending = null;
+        this._tries = 0;
+        this._deadline = 0;
+        this._lastOp = null;
+        this._lastFab = null;
+    }
+    _nextSeq() { this._seq = (this._seq + 1) & 0xffff; return this._seq; }
+    _send(op, fab) {
+        this.sendFrame(op, fab);
+        this._pending = op;
+        this._lastOp = op;
+        this._lastFab = fab;
+        this._tries = 1;
+        this._deadline = Date.now() + this.timeoutMs;
+        return this._seq;
+    }
+    open(pathBuf) {
+        return this._send('OPEN_FILE_WO',
+            encodeFab(this._nextSeq(), this.session, FTP_OP.OPEN_FILE_WO,
+                pathBuf.length, 0, 0, 0, pathBuf));
+    }
+    write(buf, offset) {
+        return this._send('WRITE',
+            encodeFab(this._nextSeq(), this.session, FTP_OP.WRITE,
+                buf.length, 0, 0, offset, buf));
+    }
+    rename() {
+        return this._send('RENAME',
+            encodeFab(this._nextSeq(), this.session, FTP_OP.RENAME, 0, 0, 0, 0,
+                Buffer.from('/show/show.bin\0', 'latin1')));
+    }
+    terminate() {
+        return this._send('TERMINATE',
+            encodeFab(this._nextSeq(), this.session, FTP_OP.TERMINATE, 0, 0, 0, 0,
+                Buffer.from('/show/show.bin\0', 'latin1')));
+    }
+    // onAck - the vehicle acked the outstanding op; clear pending.
+    onAck() {
+        if (this._pending) { this._pending = null; this._tries = 0; }
+    }
+    // tick - retry the outstanding op after timeout, until maxTries.
+    tick(now = Date.now()) {
+        if (!this._pending) return;
+        if (now < this._deadline) return;
+        if (this._tries >= this.maxTries) {
+            this._pending = null; this._lastOp = null; this._lastFab = null;
+            return;
+        }
+        this._tries += 1;
+        this._deadline = now + this.timeoutMs;
+        if (this._lastFab) {
+            this.sendFrame(this._lastOp, this._lastFab);
+        }
+    }
+}
+
+module.exports = { FTP_OP, FAB_LEN, encodeFab, decodeFab, FtpSession };
