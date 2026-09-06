@@ -67,5 +67,22 @@ function nedToDesign(x, y, z) {
     return { x: y, y: x, z: -z };
 }
 
+// gpsToDesign - vehicle GPS to design frame C_g (x=east, y=north) metres,
+// relative to the show origin.  Orientation is NOT applied here: C_g is
+// the "north at the origin" frame; the场地 rotation is done by the
+// firmware / view layer (see spec §3.2).
+function gpsToDesign(lat, lng, origin) {
+    const { n, e } = northEast(lat, lng, origin);
+    return { x: e, y: n };
+}
+
+// designToGps - inverse of gpsToDesign (design east/north -> lat/lng).
+function designToGps(x, y, origin) {
+    const lat = origin.lat + y / EARTH_M_PER_DEG;
+    const lng = origin.lng
+        + x / (EARTH_M_PER_DEG * Math.cos(toRad(origin.lat)));
+    return { lat, lng };
+}
+
 module.exports = { northEast, gpsToPlane, planeToGPS, planeHeading,
-    designToNed, nedToDesign, EARTH_M_PER_DEG };
+    designToNed, nedToDesign, gpsToDesign, designToGps, EARTH_M_PER_DEG };

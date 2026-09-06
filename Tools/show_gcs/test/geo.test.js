@@ -88,3 +88,24 @@ test('designToNed basis is a pure rotation (det=+1, no mirror)', () => {
     assert.ok(Math.abs(u.x) < 1e-9 && Math.abs(u.y) < 1e-9
         && Math.abs(u.z + 1) < 1e-9, 'up ' + JSON.stringify(u));
 });
+
+// GPS<->design: C_g is x=east, y=north (no orientation rotation; the
+// frame is north-at-origin).  gpsToDesign/designToGps roundtrip.
+test('gpsToDesign maps GPS to design east/north (x=east, y=north)', () => {
+    const { gpsToDesign } = require('../fleet/geo.js');
+    const o = { lat: 0, lng: 0, orientation: 0 };
+    // 100m east -> x=+100, y=0 ; 100m north -> x=0, y=+100
+    const e = gpsToDesign(0, 0.0008983, o);
+    assert.ok(Math.abs(e.x - 100) < 0.5 && Math.abs(e.y) < 0.5, JSON.stringify(e));
+    const n = gpsToDesign(0.0008983, 0, o);
+    assert.ok(Math.abs(n.y - 100) < 0.5 && Math.abs(n.x) < 0.5, JSON.stringify(n));
+});
+
+test('designToGps inverts gpsToDesign', () => {
+    const { gpsToDesign, designToGps } = require('../fleet/geo.js');
+    const o = { lat: -35.363261, lng: 149.165230, orientation: 0 };
+    const p = gpsToDesign(-35.353261, 149.175230, o);
+    const back = designToGps(p.x, p.y, o);
+    assert.ok(Math.abs(back.lat - (-35.353261)) < 1e-6, 'lat ' + back.lat);
+    assert.ok(Math.abs(back.lng - 149.175230) < 1e-6, 'lng ' + back.lng);
+});
