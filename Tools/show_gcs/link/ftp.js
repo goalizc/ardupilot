@@ -4,7 +4,7 @@
 //   6 burst, 7 reserved, 8-11 offset (LE u32), 12+ data.
 const FTP_OP = {
     TERMINATE: 2, RENAME: 5,
-    OPEN_FILE_WO: 115, WRITE: 117, ACK: 128,
+    OPEN_FILE_WO: 115, WRITE: 117, ACK: 128, NAK: 129,
 };
 const FAB_LEN = 251;
 

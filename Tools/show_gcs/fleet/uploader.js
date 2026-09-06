@@ -10,27 +10,44 @@ const { FTP_OP, encodeFab, decodeFab } = require('../link/ftp.js');
 const CHUNK = 239;
 const TARGET_PATH = '/show/show.bin\0';   // firmware SHOW load path
 
-function runUpload(handler, sysid, path, bytes) {
+function runUpload(handler, sysid, path, bytes, opts = {}) {
     return new Promise((resolve) => {
+        const timeoutMs = opts.timeoutMs || 10000;   // no ACK -> fail
         const seq = [0];
         const nextSeq = () => { seq[0] = (seq[0] + 1) & 0xffff; return seq[0]; };
         const pathBuf = Buffer.from(path + '\0', 'latin1');
         let offset = 0;
         let step = 'open';
         let ackCb = null;
+        let settled = false;
+
+        const fail = (reason) => { if (!settled) { settled = true;
+            clearTimeout(timer); resolve({ ok: false, reason }); } };
+        const timer = setTimeout(() => fail('timeout'), timeoutMs);
 
         const send = (opcode, size, offsetVal, data) => {
             const fab = encodeFab(nextSeq(), 0, opcode, size, 0, 0, offsetVal, data);
             handler.sendFileTransfer(sysid, fab);
         };
-        const finish = (ok, extra) => resolve({ ok, ...extra });
+        const finish = (ok, extra) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            resolve({ ok, ...extra });
+        };
 
         // ACK handler: advance the state machine on each ACK.  Dispatch
         // the advance asynchronously so a synchronous ACK (unit-test fake,
         // or a same-tick reply) cannot recurse to a stack overflow.
         ackCb = (srcSysid, fab) => {
             const f = fab ? decodeFab(fab) : null;
-            if (f && f.opcode !== FTP_OP.ACK) return;   // NACK/error -> ignore
+            if (!f) return;
+            if (f.opcode === FTP_OP.NAK) {
+                // firmware NAK: data[0] is the FTP error code
+                fail('nak:' + (f.data[0] || '?'));
+                return;
+            }
+            if (f.opcode !== FTP_OP.ACK) return;   // other -> ignore
             const prev = step;
             if (prev === 'open') {
                 step = 'write';
