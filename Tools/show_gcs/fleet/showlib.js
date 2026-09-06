@@ -65,7 +65,9 @@ function loadShowset(dir, { files, initText }) {
     for (const en of init.entries) byFile[en.file] = en;
     const out = [];
     for (const f of files || []) {
-        const r = parseShow(f.buf);
+        // HTTP transport sends binary as base64; Electron passes a Buffer.
+        const buf = typeof f.buf === 'string' ? Buffer.from(f.buf, 'base64') : f.buf;
+        const r = parseShow(buf);
         if (!r.ok) return { ok: false, reason: r.reason + ':' + f.name };
         const meta = byFile[f.name];
         const designed = meta ? { x: +meta.x, y: +meta.y } : r.info.designed;
