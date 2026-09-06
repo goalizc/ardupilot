@@ -7,6 +7,7 @@ import { actions } from '../core/state.js';
 import * as modal from '../components/modal.js';
 import * as detail from './detail.js';
 import * as debug from './debug.js';
+import * as toast from '../widgets/toast.js';
 
 let currentEl = null;      // modal overlay element of the open window
 let currentSysid = null;
@@ -63,7 +64,20 @@ export async function open(sysid) {
     });
     currentEl = el;
     currentSysid = sysid;
-    detail.renderInto(vdetail(), d);
+    // setOrigin - make the current vehicle the show-space origin (keep
+    // the existing orientation).  Only available when it reports GPS.
+    const setOrigin = async (rec) => {
+        const t = (rec && rec.telemetry) || {};
+        if (typeof t.lat !== 'number' || typeof t.lon !== 'number') return;
+        let cur = null;
+        try { cur = (await ipc.settingsGet()) || {}; } catch (e) {}
+        const origin = detail.originFromVehicle(t.lat, t.lon,
+            cur.planeOrigin || null);
+        const r = await ipc.planeOriginSet(origin);
+        toast.show(r && r.ok ? '舞步原点已设为该机位置' : '原点设置失败');
+    };
+    const opts = { onSetOrigin: (rec) => setOrigin(rec) };
+    detail.renderInto(vdetail(), d, opts);
     debug.renderInto(vdebug(), sysid);     // fire and forget
     show('detail');
     // keep the 详情 tab live: re-fetch and re-render on every snapshot so
@@ -71,7 +85,7 @@ export async function open(sysid) {
     const refresh = () => {
         if (!currentEl || currentSysid !== sysid) return;
         ipc.detail(sysid).then((nd) => {
-            if (currentEl && nd) detail.renderInto(vdetail(), nd);
+            if (currentEl && nd) detail.renderInto(vdetail(), nd, opts);
         }).catch(() => {});
     };
     ipc.onSnapshot(refresh);

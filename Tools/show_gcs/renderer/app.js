@@ -9,12 +9,14 @@ import * as theme from './core/theme.js';
 import * as pointsView from './views/points.js';
 import * as plane2d from './views/plane2d.js';
 import * as vehicle from './panels/vehicle.js';
+import { originFromVehicle } from './panels/detail.js';
 import * as modal from './components/modal.js';
 import * as topbar from './widgets/topbar.js';
 import * as filterbar from './widgets/filterbar.js';
 import * as events from './widgets/events.js';
 import * as toast from './widgets/toast.js';
 import * as themeMenu from './widgets/theme_menu.js';
+import * as popover from './components/popover.js';
 
 const canvas = document.getElementById('points');
 const ctx = canvas.getContext('2d');
@@ -241,6 +243,47 @@ canvas.addEventListener('wheel', (e) => {
     e.preventDefault();
     plane2d.onWheel(e);
 }, { passive: false });
+
+// ---- right-click menu: set a vehicle as the show origin ----------- //
+canvas.addEventListener('contextmenu', (e) => {
+    e.preventDefault();
+    const p = canvasPos(e);
+    const sysid = viewModes[state.view].hit(p.x, p.y);
+    if (sysid === null) return;
+    const v = state.vehicles.find((x) => x.sysid === sysid);
+    if (!v) return;
+    // wire the menu item to set this vehicle's position as the origin
+    const setOrigin = () => {
+        ipc.detail(sysid).then((d) => {
+            const t = (d && d.telemetry) || {};
+            if (typeof t.lat !== 'number' || typeof t.lon !== 'number') {
+                toast.show('该机无 GPS 位置，无法设为原点');
+                return;
+            }
+            ipc.settingsGet().then((cur) => {
+                const origin = originFromVehicle(t.lat, t.lon,
+                    (cur && cur.planeOrigin) || null);
+                ipc.planeOriginSet(origin).then((r) => {
+                    toast.show(r && r.ok
+                        ? `已将 sys${sysid} 设为原点` : '原点设置失败');
+                });
+            }).catch(() => {});
+        }).catch(() => {});
+    };
+    const menu = document.createElement('div');
+    const item = document.createElement('button');
+    item.className = 'item';
+    item.textContent = `以 sys${sysid} 为原点`;
+    item.addEventListener('click', setOrigin);
+    menu.appendChild(item);
+    const pl = popover.openPop({ anchor: canvas, content: menu });
+    // place the menu at the cursor instead of under the canvas anchor
+    if (pl && pl.el) {
+        pl.el.style.top = `${e.clientY + 6}px`;
+        pl.el.style.left = `${e.clientX}px`;
+        pl.el.style.right = 'auto';
+    }
+});
 
 // Feather-style inline icons for the plane view bar (stroke inherits the
 // button colour via currentColor).

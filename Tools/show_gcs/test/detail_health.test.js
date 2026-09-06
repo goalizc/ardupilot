@@ -70,3 +70,19 @@ test('fmtVersion decodes the packed flight stack version', async () => {
     assert.strictEqual(fmtVersion(null), '-');
     assert.strictEqual(fmtVersion(undefined), '-');
 });
+
+test('originFromVehicle keeps the current orientation', async () => {
+    const { originFromVehicle } = await load();
+    // keeps a numeric orientation from the current origin
+    assert.deepStrictEqual(
+        originFromVehicle(-35.36, 149.16, { orientation: 5 }),
+        { lat: -35.36, lng: 149.16, orientation: 5 });
+    // default orientation 0 when there is no current origin
+    assert.deepStrictEqual(
+        originFromVehicle(-35.36, 149.16, null),
+        { lat: -35.36, lng: 149.16, orientation: 0 });
+    // drops a non-numeric orientation
+    assert.deepStrictEqual(
+        originFromVehicle(-35.36, 149.16, { orientation: 'x' }),
+        { lat: -35.36, lng: 149.16, orientation: 0 });
+});

@@ -121,6 +121,17 @@ function healthClass(state) {
 const SUMMARY_TEXT = { ok: '健康良好', warn: '需注意', danger: '异常',
     off: '信息不足' };
 
+// originFromVehicle - build the show-space origin for a vehicle:
+// lat/lng come from the vehicle's GPS, while the orientation keeps the
+// current origin (so setting a drone as the origin only moves the
+// reference point, not the show-frame rotation).
+export function originFromVehicle(lat, lng, currentOrigin) {
+    const orientation = (currentOrigin
+        && typeof currentOrigin.orientation === 'number')
+        ? currentOrigin.orientation : 0;
+    return { lat, lng, orientation };
+}
+
 function stageChip(d) {
     const stage = d.status ? d.status.stageName : '-';
     const cls = stage === 'error' ? 'chip err'
@@ -129,11 +140,15 @@ function stageChip(d) {
 }
 
 // renderInto - fill host with the detail content for record d.
-export function renderInto(host, d) {
+// opts.onSetOrigin(d) - optional; if provided and the vehicle has GPS the
+// head shows a 「设为原点」 button.
+export function renderInto(host, d, opts = {}) {
     const t = d.telemetry || {};
     const items = healthItems(d);
     const summary = healthSummary(items);
     const cells = [];
+    const onSetOrigin = opts.onSetOrigin;
+    const hasGps = typeof t.lat === 'number' && typeof t.lon === 'number';
     const f = (k, v, mono = true) =>
         `<span class="k">${k}</span><span class="v${mono ? ' mono' : ''}">${v}</span>`;
     // connection / network info (from the transport link)
@@ -184,6 +199,8 @@ export function renderInto(host, d) {
            ${stageChip(d)}
            <span class="chip ${d.armed ? 'ok' : 'off'}">
              ${d.armed ? '已解锁' : '已上锁'}</span>
+           ${onSetOrigin && hasGps
+        ? `<button class="btn secondary" data-set-origin title="以本机为舞步原点">设为原点</button>` : ''}
            <span class="grow"></span>
            <span class="health-badge ${healthClass(summary)}">
              <span class="dot ${healthClass(summary)}"></span>
@@ -204,4 +221,6 @@ export function renderInto(host, d) {
            <h4 class="section-title">状态与遥测</h4>
            <div class="fieldgrid">${cells.join('')}</div>
          </section>`;
+    const btn = host.querySelector('[data-set-origin]');
+    if (btn) btn.addEventListener('click', () => onSetOrigin(d));
 }
