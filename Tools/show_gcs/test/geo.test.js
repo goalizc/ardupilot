@@ -52,3 +52,39 @@ test('planeToGPS inverts gpsToPlane (roundtrip) at orientation 0 and 45', () => 
             `lng ${back.lng} at ori ${orientation}`);
     }
 });
+
+// design<->NED: GCS internal design frame is x=east, y=north, z=up
+// (right-handed); firmware is NED (x=north, y=east, z=down).  The mapping
+// is a pure axis rename + z flip (rotation, det=+1), so no mirroring.
+test('designToNed maps design east/north/up to firmware NED', () => {
+    const { designToNed } = require('../fleet/geo.js');
+    // design (east=10, north=5, up=3) -> ned (north=5, east=10, down=-3)
+    const r = designToNed(10, 5, 3);
+    assert.deepStrictEqual(r, { x: 5, y: 10, z: -3 });
+});
+
+test('nedToDesign inverts designToNed', () => {
+    const { designToNed, nedToDesign } = require('../fleet/geo.js');
+    const r = nedToDesign(5, 10, -3);
+    assert.deepStrictEqual(r, { x: 10, y: 5, z: 3 });
+    const ned = designToNed(10, 5, 3);
+    assert.deepStrictEqual(nedToDesign(ned.x, ned.y, ned.z),
+        { x: 10, y: 5, z: 3 });
+});
+
+test('designToNed basis is a pure rotation (det=+1, no mirror)', () => {
+    const { designToNed } = require('../fleet/geo.js');
+    const e = designToNed(1, 0, 0), n = designToNed(0, 1, 0),
+        u = designToNed(0, 0, 1);
+    const det = e.x * (n.y * u.z - n.z * u.y)
+             - e.y * (n.x * u.z - n.z * u.x)
+             + e.z * (n.x * u.y - n.y * u.x);
+    assert.ok(Math.abs(det - 1) < 1e-9, 'det=' + det);
+    // east -> ned y=+1 ; north -> ned x=+1 ; up -> ned z=-1 (z may be -0)
+    assert.ok(Math.abs(e.x) < 1e-9 && Math.abs(e.y - 1) < 1e-9
+        && Math.abs(e.z) < 1e-9, 'east ' + JSON.stringify(e));
+    assert.ok(Math.abs(n.x - 1) < 1e-9 && Math.abs(n.y) < 1e-9
+        && Math.abs(n.z) < 1e-9, 'north ' + JSON.stringify(n));
+    assert.ok(Math.abs(u.x) < 1e-9 && Math.abs(u.y) < 1e-9
+        && Math.abs(u.z + 1) < 1e-9, 'up ' + JSON.stringify(u));
+});

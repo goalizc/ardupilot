@@ -55,4 +55,17 @@ function planeToGPS(x, y, origin) {
     return { lat, lng };
 }
 
-module.exports = { northEast, gpsToPlane, planeToGPS, planeHeading, EARTH_M_PER_DEG };
+// designToNed - design frame C_g (x=east, y=north, z=up, right-handed)
+// to firmware NED (x=north, y=east, z=down).  Pure axis rename + z flip;
+// a rotation (det=+1), so no mirroring.
+function designToNed(xg, yg, zg) {
+    return { x: yg, y: xg, z: -zg };
+}
+
+// nedToDesign - inverse of designToNed.
+function nedToDesign(x, y, z) {
+    return { x: y, y: x, z: -z };
+}
+
+module.exports = { northEast, gpsToPlane, planeToGPS, planeHeading,
+    designToNed, nedToDesign, EARTH_M_PER_DEG };
