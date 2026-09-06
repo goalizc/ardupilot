@@ -46,4 +46,35 @@ function parseShow(buf) {
              info: { droneId, durationMs, designed, crc: 0 } };
 }
 
-module.exports = { parseShow, MAGIC, HEADER_SIZE };
+// parseInit - parse the show-init.json metadata.  Fields are the design
+// frame C_g (x=east, y=north, metres).  Malformed -> empty, tolerated.
+function parseInit(text) {
+    let j;
+    try { j = JSON.parse(text || '{}'); } catch (e) {
+        return { originRequired: false, entries: [] };
+    }
+    return { originRequired: !!j.origin_required, entries: j.entries || [] };
+}
+
+// loadShowset - build a show library set from a directory's files and an
+// optional init-text.  `files` = [{name, buf}].  designed positions prefer
+// show-init.json; otherwise fall back to each file's first frame.
+function loadShowset(dir, { files, initText }) {
+    const init = parseInit(initText);
+    const byFile = {};
+    for (const en of init.entries) byFile[en.file] = en;
+    const out = [];
+    for (const f of files || []) {
+        const r = parseShow(f.buf);
+        if (!r.ok) return { ok: false, reason: r.reason + ':' + f.name };
+        const meta = byFile[f.name];
+        const designed = meta ? { x: +meta.x, y: +meta.y } : r.info.designed;
+        out.push({ name: f.name, droneId: r.info.droneId,
+                   durationMs: r.info.durationMs, designed, crc: r.info.crc });
+    }
+    return { ok: true,
+             showset: { name: String(dir).split(/[\\/]/).pop(), dir,
+                        files: out, originRequired: init.originRequired } };
+}
+
+module.exports = { parseShow, parseInit, loadShowset, MAGIC, HEADER_SIZE };

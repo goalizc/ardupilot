@@ -42,3 +42,24 @@ test('parseShow rejects bad magic', () => {
   const r = parseShow(Buffer.alloc(64));
   assert.strictEqual(r.ok, false);
 });
+
+test('parseInit reads entries and originRequired', () => {
+    const { parseInit } = require('../fleet/showlib.js');
+    const r = parseInit(JSON.stringify({ origin_required: true, units: 'm',
+        entries: [{ file: 'a.show', x: 1, y: 2 }, { file: 'b.show', x: 3, y: -4 }] }));
+    assert.strictEqual(r.originRequired, true);
+    assert.strictEqual(r.entries.length, 2);
+    assert.strictEqual(r.entries[0].x, 1);
+});
+
+test('loadShowset prefers show-init positions over first-frame', () => {
+    const { loadShowset } = require('../fleet/showlib.js');
+    const init = JSON.stringify({ origin_required: true, entries: [{ file: 'a.show', x: 5, y: 6 }] });
+    const showset = loadShowset('dir', {
+        files: [{ name: 'a.show', buf: makeShow() }],
+        initText: init,
+    });
+    assert.ok(showset.ok);
+    assert.strictEqual(showset.showset.files[0].designed.x, 5);
+    assert.strictEqual(showset.showset.files[0].designed.y, 6);
+});
