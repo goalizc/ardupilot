@@ -9,6 +9,7 @@ import * as theme from './core/theme.js';
 import * as pointsView from './views/points.js';
 import * as plane2d from './views/plane2d.js';
 import * as vehicle from './panels/vehicle.js';
+import * as origin from './core/origin.js';
 import * as modal from './components/modal.js';
 import * as topbar from './widgets/topbar.js';
 import * as filterbar from './widgets/filterbar.js';
@@ -273,11 +274,11 @@ canvas.addEventListener('contextmenu', (e) => {
 // geo conversion lives server side; the renderer cannot import fleet/).
 function setOriginAtScreen(px, py) {
     const world = plane2d.screenToWorld(px, py);
-    // anchor the view to the current fleet centroid so the aircraft stay
-    // visually put and the grid slides instead of the fleet jumping.
-    plane2d.pinFleet();
-    ipc.worldToOrigin({ x: world.x, y: world.y }).then((r) => {
-        if (r && r.ok) toast.show('原点已设为该位置');
+    // convert the screen point to a lat/lng (server, via current origin),
+    // then save through the shared applyOrigin path so anchoring + feedback
+    // are the same as the detail page.
+    origin.screenToOrigin(world.x, world.y).then((r) => {
+        if (r && r.ok) origin.applyOrigin(r.origin);
         else if (r && r.reason) toast.show(r.reason);
         else toast.show('原点设置失败');
     }).catch(() => {});

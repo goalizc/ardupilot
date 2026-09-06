@@ -7,7 +7,7 @@ import { actions } from '../core/state.js';
 import * as modal from '../components/modal.js';
 import * as detail from './detail.js';
 import * as debug from './debug.js';
-import * as toast from '../widgets/toast.js';
+import * as origin from '../core/origin.js';
 
 let currentEl = null;      // modal overlay element of the open window
 let currentSysid = null;
@@ -66,15 +66,15 @@ export async function open(sysid) {
     currentSysid = sysid;
     // setOrigin - make the current vehicle the show-space origin (keep
     // the existing orientation).  Only available when it reports GPS.
+    // Uses the shared applyOrigin path (fleet anchoring + feedback).
     const setOrigin = async (rec) => {
         const t = (rec && rec.telemetry) || {};
         if (typeof t.lat !== 'number' || typeof t.lon !== 'number') return;
         let cur = null;
         try { cur = (await ipc.settingsGet()) || {}; } catch (e) {}
-        const origin = detail.originFromVehicle(t.lat, t.lon,
+        const o = detail.originFromVehicle(t.lat, t.lon,
             cur.planeOrigin || null);
-        const r = await ipc.planeOriginSet(origin);
-        toast.show(r && r.ok ? '舞步原点已设为该机位置' : '原点设置失败');
+        await origin.applyOrigin(o);
     };
     const opts = { onSetOrigin: (rec) => setOrigin(rec) };
     detail.renderInto(vdetail(), d, opts);

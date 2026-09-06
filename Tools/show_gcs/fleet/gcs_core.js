@@ -246,11 +246,11 @@ function actions(inst) {
             inst._pushSnapshot();
             return { ok, planeOrigin: o };
         },
-        // worldToOrigin - set the show origin to a show-frame point
-        // (x, y in metres).  The point is converted to a lat/lng via the
-        // current origin with planeToGPS, keeping the orientation.  Used
-        // by the 二维 view's "在此设置原点" right-click.
-        worldToOrigin(world) {
+        // screenToOrigin - convert a show-frame point (x, y in metres) to
+        // a lat/lng via the current origin with planeToGPS, keeping the
+        // orientation.  Only converts; the frontend saves via planeOriginSet
+        // so the fleet anchoring stays in one place (see core/origin.js).
+        screenToOrigin(world) {
             if (!world || typeof world.x !== 'number'
                 || typeof world.y !== 'number') {
                 return { ok: false, reason: '无效的坐标' };
@@ -263,16 +263,9 @@ function actions(inst) {
             }
             const { planeToGPS } = require('./geo.js');
             const ll = planeToGPS(world.x, world.y, cur);
-            const origin = { lat: ll.lat, lng: ll.lng,
-                             orientation: cur.orientation || 0 };
-            // persist exactly as planeOriginSet does.
-            const { load, save } = require('../settings.js');
-            const cfg = load();
-            cfg.display = { ...(cfg.display || {}), planeOrigin: origin };
-            const ok = save(cfg);
-            inst.planeOrigin = origin;
-            inst._pushSnapshot();
-            return { ok, planeOrigin: origin };
+            return { ok: true,
+                     origin: { lat: ll.lat, lng: ll.lng,
+                               orientation: cur.orientation || 0 } };
         },
     };
 }

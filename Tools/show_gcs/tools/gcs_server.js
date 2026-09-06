@@ -68,7 +68,7 @@ function buildActionMap(A) {
         'debug:subscribe': (a) => A.debugSubscribe(a[0]),
         'fleet:readiness': () => A.readiness(),
         'plane:originSet': (a) => A.planeOriginSet(a[0]),
-        'plane:worldToOrigin': (a) => A.worldToOrigin(a[0]),
+        'plane:screenToOrigin': (a) => A.screenToOrigin(a[0]),
     };
 }
 
