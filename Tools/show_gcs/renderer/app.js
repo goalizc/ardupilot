@@ -272,6 +272,9 @@ canvas.addEventListener('contextmenu', (e) => {
 // geo conversion lives server side; the renderer cannot import fleet/).
 function setOriginAtScreen(px, py) {
     const world = plane2d.screenToWorld(px, py);
+    // anchor the view to the current fleet centroid so the aircraft stay
+    // visually put and the grid slides instead of the fleet jumping.
+    plane2d.pinFleet();
     ipc.worldToOrigin({ x: world.x, y: world.y }).then((r) => {
         if (r && r.ok) toast.show('原点已设为该位置');
         else if (r && r.reason) toast.show(r.reason);

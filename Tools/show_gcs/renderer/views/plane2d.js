@@ -192,6 +192,42 @@ function visible() {
         : state.vehicles;
 }
 
+// fleetCentroid - mean show-frame (x, y) of the visible aircraft, or null
+// when none have a position.  Used to anchor the view across an origin
+// change.
+function fleetCentroid() {
+    const list = visible().filter((v) => v.x !== undefined);
+    if (!list.length) return null;
+    let sx = 0, sy = 0;
+    for (const v of list) { sx += v.x; sy += v.y; }
+    return { x: sx / list.length, y: sy / list.length };
+}
+
+// pinFleet - remember the current fleet centroid so the next snapshot (a
+// beat after an origin change) can compensate the viewport pan by the same
+// amount the origin change moved the fleet, keeping the aircraft visually
+// fixed while the grid slides.  A time guard avoids firing on a fresh
+// telemetry frame that still carries the pre-origin coordinates.
+let _pin = null;
+export function pinFleet() {
+    const c = fleetCentroid();
+    if (c) _pin = { cx: c.x, cy: c.y, at: Date.now() };
+}
+function resolvePin() {
+    if (!_pin) return;
+    if (Date.now() - _pin.at < 450) return;   // wait for the origin snapshot
+    const c = fleetCentroid();
+    if (!c || !state.vehicles.some((v) => v.x !== undefined)) return;
+    const dx = c.x - _pin.cx, dy = c.y - _pin.cy;
+    _pin = null;
+    // screen-space delta for a world delta under the current rotation
+    const r = view.phi * Math.PI / 180;
+    const sdx = (dx * Math.sin(r) + dy * Math.cos(r)) * view.s;
+    const sdy = (-dx * Math.cos(r) + dy * Math.sin(r)) * view.s;
+    view.panx -= sdx;
+    view.pany -= sdy;
+}
+
 // grid step: nice world-m spacing targeting ~64 screen px
 export function gridStep(s) {
     const target = 64 / s;
@@ -212,6 +248,7 @@ export function draw(ctx, live) {
     const cvEl = cv();
     const w = cvEl.clientWidth || 300;
     const h = cvEl.clientHeight || 200;
+    resolvePin();          // compensate the pan for a pending origin move
     ctx.clearRect(0, 0, w, h);
     const list = visible().filter((v) => v.x !== undefined);
     const liveSet = live ? new Set(live) : null;
