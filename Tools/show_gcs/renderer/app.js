@@ -272,6 +272,35 @@ canvas.addEventListener('contextmenu', (e) => {
 // canvas point.  The renderer unprojects the point to show-frame metres,
 // and the server converts that to a lat/lng via the current origin (the
 // geo conversion lives server side; the renderer cannot import fleet/).
+// togglePlacementLayer - compute a placement plan from the last loaded
+// showset + current vehicle C_g positions, then flip the overlay.  If the
+// layer is off it is turned on (and the plan cached); if on it is hidden.
+let _placementLayer = null;
+function togglePlacementLayer() {
+    const cur = state.showPlacementLayer;
+    if (cur && cur.on) { plane2d.togglePlacementLayer(null); return; }
+    if (_placementLayer && _placementLayer.plan) {
+        plane2d.togglePlacementLayer(_placementLayer);
+        return;
+    }
+    // no cached plan: fetch the last showset + vehicle positions and compute
+    Promise.all([ipc.showlibList(), Promise.resolve({ vehicles: state.vehicles.filter((v) => typeof v.x === 'number') })])
+        .then(([libRes]) => {
+            const showlibs = (libRes && libRes.showlibs) || [];
+            const showset = showlibs[showlibs.length - 1];
+            if (!showset) { toast.show('请先加载舞步集'); return; }
+            const veh = state.vehicles.filter((v) => typeof v.x === 'number')
+                .map((v) => ({ sysid: v.sysid, rx: v.x, ry: v.y }));
+            return ipc.placementCompute({ showset, vehicles: veh, devThreshold: 1.0 });
+        })
+        .then((r) => {
+            if (r && r.ok) {
+                _placementLayer = { on: true, plan: r.plan, devThreshold: 1.0 };
+                plane2d.togglePlacementLayer(_placementLayer);
+            } else if (r && r.reason) toast.show(r.reason);
+        }).catch(() => {});
+}
+
 function setOriginAtScreen(px, py) {
     const world = plane2d.screenToWorld(px, py);
     // convert the screen point to a lat/lng (server, via current origin),
@@ -298,6 +327,7 @@ const VIS = {
         + '<path d="M16 21h3a2 2 0 0 0 2-2v-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/>'),
     reset: VICON('<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>'),
     align: VICON('<polygon points="3 11 22 2 13 21 11 13 3 11"/>'),
+    map: VICON('<polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2"/><polyline points="8 2 8 18"/><polyline points="16 6 16 22"/>'),
 };
 
 function buildViewBar() {
@@ -320,7 +350,10 @@ function buildViewBar() {
            <span class="field-deg" data-fielddeg>0°</span>
          </span>
          <span class="vsep"></span>
-         <span class="viewbar-scale" data-scale>一格 = -- m</span>`;
+         
+          <button data-act="placement" title="显示/隐藏 舞步对位图层">${VIS.map}</button>
+          <span class="vsep"></span>
+          <span class="viewbar-scale" data-scale>一格 = -- m</span>`;
     bar.addEventListener('click', (e) => {
         // clicks on the SVG icon bubble to the button; resolve the
         // nearest control so icon-area clicks work too.
@@ -337,6 +370,7 @@ function buildViewBar() {
         if (act === 'fit') plane2d.fitView();
         else if (act === 'reset') plane2d.resetView();
         else if (act === 'align') plane2d.alignShow();
+        else if (act === 'placement') togglePlacementLayer();
     });
     scaleLabelEl = bar.querySelector('[data-scale]');
     refreshScaleLabel();

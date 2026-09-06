@@ -10,6 +10,7 @@ export const state = {
     selectedSysids: new Set(),  // multi-select (Ctrl+click)
     view: 'points',          // 'points' | 'timeline' (viewMode registry)
     groups: null,            // {n: {name, sysids}} loaded on settings open
+    showPlacementLayer: null,  // {on, plan} placement overlay for the 2D view
 };
 
 const listeners = new Set();
@@ -68,6 +69,12 @@ export const actions = {
     clearSelection() {
         state.selected = null;
         state.selectedSysids.clear();
+        changed();
+    },
+    // placement layer toggle for the 2D view (overlay showing designed
+    // positions, vehicle positions and their match lines).
+    setShowPlacementLayer(layer) {
+        state.showPlacementLayer = layer || null;
         changed();
     },
 };

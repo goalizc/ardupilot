@@ -3,8 +3,7 @@
 // action.  Vehicles come from snapshots that already carry show-frame
 // x/y/heading (main process, fleet/geo.js).  Pure projection helpers
 // are exported for unit tests; colours come from the theme tokens.
-import { state, actions } from '../core/state.js';
-import { getVar } from '../core/theme.js';
+import { state, actions } from '../core/state.js';import { getVar } from '../core/theme.js';
 import { alertColor } from './points.js';
 
 // --- viewport state ----------------------------------------------- //
@@ -25,6 +24,16 @@ export function getFieldOrientation() { return fieldOrientation; }
 export function setFieldOrientation(deg) {
     fieldOrientation = ((deg % 360) + 360) % 360;
     renderSoon();
+}
+
+// togglePlacementLayer - flip the placement overlay on/off.
+export function togglePlacementLayer(layer) {
+    if (!layer) { actions.setShowPlacementLayer(null); return; }
+    const cur = state.showPlacementLayer;
+    const on = !(cur && cur.on);
+    actions.setShowPlacementLayer({ on, plan: layer.plan || cur.plan,
+                                    devThreshold: layer.devThreshold
+                                        || cur.devThreshold });
 }
 
 let gesture = null;                                  // {sx,sy, pan, moved}
@@ -293,6 +302,49 @@ export function scaleLabel() {
     return `一格 = ${gridStep(view.s)} m`;
 }
 
+// drawPlacementLayer - overlay the placement plan on the 2D view: each
+// match draws the designed position (hollow marker), the vehicle's actual
+// position, and a match line coloured by deviation.  Designed position is
+// derived from the vehicle position minus the match offset (dx,dy).
+function drawPlacementLayer(ctx, w, h) {
+    const layer = state.showPlacementLayer;
+    if (!layer || !layer.on || !layer.plan) return;
+    const plan = layer.plan;
+    const thr = layer.devThreshold || 1.0;
+    const veh = new Map();
+    for (const v of state.vehicles) if (typeof v.x === 'number') veh.set(v.sysid, v);
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 1.5;
+    const colFor = (dev) => (dev > 2 * thr ? 'danger'
+        : (dev > thr ? 'warn' : 'ok'));
+    // matched entries: designed<->vehicle line, coloured by deviation.
+    for (const m of plan.match || []) {
+        const v = veh.get(m.sysid);
+        if (!v) continue;
+        // designed = vehicle - offset (C_g).  project expects (north, east);
+        // C_g is (east, north), so swap the arguments.
+        const dxg = v.x - m.dx, dyg = v.y - m.dy;
+        const pd = project(w, h, dyg, dxg);   // designed point
+        const pv = project(w, h, v.y, v.x);   // vehicle actual
+        const col = colFor(m.dev);
+        ctx.strokeStyle = color(col);
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath(); ctx.moveTo(pd.x, pd.y); ctx.lineTo(pv.x, pv.y); ctx.stroke();
+        ctx.beginPath(); ctx.arc(pd.x, pd.y, 5, 0, Math.PI * 2); ctx.stroke();
+    }
+    // over-dev vehicles: no match (no designed reference), so just a
+    // warning ring at the vehicle position, coloured red/orange.
+    for (const m of plan.overDev || []) {
+        const v = veh.get(m.sysid);
+        if (!v) continue;
+        const pv = project(w, h, v.y, v.x);
+        ctx.strokeStyle = color(colFor(m.dev));
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(pv.x, pv.y, 9, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+}
+
 // --- draw --------------------------------------------------------- //
 export function draw(ctx, live) {
     const cvEl = cv();
@@ -369,6 +421,10 @@ export function draw(ctx, live) {
     ctx.fillStyle = color('text-faint');
     ctx.font = `11px ${mono()}`;
     ctx.fillText('原点', o.x + 10, o.y + 14);
+
+    // placement layer: designed positions, vehicle positions and match
+    // lines, drawn under the vehicles.  Toggled via the toolbar.
+    drawPlacementLayer(ctx, w, h);
 
     // vehicles: dart symbol (nose = heading) + status dot + sysid
     for (const v of list) {
