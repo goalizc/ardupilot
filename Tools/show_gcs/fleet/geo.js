@@ -41,4 +41,18 @@ function planeHeading(yawDeg, orientation) {
     return h < 0 ? h + 360 : h;
 }
 
-module.exports = { northEast, gpsToPlane, planeHeading, EARTH_M_PER_DEG };
+// planeToGPS - inverse of gpsToPlane: show-frame metres (x, y) back to a
+// WGS84 latitude/longitude for the given origin.  This is what lets a
+// screen point (via unproject) become a lat/lng to set a new origin.
+function planeToGPS(x, y, origin) {
+    const t = toRad(origin.orientation || 0);
+    // invert the rotation in gpsToPlane (R^T): n/e from x/y
+    const n = x * Math.cos(t) - y * Math.sin(t);
+    const e = x * Math.sin(t) + y * Math.cos(t);
+    const lat = origin.lat + n / EARTH_M_PER_DEG;
+    const lng = origin.lng
+        + e / (EARTH_M_PER_DEG * Math.cos(toRad(origin.lat)));
+    return { lat, lng };
+}
+
+module.exports = { northEast, gpsToPlane, planeToGPS, planeHeading, EARTH_M_PER_DEG };

@@ -3,7 +3,7 @@
 // the single GCS show origin.  Pure, unit-tested.
 const test = require('node:test');
 const assert = require('node:assert');
-const { gpsToPlane, planeHeading, northEast } = require('../fleet/geo.js');
+const { gpsToPlane, planeToGPS, planeHeading, northEast } = require('../fleet/geo.js');
 
 const ORIGIN = { lat: 0, lng: 0, orientation: 0 };
 
@@ -39,4 +39,16 @@ test('planeHeading rotates vehicle yaw into the show frame', () => {
     assert.strictEqual(planeHeading(350, 0), 350);
     assert.strictEqual(planeHeading(350, 90), 260);
     assert.strictEqual(planeHeading(0, 0), 0);
+});
+
+test('planeToGPS inverts gpsToPlane (roundtrip) at orientation 0 and 45', () => {
+    for (const orientation of [0, 45, 90]) {
+        const o = { lat: -35.363261, lng: 149.165230, orientation };
+        const p = gpsToPlane(-35.353261, 149.175230, o);   // some offset
+        const back = planeToGPS(p.x, p.y, o);
+        assert.ok(Math.abs(back.lat - (-35.353261)) < 1e-6,
+            `lat ${back.lat} at ori ${orientation}`);
+        assert.ok(Math.abs(back.lng - 149.175230) < 1e-6,
+            `lng ${back.lng} at ori ${orientation}`);
+    }
 });

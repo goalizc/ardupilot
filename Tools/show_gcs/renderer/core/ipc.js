@@ -27,6 +27,7 @@ function electronTransport() {
         subscribeDebug: (mode) => gcs().subscribeDebug(mode),
         readiness: () => gcs().readiness(),
         planeOriginSet: (origin) => gcs().planeOriginSet(origin),
+        worldToOrigin: (world) => gcs().worldToOrigin(world),
         onSnapshot: (cb) => gcs().onSnapshot(cb),
         onEvent: (cb) => gcs().onEvent(cb),
     };
@@ -82,6 +83,7 @@ function httpTransport() {
         subscribeDebug: (mode) => call('debug:subscribe', [mode]),
         readiness: () => call('fleet:readiness', []),
         planeOriginSet: (origin) => call('plane:originSet', [origin]),
+        worldToOrigin: (world) => call('plane:worldToOrigin', [world]),
         onSnapshot(cb) {
             listeners.snapshot.add(cb);
             ensureStream();
@@ -115,6 +117,9 @@ export async function subscribeDebug(mode) {
 export async function readiness() { return transport.readiness(); }
 export async function planeOriginSet(origin) {
     return transport.planeOriginSet(origin);
+}
+export async function worldToOrigin(world) {
+    return transport.worldToOrigin(world);
 }
 export function onSnapshot(cb) { transport.onSnapshot(cb); }
 export function onEvent(cb) { transport.onEvent(cb); }

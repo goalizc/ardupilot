@@ -9,7 +9,6 @@ import * as theme from './core/theme.js';
 import * as pointsView from './views/points.js';
 import * as plane2d from './views/plane2d.js';
 import * as vehicle from './panels/vehicle.js';
-import { originFromVehicle } from './panels/detail.js';
 import * as modal from './components/modal.js';
 import * as topbar from './widgets/topbar.js';
 import * as filterbar from './widgets/filterbar.js';
@@ -246,40 +245,14 @@ canvas.addEventListener('wheel', (e) => {
 
 // ---- right-click menu: set a vehicle as the show origin ----------- //
 canvas.addEventListener('contextmenu', (e) => {
+    if (state.view !== 'plane2d') return;   // the origin menu is 二维 only
     e.preventDefault();
     const p = canvasPos(e);
-    // use a wider hit radius for the context menu so right-clicking near a
-    // dart (rather than dead-centre) still opens it.
-    const sysid = state.view === 'plane2d'
-        ? plane2d.hitNear(p.x, p.y, 20)
-        : viewModes[state.view].hit(p.x, p.y);
-    if (sysid === null) return;
-    const v = state.vehicles.find((x) => x.sysid === sysid);
-    if (!v) return;
-    // wire the menu item to set this vehicle's position as the origin
-    const setOrigin = () => {
-        ipc.detail(sysid).then((d) => {
-            const t = (d && d.telemetry) || {};
-            if (typeof t.lat !== 'number' || typeof t.lon !== 'number') {
-                toast.show('该机无 GPS 位置，无法设为原点');
-                return;
-            }
-            ipc.settingsGet().then((cur) => {
-                const origin = originFromVehicle(t.lat, t.lon,
-                    (cur && cur.planeOrigin) || null);
-                ipc.planeOriginSet(origin).then((r) => {
-                    toast.show(r && r.ok
-                        ? `已将 sys${sysid} 设为原点` : '原点设置失败');
-                });
-            }).catch(() => {});
-        }).catch(() => {});
-    };
     const menu = document.createElement('div');
-    const item = document.createElement('button');
-    item.className = 'item';
-    item.textContent = `以 sys${sysid} 为原点`;
-    item.addEventListener('click', setOrigin);
-    menu.appendChild(item);
+    const b = document.createElement('button');
+    b.className = 'item';
+    b.textContent = '在此设置原点';
+    menu.appendChild(b);
     const pl = popover.openPop({ anchor: canvas, content: menu });
     // place the menu at the cursor instead of under the canvas anchor
     if (pl && pl.el) {
@@ -287,7 +260,24 @@ canvas.addEventListener('contextmenu', (e) => {
         pl.el.style.left = `${e.clientX}px`;
         pl.el.style.right = 'auto';
     }
+    b.addEventListener('click', () => {
+        if (pl) pl.close();                 // close the menu on choice
+        setOriginAtScreen(p.x, p.y);
+    });
 });
+
+// setOriginAtScreen - set the show origin to the world position under a
+// canvas point.  The renderer unprojects the point to show-frame metres,
+// and the server converts that to a lat/lng via the current origin (the
+// geo conversion lives server side; the renderer cannot import fleet/).
+function setOriginAtScreen(px, py) {
+    const world = plane2d.screenToWorld(px, py);
+    ipc.worldToOrigin({ x: world.x, y: world.y }).then((r) => {
+        if (r && r.ok) toast.show('原点已设为该位置');
+        else if (r && r.reason) toast.show(r.reason);
+        else toast.show('原点设置失败');
+    }).catch(() => {});
+}
 
 // Feather-style inline icons for the plane view bar (stroke inherits the
 // button colour via currentColor).

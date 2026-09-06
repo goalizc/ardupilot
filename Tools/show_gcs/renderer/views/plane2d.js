@@ -146,6 +146,15 @@ function unproject(w, h, px, py) {
 }
 export { project as projectToScreen, unproject as unprojectFromScreen };
 
+// screenToWorld - a canvas point (px, py) to show-frame metres (x, y),
+// so a right click anywhere can be turned into a lat/lng via geo.
+export function screenToWorld(px, py) {
+    const cvEl = cv();
+    const w = cvEl.clientWidth || 300;
+    const h = cvEl.clientHeight || 200;
+    return unproject(w, h, px, py);
+}
+
 function zoomAt(mx, my, f) {
     const w = cv().clientWidth || 300;
     const h = cv().clientHeight || 200;
