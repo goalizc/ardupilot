@@ -284,3 +284,36 @@ test('fieldRotate 0 is identity and 360 returns to start', async () => {
     assert.ok(Math.abs(full.x - 3) < 1e-9 && Math.abs(full.y - 4) < 1e-9,
         JSON.stringify(full));
 });
+
+// 场地 mode rotates the world about the origin by the field orientation.
+test('project in 场地 mode rotates north toward east at +90', async () => {
+    const { projectToScreen, setShowMode, setFieldOrientation } = await load();
+    setShowMode('field');
+    setFieldOrientation(90);
+    try {
+        // point 100m north (north=100, east=0) -> field-rotated to east -> right
+        const p = projectToScreen(800, 600, 100, 0);
+        assert.ok(Math.abs(p.x - 500) < 0.01 && Math.abs(p.y - 300) < 0.01,
+            JSON.stringify(p));
+        // point 100m east -> rotated to south -> down
+        const e = projectToScreen(800, 600, 0, 100);
+        assert.ok(Math.abs(e.y - 400) < 0.01 && Math.abs(e.x - 400) < 0.01,
+            JSON.stringify(e));
+    } finally {
+        setShowMode('design');
+        setFieldOrientation(0);
+    }
+});
+
+test('unproject inverts the 场地 rotation', async () => {
+    const { projectToScreen, unprojectFromScreen, setShowMode, setFieldOrientation } = await load();
+    setShowMode('field'); setFieldOrientation(45);
+    try {
+        const p = projectToScreen(800, 600, 12.3, -45.6);
+        const back = unprojectFromScreen(800, 600, p.x, p.y);
+        assert.ok(Math.abs(back.x - 12.3) < 0.01, JSON.stringify(back));
+        assert.ok(Math.abs(back.y + 45.6) < 0.01, JSON.stringify(back));
+    } finally {
+        setShowMode('design'); setFieldOrientation(0);
+    }
+});

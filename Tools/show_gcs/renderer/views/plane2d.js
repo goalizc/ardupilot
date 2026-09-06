@@ -9,14 +9,26 @@ import { alertColor } from './points.js';
 
 // --- viewport state ----------------------------------------------- //
 const view = { s: 1, phi: 0, panx: 0, pany: 0 };   // scale, rot deg, pan px
-let gesture = null;                                  // {sx,sy, pan, moved}
-let suppressClick = false;
+let showMode = 'design';       // 'design' | 'field' (场地 preview)
+let fieldOrientation = 0;      // deg, CW rotation of the design frame in 场地
 
 export function resetView() {
     view.s = 1; view.phi = 0; view.panx = 0; view.pany = 0;
     renderSoon();
 }
 export function alignShow() { view.phi = 0; renderSoon(); }
+
+// show-mode accessors for the 二维 toolbar
+export function getShowMode() { return showMode; }
+export function setShowMode(mode) { showMode = mode; renderSoon(); }
+export function getFieldOrientation() { return fieldOrientation; }
+export function setFieldOrientation(deg) {
+    fieldOrientation = ((deg % 360) + 360) % 360;
+    renderSoon();
+}
+
+let gesture = null;                                  // {sx,sy, pan, moved}
+let suppressClick = false;
 
 // fieldRotate - rotate a design-frame point (C_g: x=east, y=north)
 // clockwise about the origin by `deg` degrees, for the 场地 view mode.
@@ -139,10 +151,20 @@ export function viewScale() { return view.s; }
 
 // projection (screen px, canvas centre cx/cy; north up at phi=0)
 function project(w, h, wx, wy) {
+    // 场地 mode: rotate the world (north,east) about the origin by the
+    // field orientation (CW, north->east), matching the firmware
+    // rotate_show_NE_mm: north' = N·cos − E·sin ; east' = N·sin + E·cos.
+    let N = wx, E = wy;                 // wx=north, wy=east
+    if (showMode === 'field' && fieldOrientation) {
+        const fr = fieldOrientation * Math.PI / 180;
+        const n2 = N * Math.cos(fr) - E * Math.sin(fr);
+        const e2 = N * Math.sin(fr) + E * Math.cos(fr);
+        N = n2; E = e2;
+    }
     const cx = w / 2, cy = h / 2;
     const r = view.phi * Math.PI / 180;
-    const dx = wx * Math.sin(r) + wy * Math.cos(r);
-    const dy = -wx * Math.cos(r) + wy * Math.sin(r);
+    const dx = N * Math.sin(r) + E * Math.cos(r);
+    const dy = -N * Math.cos(r) + E * Math.sin(r);
     return { x: cx + dx * view.s + view.panx,
              y: cy + dy * view.s + view.pany };
 }
@@ -151,8 +173,17 @@ function unproject(w, h, px, py) {
     const r = view.phi * Math.PI / 180;
     const ix = (px - cx - view.panx) / view.s;
     const iy = (py - cy - view.pany) / view.s;
-    return { x: ix * Math.sin(r) - iy * Math.cos(r),
-             y: ix * Math.cos(r) + iy * Math.sin(r) };
+    const n = ix * Math.sin(r) - iy * Math.cos(r);
+    const e = ix * Math.cos(r) + iy * Math.sin(r);
+    // invert the field rotation (CW): N' = N·cos + E·sin ; E' = −N·sin + E·cos
+    if (showMode === 'field' && fieldOrientation) {
+        const fr = fieldOrientation * Math.PI / 180;
+        return {
+            x: n * Math.cos(fr) + e * Math.sin(fr),
+            y: -n * Math.sin(fr) + e * Math.cos(fr),
+        };
+    }
+    return { x: n, y: e };
 }
 export { project as projectToScreen, unproject as unprojectFromScreen };
 
@@ -185,6 +216,11 @@ function cv() { return document.getElementById('points'); }
 let raf = null;
 function renderSoon() {
     if (raf) return;
+    if (typeof requestAnimationFrame !== 'function') {
+        // pure/probe contexts (unit tests) have no rAF; redraw synchronously
+        raf = true; try { appRedraw(); } finally { raf = null; }
+        return;
+    }
     raf = requestAnimationFrame(() => { raf = null; appRedraw(); });
 }
 let appRedraw = () => {};
