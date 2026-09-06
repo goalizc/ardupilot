@@ -203,22 +203,25 @@ function fleetCentroid() {
     return { x: sx / list.length, y: sy / list.length };
 }
 
-// pinFleet - remember the current fleet centroid so the next snapshot (a
-// beat after an origin change) can compensate the viewport pan by the same
-// amount the origin change moved the fleet, keeping the aircraft visually
-// fixed while the grid slides.  A time guard avoids firing on a fresh
-// telemetry frame that still carries the pre-origin coordinates.
+// pinFleet - remember the current fleet centroid so the frame that first
+// carries the post-origin coordinates can compensate the viewport pan by
+// the same amount the origin change moved the fleet.  Keeping the pin
+// until the centroid has actually moved (rather than a fixed delay) means
+// the compensation happens on that very frame, so the aircraft are drawn
+// at their corrected position once - no click then jump then snap-back.
 let _pin = null;
 export function pinFleet() {
     const c = fleetCentroid();
-    if (c) _pin = { cx: c.x, cy: c.y, at: Date.now() };
+    if (c) _pin = { cx: c.x, cy: c.y };
 }
 function resolvePin() {
     if (!_pin) return;
-    if (Date.now() - _pin.at < 450) return;   // wait for the origin snapshot
     const c = fleetCentroid();
     if (!c || !state.vehicles.some((v) => v.x !== undefined)) return;
     const dx = c.x - _pin.cx, dy = c.y - _pin.cy;
+    // a telemetry frame with pre-origin coords has an unchanged centroid
+    // (~0 delta); keep the pin until the origin move actually lands.
+    if (Math.hypot(dx, dy) < 0.5) return;
     _pin = null;
     // screen-space delta for a world delta under the current rotation
     const r = view.phi * Math.PI / 180;
