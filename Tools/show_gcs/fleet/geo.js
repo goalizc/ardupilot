@@ -11,7 +11,6 @@
 const EARTH_M_PER_DEG = 111320;
 
 function toRad(deg) { return deg * Math.PI / 180; }
-function toDeg(rad) { return rad * 180 / Math.PI; }
 
 // northEast - true north/east offsets (m) of (lat,lng) from the origin
 // (short-range WGS84 approximation, fine for show sites < ~2 km).
@@ -24,34 +23,26 @@ function northEast(lat, lng, origin) {
     };
 }
 
-// gpsToPlane - vehicle GPS -> show-space coordinates {x, y} in metres.
+// gpsToPlane - vehicle GPS to design-frame coordinates {x=east, y=north}
+// in metres (no orientation rotation; C_g is north-at-origin).
 function gpsToPlane(lat, lng, origin) {
     const { n, e } = northEast(lat, lng, origin);
-    const t = toRad(origin.orientation || 0);
-    return {
-        x: n * Math.cos(t) + e * Math.sin(t),
-        y: -n * Math.sin(t) + e * Math.cos(t),
-    };
+    return { x: e, y: n };
 }
 
-// planeHeading - vehicle heading (true yaw, deg) expressed in the show
-// frame (deg clockwise from the show's north axis), normalized 0..360.
-function planeHeading(yawDeg, orientation) {
-    const h = (yawDeg - (orientation || 0)) % 360;
+// planeHeading - vehicle true yaw (deg) as the design-frame heading
+// (0 = north = design +y, clockwise).  C_g is north-at-origin so no
+// orientation offset is applied here.
+function planeHeading(yawDeg) {
+    const h = yawDeg % 360;
     return h < 0 ? h + 360 : h;
 }
 
-// planeToGPS - inverse of gpsToPlane: show-frame metres (x, y) back to a
-// WGS84 latitude/longitude for the given origin.  This is what lets a
-// screen point (via unproject) become a lat/lng to set a new origin.
+// planeToGPS - inverse of gpsToPlane (design east/north -> lat/lng).
 function planeToGPS(x, y, origin) {
-    const t = toRad(origin.orientation || 0);
-    // invert the rotation in gpsToPlane (R^T): n/e from x/y
-    const n = x * Math.cos(t) - y * Math.sin(t);
-    const e = x * Math.sin(t) + y * Math.cos(t);
-    const lat = origin.lat + n / EARTH_M_PER_DEG;
+    const lat = origin.lat + y / EARTH_M_PER_DEG;
     const lng = origin.lng
-        + e / (EARTH_M_PER_DEG * Math.cos(toRad(origin.lat)));
+        + x / (EARTH_M_PER_DEG * Math.cos(toRad(origin.lat)));
     return { lat, lng };
 }
 
