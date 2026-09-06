@@ -28,6 +28,10 @@ function electronTransport() {
         readiness: () => gcs().readiness(),
         planeOriginSet: (origin) => gcs().planeOriginSet(origin),
         screenToOrigin: (world) => gcs().screenToOrigin(world),
+        showlibList: () => gcs().showlibList(),
+        showlibLoadSet: (args) => gcs().showlibLoadSet(args),
+        placementCompute: (args) => gcs().placementCompute(args),
+        placementLayerSet: (args) => gcs().placementLayerSet(args),
         onSnapshot: (cb) => gcs().onSnapshot(cb),
         onEvent: (cb) => gcs().onEvent(cb),
     };
@@ -84,6 +88,10 @@ function httpTransport() {
         readiness: () => call('fleet:readiness', []),
         planeOriginSet: (origin) => call('plane:originSet', [origin]),
         screenToOrigin: (world) => call('plane:screenToOrigin', [world]),
+        showlibList: () => call('showlib:list', []),
+        showlibLoadSet: (args) => call('showlib:loadSet', [args]),
+        placementCompute: (args) => call('placement:compute', [args]),
+        placementLayerSet: (args) => call('plane:placementLayerSet', [args]),
         onSnapshot(cb) {
             listeners.snapshot.add(cb);
             ensureStream();
@@ -120,6 +128,16 @@ export async function planeOriginSet(origin) {
 }
 export async function screenToOrigin(world) {
     return transport.screenToOrigin(world);
+}
+export async function showlibList() { return transport.showlibList(); }
+export async function showlibLoadSet(args) {
+    return transport.showlibLoadSet(args);
+}
+export async function placementCompute(args) {
+    return transport.placementCompute(args);
+}
+export async function placementLayerSet(args) {
+    return transport.placementLayerSet(args);
 }
 export function onSnapshot(cb) { transport.onSnapshot(cb); }
 export function onEvent(cb) { transport.onEvent(cb); }

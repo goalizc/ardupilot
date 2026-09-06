@@ -69,6 +69,10 @@ function buildActionMap(A) {
         'fleet:readiness': () => A.readiness(),
         'plane:originSet': (a) => A.planeOriginSet(a[0]),
         'plane:screenToOrigin': (a) => A.screenToOrigin(a[0]),
+        'showlib:list': () => A.showlibList(),
+        'showlib:loadSet': (a) => A.showlibLoadSet(a[0]),
+        'placement:compute': (a) => A.placementCompute(a[0]),
+        'plane:placementLayerSet': (a) => A.placementLayerSet(a[0]),
     };
 }
 

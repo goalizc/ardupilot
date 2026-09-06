@@ -269,6 +269,42 @@ function actions(inst) {
                      origin: { lat: ll.lat, lng: ll.lng,
                                orientation: cur.orientation || 0 } };
         },
+        // showlib:list - the currently stored show libraries.
+        showlibList() {
+            const { load } = require('../settings.js');
+            return { ok: true, showlibs: load().showlibs || [] };
+        },
+        // showlib:loadSet - parse a directory's show files into a library
+        // set and persist it.
+        showlibLoadSet({ dir, files, initText }) {
+            const { loadShowset } = require('./showlib.js');
+            const r = loadShowset(dir, { files, initText });
+            if (!r.ok) return { ok: false, reason: r.reason };
+            const { load, save } = require('../settings.js');
+            const cfg = load();
+            cfg.showlibs = [
+                ...(cfg.showlibs || []).filter((s) => s.dir !== dir),
+                r.showset,
+            ];
+            save(cfg);
+            return { ok: true, showset: r.showset, showlibs: cfg.showlibs };
+        },
+        // placement:compute - run the geometry assignment (R1-R5) for a
+        // show set against ground vehicles (already C_g positions).
+        placementCompute({ showset, vehicles, devThreshold }) {
+            const { assign } = require('./placement.js');
+            const files = (showset && showset.files) || [];
+            return { ok: true,
+                     plan: assign(files, vehicles || [],
+                         { devThreshold: devThreshold || 1.0 }) };
+        },
+        // plane:placementLayerSet - toggle/hold the placement layer the
+        // renderer draws over the 2D view.
+        placementLayerSet({ on, plan }) {
+            inst.planePlacementLayer = on ? (plan || null) : null;
+            inst._pushSnapshot();
+            return { ok: true };
+        },
     };
 }
 
