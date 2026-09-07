@@ -498,5 +498,7 @@ subscribe(() => {
 });
 filterbar.addViewSwitcher(Object.entries(viewModes)
     .map(([name, v]) => ({ name, label: v.label })));
+// the 二维 view is the default; fit the fleet once on startup.
+plane2d.onEnter();
 const viewBar = buildViewBar();
 fitCanvas();

@@ -8,7 +8,7 @@ export const state = {
     matched: null,           // [sysid] from the main-process filter, or null
     selected: null,          // sysid of the last-picked vehicle (detail)
     selectedSysids: new Set(),  // multi-select (Ctrl+click)
-    view: 'points',          // 'points' | 'timeline' (viewMode registry)
+    view: 'plane2d',         // default to the 二维 plane view
     groups: null,            // {n: {name, sysids}} loaded on settings open
     showPlacementLayer: null,  // {on, plan} placement overlay for the 2D view
     showlib: null,           // current show set {name, files:[{designed:{x,y}}]}
