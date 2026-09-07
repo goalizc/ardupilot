@@ -160,42 +160,41 @@ export function setViewRotation(deg) {
 export function viewScale() { return view.s; }
 
 // projection (screen px, canvas centre cx/cy; north up at phi=0)
+// project - world (north, east) -> screen, applying only the view rotation
+// (view.phi) which turns the whole scene (vehicles/grid/origin/compass).
+// The dance (fieldOrientation) rotation is NOT applied here; it only affects
+// the dance design positions, via projectDance below.
 function project(w, h, wx, wy) {
-    // 场地 mode: rotate the world (north,east) about the origin by the
-    // field orientation (CW, north->east), matching the firmware
-    // rotate_show_NE_mm: north' = N·cos − E·sin ; east' = N·sin + E·cos.
-    let N = wx, E = wy;                 // wx=north, wy=east
+    const cx = w / 2, cy = h / 2;
+    const r = view.phi * Math.PI / 180;
+    const dx = wx * Math.sin(r) + wy * Math.cos(r);
+    const dy = -wx * Math.cos(r) + wy * Math.sin(r);
+    return { x: cx + dx * view.s + view.panx,
+             y: cy + dy * view.s + view.pany };
+}
+// projectDance - a dance design position (C_g x=east, y=north) to screen.
+// The dance is rotated about the origin by fieldOrientation (the firmware
+// ORIENTATION), then the view rotation (view.phi) is applied like the scene.
+function projectDance(w, h, xe, yn) {
+    let N = yn, E = xe;                 // C_g (east,north) -> (north,east)
     if (fieldOrientation) {
         const fr = fieldOrientation * Math.PI / 180;
         const n2 = N * Math.cos(fr) - E * Math.sin(fr);
         const e2 = N * Math.sin(fr) + E * Math.cos(fr);
         N = n2; E = e2;
     }
-    const cx = w / 2, cy = h / 2;
-    const r = view.phi * Math.PI / 180;
-    const dx = N * Math.sin(r) + E * Math.cos(r);
-    const dy = -N * Math.cos(r) + E * Math.sin(r);
-    return { x: cx + dx * view.s + view.panx,
-             y: cy + dy * view.s + view.pany };
+    return project(w, h, N, E);
 }
 function unproject(w, h, px, py) {
     const cx = w / 2, cy = h / 2;
     const r = view.phi * Math.PI / 180;
     const ix = (px - cx - view.panx) / view.s;
     const iy = (py - cy - view.pany) / view.s;
-    const n = ix * Math.sin(r) - iy * Math.cos(r);
-    const e = ix * Math.cos(r) + iy * Math.sin(r);
-    // invert the field rotation (CW): N' = N·cos + E·sin ; E' = −N·sin + E·cos
-    if (fieldOrientation) {
-        const fr = fieldOrientation * Math.PI / 180;
-        return {
-            x: n * Math.cos(fr) + e * Math.sin(fr),
-            y: -n * Math.sin(fr) + e * Math.cos(fr),
-        };
-    }
-    return { x: n, y: e };
+    return { x: ix * Math.sin(r) - iy * Math.cos(r),
+             y: ix * Math.cos(r) + iy * Math.sin(r) };
 }
-export { project as projectToScreen, unproject as unprojectFromScreen };
+export { project as projectToScreen, unproject as unprojectFromScreen,
+         projectDance };
 
 // screenToWorld - a canvas point (px, py) to design-frame metres (x=east,
 // y=north), so a right click anywhere can be turned into a lat/lng via geo.
@@ -359,7 +358,7 @@ function drawDanceDesignPositions(ctx, w, h) {
     for (const f of lib.files) {
         const dp = (f.designed && f.designed.x !== undefined) ? f.designed : null;
         if (!dp) continue;
-        const p = project(w, h, dp.y, dp.x);   // C_g (east,north) -> project(north,east)
+        const p = projectDance(w, h, dp.x, dp.y);   // C_g (east,north) + dance rot
         if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) continue;
         // hollow diamond marker for a dance design position
         ctx.strokeStyle = col;
