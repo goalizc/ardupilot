@@ -340,29 +340,23 @@ function buildViewBar() {
          <button data-act="fit" title="框住全部无人机">${VIS.fit}</button>
          <button data-act="reset" title="回到原点并复位">${VIS.reset}</button>
          <button data-act="align" title="对齐舞步朝向">${VIS.align}</button>
+         <button data-act="placement" title="显示/隐藏 舞步对位图层">${VIS.map}</button>
          <span class="vsep"></span>
-         <span class="seg mode-seg" data-mode>
-           <button data-mode="design">设计系</button>
-           <button data-mode="field">场地</button>
+         <span class="fieldctl" title="拖动调节视口旋转(北向)">
+           <span class="field-dial" data-viewdial><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
+           <span class="field-deg" data-viewdeg>0°</span>
          </span>
-         <span class="fieldctl hidden">
-           <span class="field-dial" data-dial title="拖动调节场地朝向"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
+         <span class="fieldctl" title="拖动调节舞步绕原点旋转">
+           <span class="field-dial" data-dial><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
            <span class="field-deg" data-fielddeg>0°</span>
          </span>
          <span class="vsep"></span>
-          <button data-act="placement" title="显示/隐藏 舞步对位图层">${VIS.map}</button>
-          <span class="vsep"></span>
-          <span class="viewbar-scale" data-scale>一格 = -- m</span>`;
+         <span class="viewbar-scale" data-scale>一格 = -- m</span>`;
     bar.addEventListener('click', (e) => {
         // clicks on the SVG icon bubble to the button; resolve the
         // nearest control so icon-area clicks work too.
-        const btn = e.target.closest('button[data-zb], button[data-act], button[data-mode]');
+        const btn = e.target.closest('button[data-zb], button[data-act]');
         if (!btn) return;
-        if (btn.dataset.mode) {
-            plane2d.setShowMode(btn.dataset.mode);
-            syncModeUI();
-            return;
-        }
         const zb = btn.dataset.zb;
         if (zb) { plane2d.zoomBy(zb === '1' ? 1.25 : 0.8); return; }
         const act = btn.dataset.act;
@@ -374,36 +368,39 @@ function buildViewBar() {
     scaleLabelEl = bar.querySelector('[data-scale]');
     refreshScaleLabel();
 
-    // ---- field-mode controls: 设计系|场地 seg + draggable dial -------- //
-    const seg = bar.querySelector('[data-mode]');
-    const fieldctl = bar.querySelector('.fieldctl');
-    const deg = bar.querySelector('[data-fielddeg]');
-    const dial = bar.querySelector('[data-dial]');
-    function syncModeUI() {
-        const mode = plane2d.getShowMode();
-        if (!seg) return;
-        seg.querySelectorAll('button').forEach((b) =>
-            b.classList.toggle('active', b.dataset.mode === mode));
-        if (fieldctl) fieldctl.classList.toggle('hidden', mode !== 'field');
-        if (deg) deg.textContent = `${Math.round(plane2d.getFieldOrientation())}°`;
-    }
-    syncModeUI();
-    // draggable dial: pointer-x delta maps to degrees (10 px = 1 deg)
-    let drag = null;
-    const onDialMove = (e) => {
-        if (!drag) return;
-        const deg0 = drag.deg0 + (e.clientX - drag.x0) / 10 * (drag.inv ? -1 : 1);
-        plane2d.setFieldOrientation(deg0);
-        if (deg) deg.textContent = `${Math.round(plane2d.getFieldOrientation())}°`;
+    // ---- rotation dials: 视口旋转(view.phi) + 舞步绕原点旋转(fieldOrientation) -------- //
+    const fielddegSpan = bar.querySelector('[data-fielddeg]');
+    const viewdegSpan = bar.querySelector('[data-viewdeg]');
+    const fieldDial = bar.querySelector('[data-dial]');
+    const viewDial = bar.querySelector('[data-viewdial]');
+    const refreshDials = () => {
+        if (viewdegSpan) viewdegSpan.textContent =
+            `${Math.round(plane2d.viewRot())}°`;
+        if (fielddegSpan) fielddegSpan.textContent =
+            `${Math.round(plane2d.getFieldOrientation())}°`;
     };
-    if (dial) {
-        dial.addEventListener('mousedown', (e) => {
-            drag = { x0: e.clientX, deg0: plane2d.getFieldOrientation(), inv: false };
-            e.preventDefault();
-        });
-        document.addEventListener('mousemove', onDialMove);
-        document.addEventListener('mouseup', () => { drag = null; });
-    }
+    refreshDials();
+    // shared pointer-drag helper: x-delta maps to degrees (10 px = 1 deg).
+    const makeDrag = (get, set, span) => {
+        let drag = null;
+        const onMove = (e) => {
+            if (!drag) return;
+            set(drag.deg0 + (e.clientX - drag.x0) / 10);
+            if (span) span.textContent = `${Math.round(get())}°`;
+        };
+        const attach = (el) => {
+            if (!el) return;
+            el.addEventListener('mousedown', (e) => {
+                drag = { x0: e.clientX, deg0: get() };
+                e.preventDefault();
+            });
+            document.addEventListener('mousemove', onMove);
+            document.addEventListener('mouseup', () => { drag = null; });
+        };
+        return attach;
+    };
+    (makeDrag(() => plane2d.viewRot(), plane2d.setViewRotation, viewdegSpan))(viewDial);
+    (makeDrag(() => plane2d.getFieldOrientation(), plane2d.setFieldOrientation, fielddegSpan))(fieldDial);
 
     const stage = document.getElementById('stage');
     stage.appendChild(bar);
@@ -433,21 +430,7 @@ document.addEventListener('keydown', (e) => {
         else actions.clearSelection();
         return;
     }
-    // Q/E rotate the 二维 view (only when it is the active view and no
-    // text field has focus).
-    if (state.view === 'plane2d' && !e.ctrlKey && !e.metaKey
-        && !/input|textarea|select/i.test(document.activeElement.tagName)) {
-        if (e.key === 'q' || e.key === 'Q') {
-            e.preventDefault();
-            plane2d.rotBy(-15);       // rotate left (counter-clockwise)
-            return;
-        }
-        if (e.key === 'e' || e.key === 'E') {
-            e.preventDefault();
-            plane2d.rotBy(15);        // rotate right (clockwise)
-            return;
-        }
-    }
+    // 视口旋转用旋钮拖动细调(不再用 Q/E 15° 步进)。
     if (!e.ctrlKey && /^[0-9]$/.test(e.key)) {
         filterbar.selectGroup(Number(e.key));
         return;

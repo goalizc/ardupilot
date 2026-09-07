@@ -153,6 +153,10 @@ export function onEnter() {
 export function zoomBy(f) { zoomAt(undefined, undefined, f); }
 export function rotBy(deg) { view.phi = (view.phi + deg) % 360; renderSoon(); }
 export function viewRot() { return view.phi; }
+export function setViewRotation(deg) {
+    view.phi = ((deg % 360) + 360) % 360;
+    renderSoon();
+}
 export function viewScale() { return view.s; }
 
 // projection (screen px, canvas centre cx/cy; north up at phi=0)
