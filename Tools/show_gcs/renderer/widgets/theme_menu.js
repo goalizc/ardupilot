@@ -2,7 +2,7 @@
 // component).  Applies the theme immediately and persists
 // display.theme through the settings IPC; the settings modal's
 // appearance section reuses switchTheme.
-import * as ipc from '../core/ipc.js';
+import * as config from '../core/config.js';
 import * as toast from './toast.js';
 import { THEMES, applyTheme, DEFAULT_THEME } from '../core/theme.js';
 import { openPop, closePop } from '../components/popover.js';
@@ -20,7 +20,7 @@ export async function switchTheme(name) {
     if (!THEMES[name]) return;
     applyTheme(name);
     try {
-        const r = await ipc.settingsSet({ theme: name });
+        const r = await config.setConfig({ theme: name });
         if (r && !r.ok) toast.show('主题未能保存：配置目录不可写');
     } catch (e) { /* noop */ }
 }

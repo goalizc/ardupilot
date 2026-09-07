@@ -313,12 +313,11 @@ function main() {
             await waitFor(win,
                 `document.querySelectorAll('#group-editor button[data-group]')
                     .length === 10`, 5000, 'group picker buttons');
-            await waitFor(win, exists('#origin-lat'), 4000, 'origin inputs');
-            await js(win, `(() => {
-                document.getElementById('origin-lat').value = '-35.363261';
-                document.getElementById('origin-lng').value = '149.165230';
-                document.getElementById('origin-ori').value = '0';
-                document.getElementById('b-origin-save').click();
+            // 原点通过二维视图(右键/详情)设置, 不再在设置面板输入; 用 planeOriginSet
+            // 直接落库以验证 "show origin saves and persists".
+            await js(win, `(async () => {
+                const ipc = await import('./core/ipc.js');
+                await ipc.planeOriginSet({ lat: -35.363261, lng: 149.165230, orientation: 0 });
                 return true; })()`);
             for (let i = 0; i < 40; i++) {
                 const o = settings.load().display.planeOrigin;

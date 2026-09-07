@@ -3,6 +3,7 @@
 // land in the store (matched).  Owns #selcount rendering (selection
 // count chip) through a store subscription.
 import * as ipc from '../core/ipc.js';
+import * as config from '../core/config.js';
 import { state, actions, subscribe } from '../core/state.js';
 
 const queryEl = () => document.getElementById('query');

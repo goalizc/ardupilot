@@ -10,6 +10,7 @@ import * as pointsView from './views/points.js';
 import * as plane2d from './views/plane2d.js';
 import * as vehicle from './panels/vehicle.js';
 import * as origin from './core/origin.js';
+import * as config from './core/config.js';
 import * as modal from './components/modal.js';
 import * as topbar from './widgets/topbar.js';
 import * as filterbar from './widgets/filterbar.js';
@@ -475,9 +476,11 @@ ipc.onSnapshot((snap) => actions.setVehicles(snap.vehicles));
 
 // ---- assembly ------------------------------------------------------ //
 theme.applyTheme(theme.resolveThemeName(null));   // index default in HTML
-// restore the persisted theme once settings arrive
-ipc.settingsGet().then((display) => {
-    theme.applyTheme(theme.resolveThemeName(display));
+// restore the persisted theme + view mode once the config arrives.
+config.loadConfig().then(() => {
+    const c = config.getConfig();
+    theme.applyTheme(theme.resolveThemeName(c));
+    if (c.view && viewModes[c.view]) actions.setView(c.view);   // restore viewmode
 }).catch(() => {});
 loadShowlibToState();          // draw dance design positions on the 2D view
 void registeredViews;                              // registry count hook
