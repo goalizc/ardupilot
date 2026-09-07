@@ -6,6 +6,7 @@ import * as ipc from '../core/ipc.js';
 import * as modal from '../components/modal.js';
 import * as themeMenu from '../widgets/theme_menu.js';
 import * as theme from '../core/theme.js';
+import { actions } from '../core/state.js';
 import * as filterbar from '../widgets/filterbar.js';
 import * as toast from '../widgets/toast.js';
 import { openPop } from '../components/popover.js';
@@ -134,8 +135,9 @@ export async function open() {
           <span id="showzip-filename" class="showzip-filename">未选择文件</span>
           <button id="b-showzip-load" class="btn primary" type="button">加载舞步集 (ZIP)</button>
         </div>
+        <div id="showlib-list" class="showlib-list"></div>
         <p class="hint">选择一个包含各 .show 与 show-init.json 的 zip 包；选择后点
-          「加载舞步集」才真正入库，二维视图显示舞步设计位点。</p>
+          「加载舞步集」才真正入库。已加载的舞步集会保留，可直接再次选用。</p>
       </section>
       <section>
         <h4 class="section-title">分组</h4>
@@ -193,6 +195,41 @@ export async function open() {
         if (filename) filename.textContent = f ? f.name : '未选择文件';
         if (loadBtn) loadBtn.classList.toggle('ready', !!f);
     });
+    // 已加载舞步集列表 (历史记录): 从 showlib:list 拉取并展示.
+    const showlibList = host.querySelector('#showlib-list');
+    const renderShowlibs = () => ipc.showlibList().then((r) => {
+        const libs = (r && r.showlibs) || [];
+        if (!showlibList) return;
+        showlibList.innerHTML = '';
+        if (!libs.length) {
+            showlibList.textContent = '尚未加载舞步集';
+            showlibList.classList.add('empty');
+            return;
+        }
+        showlibList.classList.remove('empty');
+        for (const s of libs.slice().reverse()) {
+            const row = document.createElement('button');
+            row.type = 'button';
+            row.className = 'showlib-item';
+            row.title = s.dir;
+            const name = document.createElement('span');
+            name.className = 'showlib-name';
+            name.textContent = s.name || s.dir || '舞步集';
+            const meta = document.createElement('span');
+            meta.className = 'showlib-meta';
+            meta.textContent = `${(s.files || []).length} 文件`;
+            row.appendChild(name);
+            row.appendChild(meta);
+            row.addEventListener('click', () => {
+                actions.setShowlib(s);   // 选用该舞步集 -> 二维视图显示位点
+                showlibList.querySelectorAll('.showlib-item')
+                    .forEach((x) => x.classList.toggle('active', x === row));
+                toast.show(`已选用舞步集：${s.name || ''}`);
+            });
+            showlibList.appendChild(row);
+        }
+    }).catch(() => {});
+    renderShowlibs();
     const swatches = host.querySelector('.theme-swatches');
     for (const [name, t] of Object.entries(theme.THEMES)) {
         const b = document.createElement('button');
