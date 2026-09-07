@@ -35,6 +35,8 @@
     --accent-hover: #5CD4F7;
     --accent-focus: rgba(53, 196, 240, 0.28);
     --accent-inverse: #07141C;
+    --surface-hover: #232C39;
+    --surface-highlight: rgba(255, 255, 255, 0.03);
 
     /* type */
     --font-ui: 'Inter', 'PingFang SC', 'Microsoft YaHei',
@@ -87,6 +89,8 @@ html[data-theme='amber'] {
     --accent-hover: #FFAD33;
     --accent-focus: rgba(255, 149, 0, 0.30);
     --accent-inverse: #1A0F00;
+    --surface-hover: #3A2D1C;
+    --surface-highlight: rgba(255, 196, 130, 0.06);
 }
 html[data-theme='magenta'] {
     --bg-page: #120B18;
@@ -102,6 +106,8 @@ html[data-theme='magenta'] {
     --accent-hover: #EC7BD6;
     --accent-focus: rgba(226, 85, 200, 0.30);
     --accent-inverse: #220A1D;
+    --surface-hover: #38264A;
+    --surface-highlight: rgba(226, 190, 240, 0.06);
 }
 
 /* Light themes: professional light-mode surfaces keep the console
@@ -128,6 +134,8 @@ html[data-theme='light-day'] {
     --accent-focus: rgba(37, 99, 235, 0.22);
     --accent-inverse: #FFFFFF;
     --shadow-1: 0 1px 2px rgba(16, 36, 64, 0.10);
+    --surface-hover: #D9E2EC;
+    --surface-highlight: rgba(16, 36, 64, 0.06);
     --shadow-2: 0 10px 30px rgba(16, 36, 64, 0.16);
     --overlay: rgba(16, 24, 40, 0.45);
 }
@@ -150,6 +158,8 @@ html[data-theme='light-paper'] {
     --accent-hover: #A94A14;
     --accent-focus: rgba(194, 87, 26, 0.22);
     --accent-inverse: #FFFFFF;
+    --surface-hover: #E4D7BF;
+    --surface-highlight: rgba(80, 60, 25, 0.06);
     --shadow-1: 0 1px 2px rgba(80, 60, 25, 0.12);
     --shadow-2: 0 10px 30px rgba(80, 60, 25, 0.18);
     --overlay: rgba(50, 38, 20, 0.45);
@@ -173,6 +183,8 @@ html[data-theme='light-frost'] {
     --accent-hover: #155E75;
     --accent-focus: rgba(14, 116, 144, 0.22);
     --accent-inverse: #FFFFFF;
+    --surface-hover: #D0E0E6;
+    --surface-highlight: rgba(10, 45, 60, 0.06);
     --shadow-1: 0 1px 2px rgba(10, 45, 60, 0.10);
     --shadow-2: 0 10px 30px rgba(10, 45, 60, 0.16);
     --overlay: rgba(10, 30, 40, 0.40);
