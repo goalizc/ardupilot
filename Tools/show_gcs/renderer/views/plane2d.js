@@ -279,10 +279,13 @@ function resolvePin() {
     // (~0 delta); keep the pin until the origin move actually lands.
     if (Math.hypot(dx, dy) < 0.5) return;
     _pin = null;
-    // screen-space delta for a world delta under the current rotation
+    // screen-space delta for a world delta under the current rotation.
+    // The centroid delta (dx, dy) is (east, north); project() expects
+    // (north, east), so feed dy (north) into the north-slot and dx (east)
+    // into the east-slot.
     const r = view.phi * Math.PI / 180;
-    const sdx = (dx * Math.sin(r) + dy * Math.cos(r)) * view.s;
-    const sdy = (-dx * Math.cos(r) + dy * Math.sin(r)) * view.s;
+    const sdx = (dy * Math.sin(r) + dx * Math.cos(r)) * view.s;
+    const sdy = (-dy * Math.cos(r) + dx * Math.sin(r)) * view.s;
     view.panx -= sdx;
     view.pany -= sdy;
 }

@@ -355,11 +355,11 @@ function buildViewBar() {
          <span class="vsep"></span>
          <span class="fieldctl" title="拖动调节视口旋转(北向)">
            <span class="field-dial" data-viewdial><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
-           <input class="field-deg" data-viewdeg value="0" type="number" min="-360" max="360" step="1" title="视口旋转角(°)" /><span class="deg-unit">°</span>
+           <input class="field-deg" data-viewdeg value="0" type="text" inputmode="numeric" autocomplete="off" title="视口旋转角(°)" /><span class="deg-unit">°</span>
          </span>
          <span class="fieldctl" title="拖动调节舞步绕原点旋转">
            <span class="field-dial" data-dial><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
-           <input class="field-deg" data-fielddeg value="0" type="number" min="-360" max="360" step="1" title="舞步绕原点旋转角(°)" /><span class="deg-unit">°</span>
+           <input class="field-deg" data-fielddeg value="0" type="text" inputmode="numeric" autocomplete="off" title="舞步绕原点旋转角(°)" /><span class="deg-unit">°</span>
          </span>
          <span class="vsep"></span>
          <span class="viewbar-scale" data-scale>-- m</span>`;
@@ -405,6 +405,8 @@ function buildViewBar() {
             if (e.key === 'Enter') { e.preventDefault(); commit(); }
         });
         input.addEventListener('blur', commit);
+        // 聚焦时全选 (defer so the click's caret placement doesn't fight it).
+        input.addEventListener('focus', () => setTimeout(() => input.select(), 0));
     };
     const refreshDials = () => {
         if (viewdegInput) viewdegInput.value = `${Math.round(plane2d.viewRot())}`;
