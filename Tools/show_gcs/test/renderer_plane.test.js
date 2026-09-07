@@ -122,6 +122,29 @@ test('fitViewport frames vehicles AND dance design positions at 80%', async () =
     v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
 });
 
+test('fitViewport keeps the view rotation, contains and centres a rotated scene', async () => {
+    const { fitViewport, projectToScreen, _view } = await load();
+    const pts = [{ x: 0, y: 0 }, { x: 11.13, y: -0.009 }, { x: 0.2, y: 18.15 }];
+    for (const phi of [0, 45, 90, 180]) {
+        const fp = fitViewport(800, 600, pts, 80, phi);
+        assert.strictEqual(fp.phi, phi, 'phi preserved ' + phi);
+        const v = _view(); v.s = fp.s; v.phi = fp.phi; v.panx = fp.panx; v.pany = fp.pany;
+        let mx = Infinity, Mx = -Infinity, my = Infinity, My = -Infinity;
+        for (const p of pts) {
+            const s = projectToScreen(800, 600, p.y, p.x);
+            mx = Math.min(mx, s.x); Mx = Math.max(Mx, s.x);
+            my = Math.min(my, s.y); My = Math.max(My, s.y);
+        }
+        // every point fits inside the margined area
+        assert.ok(mx >= 79 && Mx <= 721, 'x margin ' + phi + ' ' + JSON.stringify({ mx, Mx }));
+        assert.ok(my >= 79 && My <= 521, 'y margin ' + phi + ' ' + JSON.stringify({ my, My }));
+        // and the screen-space bounds are centred on the canvas centre
+        assert.ok(Math.abs((mx + Mx) / 2 - 400) < 0.5, 'cx ' + phi + ' ' + (mx + Mx) / 2);
+        assert.ok(Math.abs((my + My) / 2 - 300) < 0.5, 'cy ' + phi + ' ' + (my + My) / 2);
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+    }
+});
+
 // headingDir - the nose arrow must follow the vehicle under view rotation.
 test('headingDir east at north-up view', async () => {
     const { headingDir } = await load();

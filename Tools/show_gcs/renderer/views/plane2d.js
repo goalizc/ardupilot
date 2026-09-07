@@ -95,34 +95,39 @@ export function rotatePoints(pts, dir) {
 // projection math (unit-tested); the bbox centre maps to the canvas
 // centre so a tight formation fills the stage instead of clustering at
 // 1px/m where symbols and heading arrows overlap.
-export function fitViewport(w, h, pts, margin = 40) {
+export function fitViewport(w, h, pts, margin = 40, phi = 0) {
     if (!pts || pts.length === 0) return null;
     // pts are C_g {x=east, y=north}; the projector takes (north, east).
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    // Compute the bbox in SCREEN space (after applying the view rotation phi)
+    // so a rotated scene's footprint is contained and centred correctly.
+    const r = phi * Math.PI / 180;
+    let minSx = Infinity, maxSx = -Infinity, minSy = Infinity, maxSy = -Infinity;
     for (const p of pts) {
         if (p.x === undefined || p.y === undefined) continue;
-        if (p.x < minX) minX = p.x;
-        if (p.x > maxX) maxX = p.x;
-        if (p.y < minY) minY = p.y;
-        if (p.y > maxY) maxY = p.y;
+        const north = p.y, east = p.x;
+        const sx = north * Math.sin(r) + east * Math.cos(r);   // screen x (east)
+        const sy = -north * Math.cos(r) + east * Math.sin(r);  // screen y (-north)
+        if (sx < minSx) minSx = sx;
+        if (sx > maxSx) maxSx = sx;
+        if (sy < minSy) minSy = sy;
+        if (sy > maxSy) maxSy = sy;
     }
-    if (!Number.isFinite(minX)) return null;   // nothing usable
-    const eastSpan = maxX - minX, northSpan = maxY - minY;
+    if (!Number.isFinite(minSx)) return null;   // nothing usable
+    const spanSx = maxSx - minSx, spanSy = maxSy - minSy;
     // a zero-span axis (single point or a straight line) cannot drive the
     // fit; substitute a nominal extent so the scale stays finite.
-    const ex = eastSpan > 1e-9 ? eastSpan : 1;
-    const ey = northSpan > 1e-9 ? northSpan : 1;
+    const ex = spanSx > 1e-9 ? spanSx : 1;
+    const ey = spanSy > 1e-9 ? spanSy : 1;
     const availW = Math.max(10, w - 2 * margin);
     const availH = Math.max(10, h - 2 * margin);
     // contain fit: content spans the full available extent of the binding
     // axis; the other axis keeps the extra slack (centred).
     const s = Math.min(availW / ex, availH / ey);
-    // centre the bbox on the canvas centre.  screen x = east, screen y =
-    // -north (north-up), so panx shifts by east and pany by north.
-    const east_c = (minX + maxX) / 2, north_c = (minY + maxY) / 2;
-    const panx = -east_c * s;
-    const pany = +north_c * s;
-    return { s, phi: 0, panx, pany };
+    // centre the screen-space bbox on the canvas centre.
+    const sx_c = (minSx + maxSx) / 2, sy_c = (minSy + maxSy) / 2;
+    const panx = -sx_c * s;
+    const pany = -sy_c * s;
+    return { s, phi, panx, pany };
 }
 
 function applyView(vp) {
@@ -132,26 +137,40 @@ function applyView(vp) {
 
 let autoFitted = false;   // frame the fleet once on first entering 二维
 
+// danceRotated - apply the dance (fieldOrientation) rotation to a C_g design
+// position, so the fit bbox matches how projectDance actually draws it.
+function danceRotated(x, y) {
+    if (!fieldOrientation) return { x, y };
+    const fr = fieldOrientation * Math.PI / 180;
+    // projectDance: N=y (north), E=x (east); north'=N·cos−E·sin, east'=N·sin+E·cos
+    const N = y, E = x;
+    const n2 = N * Math.cos(fr) - E * Math.sin(fr);
+    const e2 = N * Math.sin(fr) + E * Math.cos(fr);
+    return { x: e2, y: n2 };   // C_g (east, north)
+}
+
 // fitView - centre and zoom the whole scene (vehicles + dance design
 // positions) into the stage, sizing it to ~80% of the drawing area so the
 // bbox and every element sit inside the viewport with margin.  Falls back
 // to resetView when there is nothing (yet) to frame.
 export function fitView() {
-    // everything drawn on the 2D view: vehicles + dance design positions.
+    // everything drawn on the 2D view: vehicles + dance design positions,
+    // the latter rotated to match projectDance.
     const pts = visible().filter((v) => v.x !== undefined)
         .map((v) => ({ x: v.x, y: v.y }));
     const lib = state.showlib;
     if (lib && lib.files) {
         for (const f of lib.files) {
             const dp = (f.designed && f.designed.x !== undefined) ? f.designed : null;
-            if (dp) pts.push({ x: dp.x, y: dp.y });   // C_g east/north
+            if (dp) pts.push(danceRotated(dp.x, dp.y));   // C_g east/north
         }
     }
     const w = cv().clientWidth || 300;
     const h = cv().clientHeight || 200;
     // 10% of each dimension = content spans 80% of the stage.
     const margin = Math.round(Math.min(w, h) * 0.10);
-    const fp = fitViewport(w, h, pts, margin);
+    // preserve the user's view rotation while re-framing.
+    const fp = fitViewport(w, h, pts, margin, view.phi);
     if (fp) applyView(fp);
     else resetView();
     autoFitted = true;
@@ -542,7 +561,7 @@ export function draw(ctx, live) {
         ctx.font = `13px ${mono()}`;
         const msg = state.vehicles.length === 0
             ? '编队离线'
-            : '未设置舞步原点或无 GPS——设置中配置原点后显示摆位';
+            : '未设置舞步原点或无 GPS——可在二维视图右键或详情页设置原点';
         const tw = ctx.measureText(msg).width;
         ctx.fillText(msg, (w - tw) / 2, h / 2);
     } else {

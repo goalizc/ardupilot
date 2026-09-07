@@ -348,7 +348,7 @@ function buildViewBar() {
         `<button data-zb="-1" title="缩小">${VIS.zoomOut}</button>
          <button data-zb="1" title="放大">${VIS.zoomIn}</button>
          <span class="vsep"></span>
-         <button data-act="fit" title="框住全部无人机">${VIS.fit}</button>
+         <button data-act="fit" title="框住全部机位与舞步位点">${VIS.fit}</button>
          <button data-act="reset" title="回到原点并复位">${VIS.reset}</button>
          <button data-act="align" title="对齐舞步朝向">${VIS.align}</button>
          <button data-act="placement" title="显示/隐藏 舞步对位图层">${VIS.map}</button>
