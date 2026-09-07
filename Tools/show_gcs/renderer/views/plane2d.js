@@ -439,9 +439,6 @@ export function draw(ctx, live) {
         const pts = rotatePoints(dartPoints(1), dir);
         const selected = state.selectedSysids.has(v.sysid)
             || v.sysid === state.selected;
-        const liveIn = !!(liveSet && liveSet.has(v.sysid));
-        const dropSel = !!(liveSet && !liveSet.has(v.sysid)
-            && state.selectedSysids.has(v.sysid));
         // helper: draw the dart path at a given scale around the vehicle.
         const path = (scale) => {
             ctx.beginPath();
@@ -452,36 +449,34 @@ export function draw(ctx, live) {
             }
             ctx.closePath();
         };
-        // selection: a slightly larger accent dart drawn first as a rim,
-        // then the vehicle dart on top (which keeps its colour), so the
-        // accent shows as a ~2px band around the silhouette without
-        // covering the subject.  The marquee drop case is dimmed.
-        if (selected || liveIn || dropSel) {
-            const rimCol = dropSel ? color('off') : color('accent');
-            ctx.fillStyle = rimCol;
-            ctx.globalAlpha = 0.96;
-            path(size + 4);                    // ~2px outward accent rim
+        // the dart itself (fills the subject), same on both branches.
+        ctx.fillStyle = col;
+        ctx.globalAlpha = 0.96;
+        path(size);
+        ctx.fill();
+        ctx.strokeStyle = color('bg-page');
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+        // selection marker: a small dot just outside the dart tail (same
+        // colour as the icon), so a selected vehicle reads as its own
+        // dart plus a nudge behind it rather than a wrapped ring.  The
+        // dot sits along the heading-reverse direction, clear of the
+        // silhouette (the tail edge is ~0.31*size behind centre).
+        const gap = size * 0.4;               // behind the tail, outside
+        const tailX = p.x - dir.x * gap;
+        const tailY = p.y - dir.y * gap;
+        if (selected || (liveSet && liveSet.has(v.sysid))) {
+            ctx.fillStyle = col;               // same colour as the icon
+            ctx.beginPath();
+            ctx.arc(tailX, tailY, 3, 0, Math.PI * 2);   // 6px diameter
             ctx.fill();
-            ctx.globalAlpha = 1;
-            ctx.fillStyle = col;               // subject stays on top
-            ctx.globalAlpha = 0.96;
-            path(size);
+        } else if (liveSet && state.selectedSysids.has(v.sysid)) {
+            // old member about to be dropped by the marquee -> dimmed
+            ctx.fillStyle = color('off');
+            ctx.beginPath();
+            ctx.arc(tailX, tailY, 3, 0, Math.PI * 2);
             ctx.fill();
-            ctx.strokeStyle = color('bg-page');
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-            ctx.globalAlpha = 1;
-        } else {
-            // the vehicle dart (fills the subject)
-            ctx.fillStyle = col;
-            ctx.globalAlpha = 0.96;
-            path(size);
-            ctx.fill();
-            // page-colour outline keeps the dart legible on any theme/grid
-            ctx.strokeStyle = color('bg-page');
-            ctx.lineWidth = 1.5;
-            ctx.stroke();
-            ctx.globalAlpha = 1;
         }
         // sysid directly below the icon (the dart fill colour already
         // encodes status, so there is no separate status dot).
