@@ -127,13 +127,15 @@ export async function open() {
       </section>
       <section>
         <h4 class="section-title">舞步集</h4>
-        <div class="formrow">
-          <input id="showzip-file" type="file" accept=".zip"
+        <div class="formrow showzip-row">
+          <input id="showzip-file" type="file" accept=".zip" class="hidden-input"
                  aria-label="选择舞步集 zip">
-          <button id="b-showzip-load" class="btn secondary">加载舞步集 (ZIP)</button>
+          <button id="b-showzip-pick" class="btn secondary" type="button">选择文件</button>
+          <span id="showzip-filename" class="showzip-filename">未选择文件</span>
+          <button id="b-showzip-load" class="btn primary" type="button">加载舞步集 (ZIP)</button>
         </div>
-        <p class="hint">选择一个包含各 .show 与 show-init.json 的 zip 包；加载后二维
-          视图显示舞步设计位点。</p>
+        <p class="hint">选择一个包含各 .show 与 show-init.json 的 zip 包；选择后点
+          「加载舞步集」才真正入库，二维视图显示舞步设计位点。</p>
       </section>
       <section>
         <h4 class="section-title">分组</h4>
@@ -182,8 +184,14 @@ export async function open() {
     };
     const loadBtn = host.querySelector('#b-showzip-load');
     if (loadBtn) loadBtn.addEventListener('click', loadZip);
+    // 选择文件只记录, 不自动加载; 点「加载舞步集」才真正入库.
+    const pickBtn = host.querySelector('#b-showzip-pick');
+    const filename = host.querySelector('#showzip-filename');
+    if (pickBtn) pickBtn.addEventListener('click', () => zipInput && zipInput.click());
     if (zipInput) zipInput.addEventListener('change', () => {
-        if (zipInput.files && zipInput.files[0]) loadZip();
+        const f = zipInput.files && zipInput.files[0];
+        if (filename) filename.textContent = f ? f.name : '未选择文件';
+        if (loadBtn) loadBtn.classList.toggle('ready', !!f);
     });
     const swatches = host.querySelector('.theme-swatches');
     for (const [name, t] of Object.entries(theme.THEMES)) {

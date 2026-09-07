@@ -251,6 +251,13 @@ tbody tr:last-child td { border-bottom: 0; }
            gap: var(--sp-2); margin-top: var(--sp-2); }
 .formrow input, .formrow select { height: 34px; }
 .formrow input[type='number'] { width: 76px; }
+.formrow input.hidden-input { display: none; }
+.formrow.showzip-row { flex-wrap: nowrap; }
+.formrow .showzip-filename { color: var(--text-dim);
+    font-size: var(--fs-note); font-family: var(--font-mono);
+    max-width: 150px; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; }
+.formrow .btn.ready { border-color: var(--accent); color: var(--accent); }
 .hint { color: var(--text-dim); font-size: var(--fs-note);
         margin: var(--sp-1) 0 0; }
 
