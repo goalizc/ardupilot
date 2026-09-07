@@ -103,6 +103,12 @@ public:
     static void rotate_show_NE_mm(float orientation_deg, int32_t x_mm, int32_t y_mm,
                                   float &north_m, float &east_m);
 
+    // show_xy_to_north_east - show 坐标(pos_x=东, pos_y=北)转场地 north/east。
+    // rotate_show_NE_mm 内部按 x=北/y=东 (old) 计算, 因此按"换参"语义封装:
+    // arg1=北=pos_y_north, arg2=东=pos_x_east. 方向以单测锁定(不镜像)。
+    static void show_xy_to_north_east(float orientation_deg, int32_t x_east_mm,
+                                      int32_t y_north_mm, float &north_m, float &east_m);
+
     // convert a show keyframe to a global Location (WGS84) using the
     // configured show origin and orientation
     bool show_to_global_location(const ShowFile::Keyframe &kf, Location &loc) const;

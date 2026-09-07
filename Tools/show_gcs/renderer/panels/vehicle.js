@@ -7,6 +7,7 @@ import { actions } from '../core/state.js';
 import * as modal from '../components/modal.js';
 import * as detail from './detail.js';
 import * as debug from './debug.js';
+import * as origin from '../core/origin.js';
 
 let currentEl = null;      // modal overlay element of the open window
 let currentSysid = null;
@@ -63,8 +64,31 @@ export async function open(sysid) {
     });
     currentEl = el;
     currentSysid = sysid;
-    detail.renderInto(vdetail(), d);
+    // setOrigin - make the current vehicle the show-space origin (keep
+    // the existing orientation).  Only available when it reports GPS.
+    // Uses the shared applyOrigin path (fleet anchoring + feedback).
+    const setOrigin = async (rec) => {
+        const t = (rec && rec.telemetry) || {};
+        if (typeof t.lat !== 'number' || typeof t.lon !== 'number') return;
+        let cur = null;
+        try { cur = (await ipc.settingsGet()) || {}; } catch (e) {}
+        const o = detail.originFromVehicle(t.lat, t.lon,
+            cur.planeOrigin || null);
+        await origin.applyOrigin(o);
+    };
+    const opts = { onSetOrigin: (rec) => setOrigin(rec) };
+    detail.renderInto(vdetail(), d, opts);
     debug.renderInto(vdebug(), sysid);     // fire and forget
     show('detail');
+    // keep the 详情 tab live: patch the existing DOM on every snapshot via
+    // updateInto instead of re-rendering the whole panel, so it does not
+    // flash and the 设为原点 button keeps its listener.
+    const refresh = () => {
+        if (!currentEl || currentSysid !== sysid) return;
+        ipc.detail(sysid).then((nd) => {
+            if (currentEl && nd) detail.updateInto(vdetail(), nd);
+        }).catch(() => {});
+    };
+    ipc.onSnapshot(refresh);
     return true;
 }

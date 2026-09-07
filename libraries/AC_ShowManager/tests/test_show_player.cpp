@@ -115,5 +115,31 @@ TEST(ShowCoordinate, YAxisPointsEast)
     EXPECT_NEAR(east, 1.0f, 0.001f);
 }
 
+// show 坐标 helper (新约定 pos_x=东, pos_y=北 -> 场地 north/east).
+TEST(ShowCoordinate, ShowEastMapsToEastAtOri0)
+{
+    float north, east;
+    AC_ShowManager::show_xy_to_north_east(0.0f, 1000 /*x=east*/, 0 /*y=north*/, north, east);
+    EXPECT_NEAR(north, 0.0f, 0.001f);
+    EXPECT_NEAR(east, 1.0f, 0.001f);
+}
+
+TEST(ShowCoordinate, ShowNorthMapsToNorthAtOri0)
+{
+    float north, east;
+    AC_ShowManager::show_xy_to_north_east(0.0f, 0 /*x=east*/, 1000 /*y=north*/, north, east);
+    EXPECT_NEAR(north, 1.0f, 0.001f);
+    EXPECT_NEAR(east, 0.0f, 0.001f);
+}
+
+// ori=90: 设计正东1000mm 落场地 north=-1.0(南), east=0 (顺时针场地北轴转90)
+TEST(ShowCoordinate, ShowEastMapsToSouthAtOri90)
+{
+    float north, east;
+    AC_ShowManager::show_xy_to_north_east(90.0f, 1000 /*x=east*/, 0 /*y=north*/, north, east);
+    EXPECT_NEAR(north, -1.0f, 0.001f);
+    EXPECT_NEAR(east, 0.0f, 0.001f);
+}
+
 AP_GTEST_PANIC()
 AP_GTEST_MAIN()

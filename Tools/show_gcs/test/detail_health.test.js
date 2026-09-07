@@ -61,3 +61,28 @@ test('missing telemetry yields unknown subscription and sensors', async () => {
     assert.strictEqual(by.ekf, 'unk');
     assert.strictEqual(healthSummary(items), 'off');
 });
+
+test('fmtVersion decodes the packed flight stack version', async () => {
+    const { fmtVersion } = await load();
+    // 0x06020000 -> 6.2.0
+    assert.strictEqual(fmtVersion(0x06020000), '6.2.0');
+    assert.strictEqual(fmtVersion(0x04090000), '4.9.0');
+    assert.strictEqual(fmtVersion(null), '-');
+    assert.strictEqual(fmtVersion(undefined), '-');
+});
+
+test('originFromVehicle keeps the current orientation', async () => {
+    const { originFromVehicle } = await load();
+    // keeps a numeric orientation from the current origin
+    assert.deepStrictEqual(
+        originFromVehicle(-35.36, 149.16, { orientation: 5 }),
+        { lat: -35.36, lng: 149.16, orientation: 5 });
+    // default orientation 0 when there is no current origin
+    assert.deepStrictEqual(
+        originFromVehicle(-35.36, 149.16, null),
+        { lat: -35.36, lng: 149.16, orientation: 0 });
+    // drops a non-numeric orientation
+    assert.deepStrictEqual(
+        originFromVehicle(-35.36, 149.16, { orientation: 'x' }),
+        { lat: -35.36, lng: 149.16, orientation: 0 });
+});

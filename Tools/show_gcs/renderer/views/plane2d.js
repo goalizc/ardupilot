@@ -3,20 +3,51 @@
 // action.  Vehicles come from snapshots that already carry show-frame
 // x/y/heading (main process, fleet/geo.js).  Pure projection helpers
 // are exported for unit tests; colours come from the theme tokens.
-import { state, actions } from '../core/state.js';
-import { getVar } from '../core/theme.js';
+import { state, actions } from '../core/state.js';import { getVar } from '../core/theme.js';
 import { alertColor } from './points.js';
 
 // --- viewport state ----------------------------------------------- //
 const view = { s: 1, phi: 0, panx: 0, pany: 0 };   // scale, rot deg, pan px
-let gesture = null;                                  // {sx,sy, pan, moved}
-let suppressClick = false;
+let showMode = 'design';       // 'design' | 'field' (场地 preview)
+let fieldOrientation = 0;      // deg, CW rotation of the design frame in 场地
 
 export function resetView() {
     view.s = 1; view.phi = 0; view.panx = 0; view.pany = 0;
     renderSoon();
 }
 export function alignShow() { view.phi = 0; renderSoon(); }
+
+// show-mode accessors for the 二维 toolbar
+export function getShowMode() { return showMode; }
+export function setShowMode(mode) { showMode = mode; renderSoon(); }
+export function getFieldOrientation() { return fieldOrientation; }
+export function setFieldOrientation(deg) {
+    fieldOrientation = ((deg % 360) + 360) % 360;
+    renderSoon();
+}
+
+// togglePlacementLayer - flip the placement overlay on/off.
+export function togglePlacementLayer(layer) {
+    if (!layer) { actions.setShowPlacementLayer(null); return; }
+    const cur = state.showPlacementLayer;
+    const on = !(cur && cur.on);
+    actions.setShowPlacementLayer({ on, plan: layer.plan || cur.plan,
+                                    devThreshold: layer.devThreshold
+                                        || cur.devThreshold });
+}
+
+let gesture = null;                                  // {sx,sy, pan, moved}
+let suppressClick = false;
+
+// fieldRotate - rotate a design-frame point (C_g: x=east, y=north)
+// clockwise about the origin by `deg` degrees, for the 场地 view mode.
+// The fleet keeps its relative spacing while its overall heading turns.
+//   x' = x·cosθ + y·sinθ ; y' = −x·sinθ + y·cosθ   (north -> east at +90)
+export function fieldRotate(x, y, deg) {
+    const r = deg * Math.PI / 180;
+    const c = Math.cos(r), s = Math.sin(r);
+    return { x: x * c + y * s, y: -x * s + y * c };
+}
 
 // headingDir - screen-space unit direction the vehicle nose points,
 // after the view rotation is applied.  World frame is x=north, y=east
@@ -100,13 +131,18 @@ function applyView(vp) {
 
 let autoFitted = false;   // frame the fleet once on first entering 二维
 
-// fitView - centre and zoom the current fleet into the stage.  Falls back
-// to resetView when there is nothing (yet) to frame.
+// fitView - centre and zoom the current fleet into the stage, sizing the
+// fleet to ~70% of the drawing area so the bbox and every vehicle sit
+// inside the viewport with margin (previously a fixed 40px margin let
+// edge vehicles fall outside).  Falls back to resetView when there is
+// nothing (yet) to frame.
 export function fitView() {
     const list = visible().filter((v) => v.x !== undefined);
     const w = cv().clientWidth || 300;
     const h = cv().clientHeight || 200;
-    const fp = fitViewport(w, h, list, autoFitted ? 40 : 60);
+    // 15% of each dimension = fleet spans 70% of the stage
+    const margin = Math.round(Math.min(w, h) * 0.15);
+    const fp = fitViewport(w, h, list, margin);
     if (fp) applyView(fp);
     else resetView();
     autoFitted = true;
@@ -124,10 +160,20 @@ export function viewScale() { return view.s; }
 
 // projection (screen px, canvas centre cx/cy; north up at phi=0)
 function project(w, h, wx, wy) {
+    // 场地 mode: rotate the world (north,east) about the origin by the
+    // field orientation (CW, north->east), matching the firmware
+    // rotate_show_NE_mm: north' = N·cos − E·sin ; east' = N·sin + E·cos.
+    let N = wx, E = wy;                 // wx=north, wy=east
+    if (showMode === 'field' && fieldOrientation) {
+        const fr = fieldOrientation * Math.PI / 180;
+        const n2 = N * Math.cos(fr) - E * Math.sin(fr);
+        const e2 = N * Math.sin(fr) + E * Math.cos(fr);
+        N = n2; E = e2;
+    }
     const cx = w / 2, cy = h / 2;
     const r = view.phi * Math.PI / 180;
-    const dx = wx * Math.sin(r) + wy * Math.cos(r);
-    const dy = -wx * Math.cos(r) + wy * Math.sin(r);
+    const dx = N * Math.sin(r) + E * Math.cos(r);
+    const dy = -N * Math.cos(r) + E * Math.sin(r);
     return { x: cx + dx * view.s + view.panx,
              y: cy + dy * view.s + view.pany };
 }
@@ -136,10 +182,29 @@ function unproject(w, h, px, py) {
     const r = view.phi * Math.PI / 180;
     const ix = (px - cx - view.panx) / view.s;
     const iy = (py - cy - view.pany) / view.s;
-    return { x: ix * Math.sin(r) - iy * Math.cos(r),
-             y: ix * Math.cos(r) + iy * Math.sin(r) };
+    const n = ix * Math.sin(r) - iy * Math.cos(r);
+    const e = ix * Math.cos(r) + iy * Math.sin(r);
+    // invert the field rotation (CW): N' = N·cos + E·sin ; E' = −N·sin + E·cos
+    if (showMode === 'field' && fieldOrientation) {
+        const fr = fieldOrientation * Math.PI / 180;
+        return {
+            x: n * Math.cos(fr) + e * Math.sin(fr),
+            y: -n * Math.sin(fr) + e * Math.cos(fr),
+        };
+    }
+    return { x: n, y: e };
 }
 export { project as projectToScreen, unproject as unprojectFromScreen };
+
+// screenToWorld - a canvas point (px, py) to design-frame metres (x=east,
+// y=north), so a right click anywhere can be turned into a lat/lng via geo.
+export function screenToWorld(px, py) {
+    const cvEl = cv();
+    const w = cvEl.clientWidth || 300;
+    const h = cvEl.clientHeight || 200;
+    const ne = unproject(w, h, px, py);   // {x: north, y: east}
+    return { x: ne.y, y: ne.x };          // C_g: x=east, y=north
+}
 
 function zoomAt(mx, my, f) {
     const w = cv().clientWidth || 300;
@@ -160,6 +225,11 @@ function cv() { return document.getElementById('points'); }
 let raf = null;
 function renderSoon() {
     if (raf) return;
+    if (typeof requestAnimationFrame !== 'function') {
+        // pure/probe contexts (unit tests) have no rAF; redraw synchronously
+        raf = true; try { appRedraw(); } finally { raf = null; }
+        return;
+    }
     raf = requestAnimationFrame(() => { raf = null; appRedraw(); });
 }
 let appRedraw = () => {};
@@ -178,8 +248,47 @@ function visible() {
         : state.vehicles;
 }
 
+// fleetCentroid - mean show-frame (x, y) of the visible aircraft, or null
+// when none have a position.  Used to anchor the view across an origin
+// change.
+function fleetCentroid() {
+    const list = visible().filter((v) => v.x !== undefined);
+    if (!list.length) return null;
+    let sx = 0, sy = 0;
+    for (const v of list) { sx += v.x; sy += v.y; }
+    return { x: sx / list.length, y: sy / list.length };
+}
+
+// pinFleet - remember the current fleet centroid so the frame that first
+// carries the post-origin coordinates can compensate the viewport pan by
+// the same amount the origin change moved the fleet.  Keeping the pin
+// until the centroid has actually moved (rather than a fixed delay) means
+// the compensation happens on that very frame, so the aircraft are drawn
+// at their corrected position once - no click then jump then snap-back.
+let _pin = null;
+export function pinFleet() {
+    const c = fleetCentroid();
+    if (c) _pin = { cx: c.x, cy: c.y };
+}
+function resolvePin() {
+    if (!_pin) return;
+    const c = fleetCentroid();
+    if (!c || !state.vehicles.some((v) => v.x !== undefined)) return;
+    const dx = c.x - _pin.cx, dy = c.y - _pin.cy;
+    // a telemetry frame with pre-origin coords has an unchanged centroid
+    // (~0 delta); keep the pin until the origin move actually lands.
+    if (Math.hypot(dx, dy) < 0.5) return;
+    _pin = null;
+    // screen-space delta for a world delta under the current rotation
+    const r = view.phi * Math.PI / 180;
+    const sdx = (dx * Math.sin(r) + dy * Math.cos(r)) * view.s;
+    const sdy = (-dx * Math.cos(r) + dy * Math.sin(r)) * view.s;
+    view.panx -= sdx;
+    view.pany -= sdy;
+}
+
 // grid step: nice world-m spacing targeting ~64 screen px
-function gridStep(s) {
+export function gridStep(s) {
     const target = 64 / s;
     for (const m of [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000]) {
         if (m >= target) return m;
@@ -187,11 +296,61 @@ function gridStep(s) {
     return 5000;
 }
 
+// scaleLabel - "一格 = <step> m" for the viewbar scale readout (how many
+// metres one grid cell spans at the current zoom).
+export function scaleLabel() {
+    return `一格 = ${gridStep(view.s)} m`;
+}
+
+// drawPlacementLayer - overlay the placement plan on the 2D view: each
+// match draws the designed position (hollow marker), the vehicle's actual
+// position, and a match line coloured by deviation.  Designed position is
+// derived from the vehicle position minus the match offset (dx,dy).
+function drawPlacementLayer(ctx, w, h) {
+    const layer = state.showPlacementLayer;
+    if (!layer || !layer.on || !layer.plan) return;
+    const plan = layer.plan;
+    const thr = layer.devThreshold || 1.0;
+    const veh = new Map();
+    for (const v of state.vehicles) if (typeof v.x === 'number') veh.set(v.sysid, v);
+    ctx.globalAlpha = 1;
+    ctx.lineWidth = 1.5;
+    const colFor = (dev) => (dev > 2 * thr ? 'danger'
+        : (dev > thr ? 'warn' : 'ok'));
+    // matched entries: designed<->vehicle line, coloured by deviation.
+    for (const m of plan.match || []) {
+        const v = veh.get(m.sysid);
+        if (!v) continue;
+        // designed = vehicle - offset (C_g).  project expects (north, east);
+        // C_g is (east, north), so swap the arguments.
+        const dxg = v.x - m.dx, dyg = v.y - m.dy;
+        const pd = project(w, h, dyg, dxg);   // designed point
+        const pv = project(w, h, v.y, v.x);   // vehicle actual
+        const col = colFor(m.dev);
+        ctx.strokeStyle = color(col);
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath(); ctx.moveTo(pd.x, pd.y); ctx.lineTo(pv.x, pv.y); ctx.stroke();
+        ctx.beginPath(); ctx.arc(pd.x, pd.y, 5, 0, Math.PI * 2); ctx.stroke();
+    }
+    // over-dev vehicles: no match (no designed reference), so just a
+    // warning ring at the vehicle position, coloured red/orange.
+    for (const m of plan.overDev || []) {
+        const v = veh.get(m.sysid);
+        if (!v) continue;
+        const pv = project(w, h, v.y, v.x);
+        ctx.strokeStyle = color(colFor(m.dev));
+        ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(pv.x, pv.y, 9, 0, Math.PI * 2); ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+}
+
 // --- draw --------------------------------------------------------- //
 export function draw(ctx, live) {
     const cvEl = cv();
     const w = cvEl.clientWidth || 300;
     const h = cvEl.clientHeight || 200;
+    resolvePin();          // compensate the pan for a pending origin move
     ctx.clearRect(0, 0, w, h);
     const list = visible().filter((v) => v.x !== undefined);
     const liveSet = live ? new Set(live) : null;
@@ -201,10 +360,19 @@ export function draw(ctx, live) {
 
     // grid (world-aligned, adapts to zoom)
     const gs = gridStep(view.s);
-    const tl = unproject(w, h, 0, 0);
-    const br = unproject(w, h, w, h);
-    const minX = Math.min(tl.x, br.x), maxX = Math.max(tl.x, br.x);
-    const minY = Math.min(tl.y, br.y), maxY = Math.max(tl.y, br.y);
+    // the view can be rotated: a screen corner maps to a rotated world
+    // point, so the visible world area is the bbox of ALL four screen
+    // corners.  Using just the two diagonal corners (0,0)-(w,h) silently
+    // drops the other two and leaves large empty bands once phi != 0.
+    const ts = [unproject(w, h, 0, 0), unproject(w, h, w, 0),
+                unproject(w, h, 0, h), unproject(w, h, w, h)];
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of ts) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+    }
     ctx.strokeStyle = color('line');
     ctx.lineWidth = 1;
     ctx.beginPath();
@@ -220,8 +388,29 @@ export function draw(ctx, live) {
     }
     ctx.stroke();
 
-    // origin marker: small cross + north tick, with the 「原点」 label set
-    // away from any vehicle so it never sits on a symbol.
+    // brighter axes through the origin (world x=0 and y=0) so the show
+    // frame's reference lines stand out from the regular grid.  Drawn over
+    // the grid so they read even where they coincide with a grid line.
+    ctx.strokeStyle = color('accent');
+    ctx.globalAlpha = 0.55;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    if (minX <= 0 && maxX >= 0) {
+        const a = project(w, h, 0, minY);
+        const b = project(w, h, 0, maxY);
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);   // north-south axis (y)
+    }
+    if (minY <= 0 && maxY >= 0) {
+        const a = project(w, h, minX, 0);
+        const b = project(w, h, maxX, 0);
+        ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y);   // east-west axis (x)
+    }
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    // origin marker: a small cross with the 「原点」 label set away from
+    // any vehicle so it never sits on a symbol.  (The north direction is
+    // shown by the fixed compass in the corner, not here.)
     const o = project(w, h, 0, 0);
     ctx.strokeStyle = color('text-faint');
     ctx.lineWidth = 1.2;
@@ -229,17 +418,17 @@ export function draw(ctx, live) {
     ctx.moveTo(o.x - 7, o.y); ctx.lineTo(o.x + 7, o.y);
     ctx.moveTo(o.x, o.y - 7); ctx.lineTo(o.x, o.y + 7);
     ctx.stroke();
-    const ntip = project(w, h, 0, -24);
-    drawArrow(ctx, o.x, o.y, ntip.x, ntip.y, color('accent'));
-    // place the label to the right-top (away from a vehicle at origin),
-    // shrinking the leader gap while the cross stays small.
     ctx.fillStyle = color('text-faint');
     ctx.font = `11px ${mono()}`;
     ctx.fillText('原点', o.x + 10, o.y + 14);
 
-    // vehicles: dart symbol (nose = heading) + sysid
+    // placement layer: designed positions, vehicle positions and match
+    // lines, drawn under the vehicles.  Toggled via the toolbar.
+    drawPlacementLayer(ctx, w, h);
+
+    // vehicles: dart symbol (nose = heading) + status dot + sysid
     for (const v of list) {
-        const p = project(w, h, v.x, v.y);
+        const p = project(w, h, v.y, v.x);   // C_g (east,north) -> project(north,east)
         if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) continue;
         // symbol stays a constant screen size under zoom
         const size = 26;                       // dart half-wing px (screen)
@@ -318,8 +507,38 @@ export function draw(ctx, live) {
         ctx.fillText(`1px ≈ ${(1 / view.s).toFixed(2)} m · 旋转 ${Math.round(view.phi)}°`,
             8, h - 8);
     }
+    // fixed compass in the top-left corner: always true north, so the
+    // show-frame orientation stays readable when the user spins the view
+    // (the needle follows headingDir(0, view.phi)).
+    drawCompass(ctx, 28, 30, view.phi);
     ctx.restore();
     return list.length;
+}
+
+// drawCompass - a small fixed compass rose in a corner.  The needle
+// always points true north on screen: at phi=0 north is up, and rotating
+// the view by phi turns the needle by the same amount (headingDir(0, phi)
+// gives the screen direction of world north).  A faint ring and "N" label
+// make it read as a fixed bearing indicator, not tied to the origin.
+function drawCompass(ctx, x, y, phi) {
+    const nd = headingDir(0, phi);          // screen dir of world north
+    const r = 16;
+    // outer ring
+    ctx.strokeStyle = color('line-strong');
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI * 2);
+    ctx.stroke();
+    // north needle
+    const tip = { x: x + nd.x * (r - 2), y: y + nd.y * (r - 2) };
+    const base = { x: x - nd.x * (r - 2), y: y - nd.y * (r - 2) };
+    drawArrow(ctx, base.x, base.y, tip.x, tip.y, color('accent'));
+    // "N" label beyond the ring on the north side
+    const lx = x + nd.x * (r + 7);
+    const ly = y + nd.y * (r + 7);
+    ctx.fillStyle = color('text-dim');
+    ctx.font = `11px ${mono()}`;
+    ctx.fillText('N', lx, ly + 4);
 }
 
 function drawArrow(ctx, x0, y0, x1, y1, fill) {
@@ -339,14 +558,18 @@ function drawArrow(ctx, x0, y0, x1, y1, fill) {
 }
 
 // hit - vehicle within ~12 px of the pointer.
-export function hit(x, y) {
+export function hit(x, y) { return hitNear(x, y, 12); }
+// hitNear - nearest vehicle within `radius` px of the pointer.  The right
+// click menu uses a wider radius than the point-select hit, so a user can
+// right-click near a sparse formation's dart without pixel-perfect aim.
+export function hitNear(x, y, radius = 12) {
     const cvEl = cv();
     const w = cvEl.clientWidth || 300;
     const h = cvEl.clientHeight || 200;
-    let best = null; let bestD = 12;
+    let best = null; let bestD = radius;
     for (const v of visible()) {
         if (v.x === undefined) continue;
-        const p = project(w, h, v.x, v.y);
+        const p = project(w, h, v.y, v.x);   // C_g (east,north) -> project(north,east)
         const d = Math.hypot(p.x - x, p.y - y);
         if (d < bestD) { bestD = d; best = v.sysid; }
     }
@@ -365,7 +588,7 @@ export function boxSelect(x0, y0, x1, y1) {
     const hitIds = [];
     for (const v of visible()) {
         if (v.x === undefined) continue;
-        const p = project(w, h, v.x, v.y);
+        const p = project(w, h, v.y, v.x);   // C_g (east,north) -> project(north,east)
         if (p.x >= left && p.x <= right && p.y >= top && p.y <= bottom) {
             hitIds.push(v.sysid);
         }

@@ -18,6 +18,15 @@ class FleetManager {
     vehicles() { return this._v; }
     _touch(sysid) { if (this._v.has(sysid)) this._dirty.add(sysid); }
 
+    // setVehicleLink - record how this vehicle reaches the ground station
+    // (type 'udp'|'tcp', plus remote address/port when known).
+    setVehicleLink(sysid, link) {
+        const v = this._v.get(sysid);
+        if (!v) return;
+        v.link = link;
+        this._touch(sysid);
+    }
+
     onHeartbeat(sysid, armed, mode, nowMs) {
         const v = this._v.get(sysid);
         if (!v) return;

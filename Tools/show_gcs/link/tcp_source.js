@@ -24,6 +24,8 @@ class TcpSource {
         this._socket.on('data', (d) => h.ingest(d));
         this._socket.on('connect', () => {
             this._hb = setInterval(() => h.sendHeartbeat(), 1000);
+            this.manager.setVehicleLink(1, {
+                type: 'tcp', address: this.host, port: this.port });
         });
         this._socket.on('close', () => {
             if (this._hb) clearInterval(this._hb);

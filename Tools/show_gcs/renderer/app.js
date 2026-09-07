@@ -9,12 +9,14 @@ import * as theme from './core/theme.js';
 import * as pointsView from './views/points.js';
 import * as plane2d from './views/plane2d.js';
 import * as vehicle from './panels/vehicle.js';
+import * as origin from './core/origin.js';
 import * as modal from './components/modal.js';
 import * as topbar from './widgets/topbar.js';
 import * as filterbar from './widgets/filterbar.js';
 import * as events from './widgets/events.js';
 import * as toast from './widgets/toast.js';
 import * as themeMenu from './widgets/theme_menu.js';
+import * as popover from './components/popover.js';
 
 const canvas = document.getElementById('points');
 const ctx = canvas.getContext('2d');
@@ -130,12 +132,21 @@ function renderFrame() {
         : vm.draw(live);
     emptyState.classList.toggle('hidden', n > 0);
     if (gesture && gesture.active) drawMarquee(gesture);
+    refreshScaleLabel();
 }
 
 function queueFrame() {
     if (rafPending) return;
     rafPending = true;
     requestAnimationFrame(() => { rafPending = false; renderFrame(); });
+}
+
+// scaleLabelEl - the viewbar scale readout (populated by buildViewBar).
+let scaleLabelEl = null;
+function refreshScaleLabel() {
+    if (scaleLabelEl && plane2d.scaleLabel) {
+        scaleLabelEl.textContent = plane2d.scaleLabel();
+    }
 }
 
 canvas.addEventListener('mousedown', (e) => {
@@ -233,33 +244,185 @@ canvas.addEventListener('wheel', (e) => {
     plane2d.onWheel(e);
 }, { passive: false });
 
+// ---- right-click menu: set a vehicle as the show origin ----------- //
+canvas.addEventListener('contextmenu', (e) => {
+    if (state.view !== 'plane2d') return;   // the origin menu is 二维 only
+    e.preventDefault();
+    const p = canvasPos(e);
+    const menu = document.createElement('div');
+    const b = document.createElement('button');
+    b.className = 'item';
+    b.textContent = '在此设置原点';
+    menu.appendChild(b);
+    const pl = popover.openPop({ anchor: canvas, content: menu,
+                                 ignoreAnchor: true });
+    // place the menu at the cursor instead of under the canvas anchor
+    if (pl && pl.el) {
+        pl.el.style.top = `${e.clientY + 6}px`;
+        pl.el.style.left = `${e.clientX}px`;
+        pl.el.style.right = 'auto';
+    }
+    b.addEventListener('click', () => {
+        if (pl) pl.close();                 // close the menu on choice
+        setOriginAtScreen(p.x, p.y);
+    });
+});
+
+// setOriginAtScreen - set the show origin to the world position under a
+// canvas point.  The renderer unprojects the point to show-frame metres,
+// and the server converts that to a lat/lng via the current origin (the
+// geo conversion lives server side; the renderer cannot import fleet/).
+// togglePlacementLayer - compute a placement plan from the last loaded
+// showset + current vehicle C_g positions, then flip the overlay.  If the
+// layer is off it is turned on (and the plan cached); if on it is hidden.
+let _placementLayer = null;
+function togglePlacementLayer() {
+    const cur = state.showPlacementLayer;
+    if (cur && cur.on) { plane2d.togglePlacementLayer(null); return; }
+    if (_placementLayer && _placementLayer.plan) {
+        plane2d.togglePlacementLayer(_placementLayer);
+        return;
+    }
+    // no cached plan: fetch the last showset + vehicle positions and compute
+    Promise.all([ipc.showlibList(), Promise.resolve({ vehicles: state.vehicles.filter((v) => typeof v.x === 'number') })])
+        .then(([libRes]) => {
+            const showlibs = (libRes && libRes.showlibs) || [];
+            const showset = showlibs[showlibs.length - 1];
+            if (!showset) { toast.show('请先加载舞步集'); return; }
+            const veh = state.vehicles.filter((v) => typeof v.x === 'number')
+                .map((v) => ({ sysid: v.sysid, rx: v.x, ry: v.y }));
+            return ipc.placementCompute({ showset, vehicles: veh, devThreshold: 1.0 });
+        })
+        .then((r) => {
+            if (r && r.ok) {
+                _placementLayer = { on: true, plan: r.plan, devThreshold: 1.0 };
+                plane2d.togglePlacementLayer(_placementLayer);
+            } else if (r && r.reason) toast.show(r.reason);
+        }).catch(() => {});
+}
+
+function setOriginAtScreen(px, py) {
+    const world = plane2d.screenToWorld(px, py);
+    // convert the screen point to a lat/lng (server, via current origin),
+    // then save through the shared applyOrigin path so anchoring + feedback
+    // are the same as the detail page.
+    origin.screenToOrigin(world.x, world.y).then((r) => {
+        if (r && r.ok) origin.applyOrigin(r.origin);
+        else if (r && r.reason) toast.show(r.reason);
+        else toast.show('原点设置失败');
+    }).catch(() => {});
+}
+
+// Feather-style inline icons for the plane view bar (stroke inherits the
+// button colour via currentColor).
+const VICON = (d, w = 16, h = 16) =>
+    `<svg width="${w}" height="${h}" viewBox="0 0 24 24" fill="none" `
+    + `stroke="currentColor" stroke-width="2" stroke-linecap="round" `
+    + `stroke-linejoin="round">${d}</svg>`;
+const VIS = {
+    zoomOut: VICON('<line x1="5" y1="12" x2="19" y2="12"/>'),
+    zoomIn: VICON('<circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/>'
+        + '<line x1="8" y1="12" x2="16" y2="12"/>'),
+    fit: VICON('<path d="M8 3H5a2 2 0 0 0-2 2v3"/><path d="M21 8V5a2 2 0 0 0-2-2h-3"/>'
+        + '<path d="M16 21h3a2 2 0 0 0 2-2v-3"/><path d="M3 16v3a2 2 0 0 0 2 2h3"/>'),
+    reset: VICON('<polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/>'),
+    align: VICON('<polygon points="3 11 22 2 13 21 11 13 3 11"/>'),
+    map: VICON('<polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2"/><polyline points="8 2 8 18"/><polyline points="16 6 16 22"/>'),
+};
+
 function buildViewBar() {
     const bar = document.createElement('div');
     bar.className = 'viewbar';
     bar.innerHTML =
-        `<button data-zb="-1" title="缩小">−</button>
-         <button data-zb="1" title="放大">＋</button>
+        `<button data-zb="-1" title="缩小">${VIS.zoomOut}</button>
+         <button data-zb="1" title="放大">${VIS.zoomIn}</button>
          <span class="vsep"></span>
-         <button data-act="fit" title="框住编队">适配</button>
-         <button data-act="reset" title="回到原点并复位">⤾</button>
-         <button data-act="align" title="对齐舞步朝向">对齐</button>`;
+         <button data-act="fit" title="框住全部无人机">${VIS.fit}</button>
+         <button data-act="reset" title="回到原点并复位">${VIS.reset}</button>
+         <button data-act="align" title="对齐舞步朝向">${VIS.align}</button>
+         <span class="vsep"></span>
+         <span class="seg mode-seg" data-mode>
+           <button data-mode="design">设计系</button>
+           <button data-mode="field">场地</button>
+         </span>
+         <span class="fieldctl hidden">
+           <span class="field-dial" data-dial title="拖动调节场地朝向"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
+           <span class="field-deg" data-fielddeg>0°</span>
+         </span>
+         <span class="vsep"></span>
+          <button data-act="placement" title="显示/隐藏 舞步对位图层">${VIS.map}</button>
+          <span class="vsep"></span>
+          <span class="viewbar-scale" data-scale>一格 = -- m</span>`;
     bar.addEventListener('click', (e) => {
-        const zb = e.target.dataset.zb;
+        // clicks on the SVG icon bubble to the button; resolve the
+        // nearest control so icon-area clicks work too.
+        const btn = e.target.closest('button[data-zb], button[data-act], button[data-mode]');
+        if (!btn) return;
+        if (btn.dataset.mode) {
+            plane2d.setShowMode(btn.dataset.mode);
+            syncModeUI();
+            return;
+        }
+        const zb = btn.dataset.zb;
         if (zb) { plane2d.zoomBy(zb === '1' ? 1.25 : 0.8); return; }
-        const act = e.target.dataset.act;
+        const act = btn.dataset.act;
         if (act === 'fit') plane2d.fitView();
         else if (act === 'reset') plane2d.resetView();
         else if (act === 'align') plane2d.alignShow();
+        else if (act === 'placement') togglePlacementLayer();
     });
+    scaleLabelEl = bar.querySelector('[data-scale]');
+    refreshScaleLabel();
+
+    // ---- field-mode controls: 设计系|场地 seg + draggable dial -------- //
+    const seg = bar.querySelector('[data-mode]');
+    const fieldctl = bar.querySelector('.fieldctl');
+    const deg = bar.querySelector('[data-fielddeg]');
+    const dial = bar.querySelector('[data-dial]');
+    function syncModeUI() {
+        const mode = plane2d.getShowMode();
+        if (!seg) return;
+        seg.querySelectorAll('button').forEach((b) =>
+            b.classList.toggle('active', b.dataset.mode === mode));
+        if (fieldctl) fieldctl.classList.toggle('hidden', mode !== 'field');
+        if (deg) deg.textContent = `${Math.round(plane2d.getFieldOrientation())}°`;
+    }
+    syncModeUI();
+    // draggable dial: pointer-x delta maps to degrees (10 px = 1 deg)
+    let drag = null;
+    const onDialMove = (e) => {
+        if (!drag) return;
+        const deg0 = drag.deg0 + (e.clientX - drag.x0) / 10 * (drag.inv ? -1 : 1);
+        plane2d.setFieldOrientation(deg0);
+        if (deg) deg.textContent = `${Math.round(plane2d.getFieldOrientation())}°`;
+    };
+    if (dial) {
+        dial.addEventListener('mousedown', (e) => {
+            drag = { x0: e.clientX, deg0: plane2d.getFieldOrientation(), inv: false };
+            e.preventDefault();
+        });
+        document.addEventListener('mousemove', onDialMove);
+        document.addEventListener('mouseup', () => { drag = null; });
+    }
+
     const stage = document.getElementById('stage');
     stage.appendChild(bar);
-    // sit below the toolbar row, above the canvas
+    // sit below the toolbar row, above the canvas.  Use the same -sp-3
+    // (12px) gap as the right edge so the bar does not drift: the filter
+    // bar's own bottom padding sets the offset, plus one sp-3.
     const place = () => {
         const fb = document.getElementById('filterbar');
-        bar.style.top = `${(fb ? fb.offsetHeight : 52) + 6}px`;
+        bar.style.top = `${(fb ? fb.offsetHeight : 52) + 12}px`;
     };
     place();
     window.addEventListener('resize', place);
+    // the plane controls only apply to the 二维 view: hide when the
+    // point-field view is active.
+    const sync = () => {
+        bar.style.display = state.view === 'plane2d' ? 'flex' : 'none';
+    };
+    sync();
+    return { bar, sync };
 }
 
 // ---- global shortcuts -------------------------------------------- //
@@ -269,6 +432,21 @@ document.addEventListener('keydown', (e) => {
         if (modal.isOpen()) modal.closeTop();
         else actions.clearSelection();
         return;
+    }
+    // Q/E rotate the 二维 view (only when it is the active view and no
+    // text field has focus).
+    if (state.view === 'plane2d' && !e.ctrlKey && !e.metaKey
+        && !/input|textarea|select/i.test(document.activeElement.tagName)) {
+        if (e.key === 'q' || e.key === 'Q') {
+            e.preventDefault();
+            plane2d.rotBy(-15);       // rotate left (counter-clockwise)
+            return;
+        }
+        if (e.key === 'e' || e.key === 'E') {
+            e.preventDefault();
+            plane2d.rotBy(15);        // rotate right (clockwise)
+            return;
+        }
     }
     if (!e.ctrlKey && /^[0-9]$/.test(e.key)) {
         filterbar.selectGroup(Number(e.key));
@@ -310,8 +488,9 @@ subscribe(() => {
         if (state.view === 'plane2d') plane2d.onEnter();
         lastView = state.view;
     }
+    if (viewBar) viewBar.sync();
 });
 filterbar.addViewSwitcher(Object.entries(viewModes)
     .map(([name, v]) => ({ name, label: v.label })));
-buildViewBar();
+const viewBar = buildViewBar();
 fitCanvas();

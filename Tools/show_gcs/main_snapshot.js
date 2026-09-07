@@ -30,7 +30,7 @@ function snapshot(fleet, origin) {
             const yaw = typeof t.yawDeg === 'number' ? t.yawDeg
                 : (typeof t.cog === 'number' ? t.cog : null);
             if (yaw !== null) {
-                item.heading = planeHeading(yaw, origin.orientation);
+                item.heading = planeHeading(yaw);
             }
         }
         vehicles.push(item);
@@ -45,6 +45,8 @@ function vehicleDetail(v) {
         connected: v.connected, linkAgeMs: v.linkAgeMs, alert: v.alert,
         status: v.status, clock: v.clock, telemetry: v.telemetry,
         lastStatustext: v.lastStatustext,
+        link: v.link || null,
+        autopilot: v.autopilot || null,
     };
 }
 

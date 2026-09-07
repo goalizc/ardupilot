@@ -184,3 +184,136 @@ test('rotatePoints spins the nose to a heading direction', async () => {
     const d1 = Math.hypot(north[1][0], north[1][1]);
     assert.ok(Math.abs(d0 - d1) < 1e-9, 'wing distance preserved');
 });
+
+// gridStep / scaleLabel - the viewbar scale readout: the grid cell spans
+// a "nice" number of metres, and the label reports it for the current
+// zoom.
+test('gridStep picks a nice metre spacing for the zoom', async () => {
+    const { gridStep } = await load();
+    // at 1px/m a 64px cell is 64m -> next nice value 100
+    assert.strictEqual(gridStep(1), 100);
+    // at ~6.4px/m a 64px cell is ~10m -> 10
+    assert.strictEqual(gridStep(6.4), 10);
+    // at ~64px/m a cell is ~1m -> 1
+    assert.strictEqual(gridStep(64), 1);
+});
+
+test('scaleLabel reads the current view zoom', async () => {
+    const { scaleLabel, _view } = await load();
+    const v = _view();
+    v.s = 3.2;                     // 64/3.2 = 20 -> step 20m
+    try {
+        const label = scaleLabel();
+        assert.ok(label.includes('20'), label);
+        assert.ok(label.includes('一格'), label);
+    } finally {
+        v.s = 1;
+    }
+});
+
+// The grid must cover the whole canvas even with the view rotated.  A
+// screen corner maps to a rotated world point, so the visible world area
+// is the bbox of all four screen corners; deriving it from just the two
+// diagonal corners (0,0)-(w,h) drops the other two and leaves empty bands
+// once phi != 0.
+function visWorldCorners(unproject, w, h) {
+    return [unproject(w, h, 0, 0), unproject(w, h, w, 0),
+            unproject(w, h, 0, h), unproject(w, h, w, h)];
+}
+function bbox(pts) {
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    for (const p of pts) {
+        if (p.x < minX) minX = p.x;
+        if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y;
+        if (p.y > maxY) maxY = p.y;
+    }
+    return { minX, maxX, minY, maxY, sx: maxX - minX, sy: maxY - minY };
+}
+
+test('all four screen corners bound the world area at 45° rotation', async () => {
+    const { unprojectFromScreen, projectToScreen, _view } = await load();
+    const v = _view();
+    v.s = 1; v.phi = 45; v.panx = 0; v.pany = 0;
+    const W = 1090, H = 820;
+    const cs = visWorldCorners(unprojectFromScreen, W, H);
+    const b4 = bbox(cs);
+    // the two-diagonal-corner version (the old bug)
+    const diag = bbox([cs[0], cs[3]]);
+    // every screen corner's world point is inside the 4-corner bbox
+    for (const p of cs) {
+        assert.ok(p.x >= b4.minX && p.x <= b4.maxX, 'x in bbox ' + JSON.stringify(p));
+        assert.ok(p.y >= b4.minY && p.y <= b4.maxY, 'y in bbox ' + JSON.stringify(p));
+    }
+    // at 45° the diagonal-only extent badly under-covers the X span
+    assert.ok(b4.sx > diag.sx * 3, `4-corner spans more than diagonal: ${b4.sx} vs ${diag.sx}`);
+    // and every corner round-trips back onto the canvas
+    for (const p of cs) {
+        const s = projectToScreen(W, H, p.x, p.y);
+        assert.ok(s.x > -0.01 && s.x < W + 0.01 && s.y > -0.01 && s.y < H + 0.01,
+            'corner projects within canvas ' + JSON.stringify(s));
+    }
+    v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+});
+
+// fieldRotate - the 场地 view mode rotates the design frame (C_g, x=east,
+// y=north) clockwise about the origin by fieldOrientation degrees, so the
+// fleet keeps its relative spacing while its overall heading changes.
+test('fieldRotate rotates north clockwise to east at +90', async () => {
+    const { fieldRotate } = await load();
+    // north = (y=+1 in C_g, x=0).  Clockwise +90 -> east (x=+1).
+    const r = fieldRotate(0, 1, 90);
+    assert.ok(Math.abs(r.x - 1) < 1e-9 && Math.abs(r.y) < 1e-9,
+        JSON.stringify(r));
+});
+
+test('fieldRotate rotates east clockwise to south at +90', async () => {
+    const { fieldRotate } = await load();
+    // east = (x=+1).  Clockwise +90 -> south (y=-1 in C_g).
+    const r = fieldRotate(1, 0, 90);
+    assert.ok(Math.abs(r.x) < 1e-9 && Math.abs(r.y + 1) < 1e-9,
+        JSON.stringify(r));
+});
+
+test('fieldRotate 0 is identity and 360 returns to start', async () => {
+    const { fieldRotate } = await load();
+    const id = fieldRotate(3, 4, 0);
+    assert.ok(Math.abs(id.x - 3) < 1e-9 && Math.abs(id.y - 4) < 1e-9,
+        JSON.stringify(id));
+    const full = fieldRotate(3, 4, 360);
+    assert.ok(Math.abs(full.x - 3) < 1e-9 && Math.abs(full.y - 4) < 1e-9,
+        JSON.stringify(full));
+});
+
+// 场地 mode rotates the world about the origin by the field orientation.
+test('project in 场地 mode rotates north toward east at +90', async () => {
+    const { projectToScreen, setShowMode, setFieldOrientation } = await load();
+    setShowMode('field');
+    setFieldOrientation(90);
+    try {
+        // point 100m north (north=100, east=0) -> field-rotated to east -> right
+        const p = projectToScreen(800, 600, 100, 0);
+        assert.ok(Math.abs(p.x - 500) < 0.01 && Math.abs(p.y - 300) < 0.01,
+            JSON.stringify(p));
+        // point 100m east -> rotated to south -> down
+        const e = projectToScreen(800, 600, 0, 100);
+        assert.ok(Math.abs(e.y - 400) < 0.01 && Math.abs(e.x - 400) < 0.01,
+            JSON.stringify(e));
+    } finally {
+        setShowMode('design');
+        setFieldOrientation(0);
+    }
+});
+
+test('unproject inverts the 场地 rotation', async () => {
+    const { projectToScreen, unprojectFromScreen, setShowMode, setFieldOrientation } = await load();
+    setShowMode('field'); setFieldOrientation(45);
+    try {
+        const p = projectToScreen(800, 600, 12.3, -45.6);
+        const back = unprojectFromScreen(800, 600, p.x, p.y);
+        assert.ok(Math.abs(back.x - 12.3) < 0.01, JSON.stringify(back));
+        assert.ok(Math.abs(back.y + 45.6) < 0.01, JSON.stringify(back));
+    } finally {
+        setShowMode('design'); setFieldOrientation(0);
+    }
+});

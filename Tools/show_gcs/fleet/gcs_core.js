@@ -246,6 +246,106 @@ function actions(inst) {
             inst._pushSnapshot();
             return { ok, planeOrigin: o };
         },
+        // screenToOrigin - convert a design-frame point (x=east, y=north in
+        // metres) to a lat/lng via the current origin with planeToGPS,
+        // keeping the orientation.  Only converts; the frontend saves via
+        // planeOriginSet so the fleet anchoring stays in one place (see
+        // renderer/core/origin.js).
+        screenToOrigin(world) {
+            if (!world || typeof world.x !== 'number'
+                || typeof world.y !== 'number') {
+                return { ok: false, reason: '无效的坐标' };
+            }
+            const cur = inst.planeOrigin;
+            if (!cur || typeof cur.lat !== 'number'
+                || typeof cur.lng !== 'number') {
+                return { ok: false,
+                         reason: '请先在「地面站设置」里设一个初始舞步原点' };
+            }
+            const { planeToGPS } = require('./geo.js');
+            // world is design-frame (east, north); planeToGPS inverts it.
+            const ll = planeToGPS(world.x, world.y, cur);
+            return { ok: true,
+                     origin: { lat: ll.lat, lng: ll.lng,
+                               orientation: cur.orientation || 0 } };
+        },
+        // showlib:list - the currently stored show libraries.
+        showlibList() {
+            const { load } = require('../settings.js');
+            return { ok: true, showlibs: load().showlibs || [] };
+        },
+        // showlib:loadSet - parse a directory's show files into a library
+        // set and persist it.
+        showlibLoadSet({ dir, files, initText }) {
+            const { loadShowset } = require('./showlib.js');
+            const r = loadShowset(dir, { files, initText });
+            if (!r.ok) return { ok: false, reason: r.reason };
+            const { load, save } = require('../settings.js');
+            const cfg = load();
+            cfg.showlibs = [
+                ...(cfg.showlibs || []).filter((s) => s.dir !== dir),
+                r.showset,
+            ];
+            save(cfg);
+            return { ok: true, showset: r.showset, showlibs: cfg.showlibs };
+        },
+        // placement:compute - run the geometry assignment (R1-R5) for a
+        // show set against ground vehicles (already C_g positions).
+        placementCompute({ showset, vehicles, devThreshold }) {
+            const { assign } = require('./placement.js');
+            const files = (showset && showset.files) || [];
+            return { ok: true,
+                     plan: assign(files, vehicles || [],
+                         { devThreshold: devThreshold || 1.0 }) };
+        },
+        // plane:placementLayerSet - toggle/hold the placement layer the
+        // renderer draws over the 2D view.
+        placementLayerSet({ on, plan }) {
+            inst.planePlacementLayer = on ? (plan || null) : null;
+            inst._pushSnapshot();
+            return { ok: true };
+        },
+        // showlib:upload - upload each matched show file to its vehicle
+        // via MAVLink FTP (show/show.bin), then reload.  `filesBuf` is
+        // [{name, buf}] (buf as base64 in browser mode); `match` is the
+        // placement plan's match list [{file, sysid}].  Returns per-vehicle
+        // results; the caller may retry failures.
+        async showlibUpload({ filesBuf, match }) {
+            const { runUpload } = require('./uploader.js');
+            const results = [];
+            let allOk = true;
+            for (const m of match || []) {
+                const f = (filesBuf || []).find((x) => x.name === m.file);
+                if (!f) {
+                    results.push({ sysid: m.sysid, file: m.file,
+                                   ok: false, reason: 'no-file' });
+                    allOk = false;
+                    continue;
+                }
+                const buf = typeof f.buf === 'string'
+                    ? Buffer.from(f.buf, 'base64') : f.buf;
+                const handler = resolveTarget(inst.collector,
+                    inst.tcpBySysid, m.sysid);
+                if (!handler || typeof handler.sendFileTransfer !== 'function') {
+                    results.push({ sysid: m.sysid, file: m.file,
+                                   ok: false, reason: 'offline' });
+                    allOk = false;
+                    continue;
+                }
+                try {
+                    const r = await runUpload(handler, m.sysid,
+                        '/show/show.bin', buf);
+                    results.push({ sysid: m.sysid, file: m.file,
+                                   ok: !!r.ok, reason: r.reason });
+                    if (!r.ok) allOk = false;
+                } catch (e) {
+                    results.push({ sysid: m.sysid, file: m.file,
+                                   ok: false, reason: e.message });
+                    allOk = false;
+                }
+            }
+            return { ok: allOk, results };
+        },
     };
 }
 

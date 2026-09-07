@@ -17,6 +17,7 @@ function makeHandler(manager, sendFn, opts) {
     const sysid = (opts && opts.sysid) || 1;
     let sysidHint;
     let onAck = opts && opts.onAck;
+    let onFtpAck = null;
     let streamsRequested = false;   // SITL udpclient streams only HEARTBEAT
                                     // until the GCS asks for data streams
     const send = (msg) => sendFn(Buffer.from(msg.pack(mav)));
@@ -26,6 +27,17 @@ function makeHandler(manager, sendFn, opts) {
             send(new mavlink20.messages.command_long(
                 sysid, 1, mavlink20.MAV_CMD_USER_1, 0, p1, p2, p3, 0, 0, 0, 0));
         },
+        // sendFileTransfer - a MAVLink FILE_TRANSFER_PROTOCOL frame with
+        // the given FAB payload bytes target at the vehicle (FTP session).
+        // The mavlink generator expects the payload as a latin1 string.
+        sendFileTransfer(targetSysid, payloadBuf) {
+            const payload = Buffer.isBuffer(payloadBuf)
+                ? payloadBuf.toString('latin1') : payloadBuf;
+            send(new mavlink20.messages.file_transfer_protocol(
+                0, targetSysid, 1, payload));
+        },
+        // onFtpAck - register a callback for FTP ACK frames.
+        onFtpAck(cb) { onFtpAck = cb; },
         sendSetMode(modeNum) {
             send(new mavlink20.messages.set_mode(
                 sysid, mavlink20.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, modeNum));
@@ -94,6 +106,8 @@ function makeHandler(manager, sendFn, opts) {
             manager.onText(srcSysid, m.text.replace(/\0/g, '').trim(), now);
         } else if (m.name === 'COMMAND_ACK' && onAck) {
             onAck(srcSysid, m.result);
+        } else if (m.name === 'FILE_TRANSFER_PROTOCOL') {
+            if (onFtpAck) onFtpAck(srcSysid, m.payload);
         } else if (m.name === 'PARAM_VALUE') {
             manager.onParamValue(srcSysid,
                 m.param_id.replace(/\0/g, '').trim(), m.param_value, now);
