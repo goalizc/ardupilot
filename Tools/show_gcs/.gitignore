@@ -5,3 +5,6 @@ node_modules/
 !renderer/index.html
 # runtime fallback config when the home config dir is read-only
 .showgcs-runtime.json
+
+# persistent GCS config (writable, git-ignored)
+.showgcs-data/

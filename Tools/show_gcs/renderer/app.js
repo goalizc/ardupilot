@@ -485,13 +485,15 @@ document.addEventListener('keydown', (e) => {
 ipc.onSnapshot((snap) => actions.setVehicles(snap.vehicles));
 
 // ---- assembly ------------------------------------------------------ //
-theme.applyTheme(theme.resolveThemeName(null));   // index default in HTML
-// restore the persisted theme + view mode once the config arrives.
-config.loadConfig().then(() => {
+// Load the persisted config BEFORE the app initialises so the theme and
+// view mode are applied once, on first paint, instead of dropping to the
+// default theme and then switching (which flashes).
+await config.loadConfig();
+{
     const c = config.getConfig();
     theme.applyTheme(theme.resolveThemeName(c));
     if (c.view && viewModes[c.view]) actions.setView(c.view);   // restore viewmode
-}).catch(() => {});
+}
 loadShowlibToState();          // draw dance design positions on the 2D view
 void registeredViews;                              // registry count hook
 filterbar.init();

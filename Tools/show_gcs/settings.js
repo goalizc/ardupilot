@@ -1,18 +1,19 @@
 // settings - local ShowGCS configuration (ground-station software
 // settings, not vehicle parameters).  Persisted as JSON.  Shape:
 //   { groups: { "1": {name, sysids:[...]}, ... }, display: {...} }
-// Primary location: SHOW_GCS_CONFIG (driver/server isolation) or
-// ~/.config/show-gcs.json.  When that path is not writable (read-only
-// HOME in sandboxes, read-only deployments) save/load transparently
-// falls back to a runtime file in the tool directory so groups and
-// theme still persist for the session.
+// Primary location: SHOW_GCS_CONFIG if set, else a writable relative
+// directory under this tool (Tools/show_gcs/.showgcs-data/), so the
+// config survives restarts even when the home config dir is read-only
+// (sandboxes / read-only deployments).
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+
+// dataDir - writable relative directory in this tool for persistence.
+const dataDir = path.join(__dirname, '.showgcs-data');
 
 // FILE - primary config location.
 const FILE = process.env.SHOW_GCS_CONFIG
-    || path.join(os.homedir(), '.config', 'show-gcs.json');
+    || path.join(dataDir, 'show-gcs.json');
 
 // fallbackFile - tool-directory runtime copy used when FILE is not
 // writable (kept out of git via .gitignore).
