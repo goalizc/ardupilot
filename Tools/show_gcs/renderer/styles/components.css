@@ -382,7 +382,16 @@ tbody tr:last-child td { border-bottom: 0; }
 .viewbar .field-dial { display: inline-flex; align-items: center;
     justify-content: center; color: var(--accent); cursor: ew-resize;
     user-select: none; }
-.viewbar .field-deg { color: var(--text-faint);
+.viewbar .field-deg { color: var(--text);
     font-size: var(--fs-small); font-family: var(--font-mono);
-    min-width: 30px; text-align: center; white-space: nowrap; }
+    width: 4ch; text-align: right; white-space: nowrap;
+    height: 16px; line-height: 14px;
+    background: transparent; border: 1px solid transparent;
+    border-radius: 3px; padding: 0 2px; }
+.viewbar .deg-unit { color: var(--text-faint);
+    font-size: var(--fs-small); font-family: var(--font-mono); }
+.viewbar .field-deg:hover { border-color: var(--line-strong); }
+.viewbar .field-deg:focus { outline: none; border-color: var(--accent); }
+.viewbar .field-deg::-webkit-outer-spin-button,
+.viewbar .field-deg::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .viewbar .hidden { display: none; }

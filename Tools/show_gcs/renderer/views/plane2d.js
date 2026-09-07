@@ -296,10 +296,10 @@ export function gridStep(s) {
     return 5000;
 }
 
-// scaleLabel - "一格 = <step> m" for the viewbar scale readout (how many
-// metres one grid cell spans at the current zoom).
+// scaleLabel - "<step> m" (one grid cell span) for the viewbar scale
+// readout (how many metres one grid cell spans at the current zoom).
 export function scaleLabel() {
-    return `一格 = ${gridStep(view.s)} m`;
+    return `${gridStep(view.s)} m`;
 }
 
 // drawPlacementLayer - overlay the placement plan on the 2D view: each

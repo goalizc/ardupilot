@@ -354,14 +354,14 @@ function buildViewBar() {
          <span class="vsep"></span>
          <span class="fieldctl" title="拖动调节视口旋转(北向)">
            <span class="field-dial" data-viewdial><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
-           <span class="field-deg" data-viewdeg>0°</span>
+           <input class="field-deg" data-viewdeg value="0" inputmode="numeric" title="视口旋转角(°)" /><span class="deg-unit">°</span>
          </span>
          <span class="fieldctl" title="拖动调节舞步绕原点旋转">
            <span class="field-dial" data-dial><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
-           <span class="field-deg" data-fielddeg>0°</span>
+           <input class="field-deg" data-fielddeg value="0" inputmode="numeric" title="舞步绕原点旋转角(°)" /><span class="deg-unit">°</span>
          </span>
          <span class="vsep"></span>
-         <span class="viewbar-scale" data-scale>一格 = -- m</span>`;
+         <span class="viewbar-scale" data-scale>-- m</span>`;
     bar.addEventListener('click', (e) => {
         // clicks on the SVG icon bubble to the button; resolve the
         // nearest control so icon-area clicks work too.
@@ -379,24 +379,36 @@ function buildViewBar() {
     refreshScaleLabel();
 
     // ---- rotation dials: 视口旋转(view.phi) + 舞步绕原点旋转(fieldOrientation) -------- //
-    const fielddegSpan = bar.querySelector('[data-fielddeg]');
-    const viewdegSpan = bar.querySelector('[data-viewdeg]');
+    const fielddegInput = bar.querySelector('[data-fielddeg]');
+    const viewdegInput = bar.querySelector('[data-viewdeg]');
     const fieldDial = bar.querySelector('[data-dial]');
     const viewDial = bar.querySelector('[data-viewdial]');
-    const refreshDials = () => {
-        if (viewdegSpan) viewdegSpan.textContent =
-            `${Math.round(plane2d.viewRot())}°`;
-        if (fielddegSpan) fielddegSpan.textContent =
-            `${Math.round(plane2d.getFieldOrientation())}°`;
+    const bindAngleInput = (input, set) => {
+        if (!input) return;
+        const commit = () => {
+            const deg = Number(input.value);
+            if (Number.isFinite(deg)) set(deg);
+            input.blur();
+        };
+        input.addEventListener('change', commit);
+        input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') { e.preventDefault(); commit(); }
+        });
     };
+    const refreshDials = () => {
+        if (viewdegInput) viewdegInput.value = `${Math.round(plane2d.viewRot())}`;
+        if (fielddegInput) fielddegInput.value = `${Math.round(plane2d.getFieldOrientation())}`;
+    };
+    bindAngleInput(viewdegInput, plane2d.setViewRotation);
+    bindAngleInput(fielddegInput, plane2d.setFieldOrientation);
     refreshDials();
     // shared pointer-drag helper: x-delta maps to degrees (10 px = 1 deg).
-    const makeDrag = (get, set, span) => {
+    const makeDrag = (get, set, input) => {
         let drag = null;
         const onMove = (e) => {
             if (!drag) return;
             set(drag.deg0 + (e.clientX - drag.x0) / 10);
-            if (span) span.textContent = `${Math.round(get())}°`;
+            if (input) input.value = `${Math.round(get())}`;
         };
         const attach = (el) => {
             if (!el) return;
@@ -409,8 +421,8 @@ function buildViewBar() {
         };
         return attach;
     };
-    (makeDrag(() => plane2d.viewRot(), plane2d.setViewRotation, viewdegSpan))(viewDial);
-    (makeDrag(() => plane2d.getFieldOrientation(), plane2d.setFieldOrientation, fielddegSpan))(fieldDial);
+    (makeDrag(() => plane2d.viewRot(), plane2d.setViewRotation, viewdegInput))(viewDial);
+    (makeDrag(() => plane2d.getFieldOrientation(), plane2d.setFieldOrientation, fielddegInput))(fieldDial);
 
     const stage = document.getElementById('stage');
     stage.appendChild(bar);

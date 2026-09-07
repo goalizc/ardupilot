@@ -205,7 +205,7 @@ test('scaleLabel reads the current view zoom', async () => {
     try {
         const label = scaleLabel();
         assert.ok(label.includes('20'), label);
-        assert.ok(label.includes('一格'), label);
+        assert.ok(label.includes('m'), label);   // "20 m", no 一格 prefix
     } finally {
         v.s = 1;
     }
