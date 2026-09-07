@@ -58,7 +58,7 @@ test('fitViewport returns null for no points', async () => {
 
 test('fitViewport centres the bbox and fits every point with margin', async () => {
     const { fitViewport, projectToScreen, _view } = await load();
-    // ~11m north x ~18m east spread (matches the 3-SITL demo fleet)
+    // pts are C_g {x=east, y=north}.  ~11m east x ~18m north spread.
     const pts = [{ x: 0, y: 0 }, { x: 11.13, y: -0.009 },
                  { x: 0.2, y: 18.15 }];
     const fp = fitViewport(800, 600, pts, 40);
@@ -67,22 +67,23 @@ test('fitViewport centres the bbox and fits every point with margin', async () =
     // apply the fitted viewport to the module view, then project
     const v = _view();
     v.s = fp.s; v.phi = fp.phi; v.panx = fp.panx; v.pany = fp.pany;
-    // the bbox centre lands exactly on the canvas centre
-    const minX = 0, maxX = 11.13, minY = -0.009, maxY = 18.15;
-    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-    const c = projectToScreen(800, 600, cx, cy);
+    // the bbox centre lands exactly on the canvas centre (screen x=east,
+    // screen y=-north, so pass (north, east)).
+    const eastMin = 0, eastMax = 11.13, northMin = -0.009, northMax = 18.15;
+    const eastC = (eastMin + eastMax) / 2, northC = (northMin + northMax) / 2;
+    const c = projectToScreen(800, 600, northC, eastC);
     assert.ok(Math.abs(c.x - 400) < 0.01, 'centre x ' + JSON.stringify(c));
     assert.ok(Math.abs(c.y - 300) < 0.01, 'centre y ' + JSON.stringify(c));
-    // every fleet point projects inside the safe (margined) area
+    // every content point projects inside the safe (margined) area
     for (const p of pts) {
-        const s = projectToScreen(800, 600, p.x, p.y);
+        const s = projectToScreen(800, 600, p.y, p.x);
         assert.ok(s.x >= 39 && s.x <= 761, `x in range ${JSON.stringify(s)}`);
         assert.ok(s.y >= 39 && s.y <= 561, `y in range ${JSON.stringify(s)}`);
     }
-    // expected: the tighter dimension drives the scale
-    //   availW = 720, availH = 520; spanEast=18.15, spanNorth=11.13
-    //   s = min(720/18.15, 520/11.13) ~ min(39.67, 46.72) = 39.67
-    assert.ok(fp.s > 30 && fp.s < 45, 'scale ' + fp.s);
+    // contain fit: the binding axis spans the full available extent.
+    //   availW = 720, availH = 520; eastSpan=11.13, northSpan=18.15
+    //   s = min(720/11.13, 520/18.15) ~ min(64.69, 28.65) = 28.65
+    assert.ok(fp.s > 24 && fp.s < 33, 'scale ' + fp.s);
     v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
 });
 
@@ -92,6 +93,33 @@ test('fitViewport handles a degenerate no-spread fleet', async () => {
     assert.ok(fp, 'single point still yields a finite viewport');
     assert.ok(Number.isFinite(fp.s) && fp.s > 0, 'finite scale ' + fp.s);
     assert.strictEqual(fp.phi, 0);
+});
+
+test('fitViewport frames vehicles AND dance design positions at 80%', async () => {
+    const { fitViewport, projectToScreen, _view } = await load();
+    // The combined scene fitView hands to fitViewport: vehicles + dance
+    // design positions (all C_g {x=east,y=north}).
+    const scene = [{ x: 0, y: 0 }, { x: 10, y: 5 }, { x: 4, y: 12 }];
+    const margin = 60;   // 10% of min(800,600)
+    const fp = fitViewport(800, 600, scene, margin);
+    assert.ok(fp, 'expected a viewport');
+    const v = _view(); v.s = fp.s; v.phi = fp.phi; v.panx = fp.panx; v.pany = fp.pany;
+    let mx = Infinity, Mx = -Infinity, my = Infinity, My = -Infinity;
+    for (const p of scene) {
+        const s = projectToScreen(800, 600, p.y, p.x);
+        mx = Math.min(mx, s.x); Mx = Math.max(Mx, s.x);
+        my = Math.min(my, s.y); My = Math.max(My, s.y);
+    }
+    // 80% span: content stays inside [margin, dim-margin]
+    assert.ok(mx >= 59 && Mx <= 741, 'x in 80% area ' + JSON.stringify({ mx, Mx }));
+    assert.ok(my >= 59 && My <= 541, 'y in 80% area ' + JSON.stringify({ my, My }));
+    // centred
+    assert.ok(Math.abs((mx + Mx) / 2 - 400) < 1, 'centre x ' + (mx + Mx) / 2);
+    assert.ok(Math.abs((my + My) / 2 - 300) < 1, 'centre y ' + (my + My) / 2);
+    // binding axis drives: northSpan=12 -> availH=480, eastSpan=10 -> availW=680
+    //   s = min(680/10, 480/12) = min(68, 40) = 40  (north is binding)
+    assert.ok(fp.s > 36 && fp.s < 44, 'scale ' + fp.s);
+    v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
 });
 
 // headingDir - the nose arrow must follow the vehicle under view rotation.

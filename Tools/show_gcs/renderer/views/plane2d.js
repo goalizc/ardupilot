@@ -97,6 +97,7 @@ export function rotatePoints(pts, dir) {
 // 1px/m where symbols and heading arrows overlap.
 export function fitViewport(w, h, pts, margin = 40) {
     if (!pts || pts.length === 0) return null;
+    // pts are C_g {x=east, y=north}; the projector takes (north, east).
     let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
     for (const p of pts) {
         if (p.x === undefined || p.y === undefined) continue;
@@ -106,18 +107,21 @@ export function fitViewport(w, h, pts, margin = 40) {
         if (p.y > maxY) maxY = p.y;
     }
     if (!Number.isFinite(minX)) return null;   // nothing usable
-    const spanX = maxX - minX, spanY = maxY - minY;
+    const eastSpan = maxX - minX, northSpan = maxY - minY;
     // a zero-span axis (single point or a straight line) cannot drive the
     // fit; substitute a nominal extent so the scale stays finite.
-    const ex = spanX > 1e-9 ? spanX : 1;
-    const ey = spanY > 1e-9 ? spanY : 1;
+    const ex = eastSpan > 1e-9 ? eastSpan : 1;
+    const ey = northSpan > 1e-9 ? northSpan : 1;
     const availW = Math.max(10, w - 2 * margin);
     const availH = Math.max(10, h - 2 * margin);
-    const s = Math.min(availW / ey, availH / ex);
-    // viewport (north-up) mapping: screen = centre + view + pan
-    const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2;
-    const panx = (w / 2) - cy * s - (w / 2);
-    const pany = (h / 2) + cx * s - (h / 2);
+    // contain fit: content spans the full available extent of the binding
+    // axis; the other axis keeps the extra slack (centred).
+    const s = Math.min(availW / ex, availH / ey);
+    // centre the bbox on the canvas centre.  screen x = east, screen y =
+    // -north (north-up), so panx shifts by east and pany by north.
+    const east_c = (minX + maxX) / 2, north_c = (minY + maxY) / 2;
+    const panx = -east_c * s;
+    const pany = +north_c * s;
     return { s, phi: 0, panx, pany };
 }
 
@@ -128,18 +132,26 @@ function applyView(vp) {
 
 let autoFitted = false;   // frame the fleet once on first entering 二维
 
-// fitView - centre and zoom the current fleet into the stage, sizing the
-// fleet to ~70% of the drawing area so the bbox and every vehicle sit
-// inside the viewport with margin (previously a fixed 40px margin let
-// edge vehicles fall outside).  Falls back to resetView when there is
-// nothing (yet) to frame.
+// fitView - centre and zoom the whole scene (vehicles + dance design
+// positions) into the stage, sizing it to ~80% of the drawing area so the
+// bbox and every element sit inside the viewport with margin.  Falls back
+// to resetView when there is nothing (yet) to frame.
 export function fitView() {
-    const list = visible().filter((v) => v.x !== undefined);
+    // everything drawn on the 2D view: vehicles + dance design positions.
+    const pts = visible().filter((v) => v.x !== undefined)
+        .map((v) => ({ x: v.x, y: v.y }));
+    const lib = state.showlib;
+    if (lib && lib.files) {
+        for (const f of lib.files) {
+            const dp = (f.designed && f.designed.x !== undefined) ? f.designed : null;
+            if (dp) pts.push({ x: dp.x, y: dp.y });   // C_g east/north
+        }
+    }
     const w = cv().clientWidth || 300;
     const h = cv().clientHeight || 200;
-    // 15% of each dimension = fleet spans 70% of the stage
-    const margin = Math.round(Math.min(w, h) * 0.15);
-    const fp = fitViewport(w, h, list, margin);
+    // 10% of each dimension = content spans 80% of the stage.
+    const margin = Math.round(Math.min(w, h) * 0.10);
+    const fp = fitViewport(w, h, pts, margin);
     if (fp) applyView(fp);
     else resetView();
     autoFitted = true;
