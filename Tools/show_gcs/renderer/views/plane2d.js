@@ -8,6 +8,7 @@ import { alertColor } from './points.js';
 
 // --- viewport state ----------------------------------------------- //
 const view = { s: 1, phi: 0, panx: 0, pany: 0 };   // scale, rot deg, pan px
+const LABEL_GAP = 5;           // px gap between a marker's right edge and its name
 let fieldOrientation = 0;      // deg, CW rotation of the design (dance) frame
 
 export function resetView() {
@@ -403,10 +404,10 @@ function drawDanceDesignPositions(ctx, w, h) {
         ctx.lineTo(p.x - 7, p.y);
         ctx.closePath();
         ctx.stroke();
-        // file name label (小字)
+        // file name label (小字): diamond right edge at p.x+7, +LABEL_GAP.
         ctx.fillStyle = color('text-dim');
         ctx.font = `10px ${mono()}`;
-        ctx.fillText(String(f.name || ''), p.x + 9, p.y + 4);
+        ctx.fillText(String(f.name || ''), p.x + 7 + LABEL_GAP, p.y + 4);
     }
 }
 
@@ -546,12 +547,14 @@ export function draw(ctx, live) {
             ctx.arc(tailX, tailY, 3, 0, Math.PI * 2);
             ctx.fill();
         }
-        // name to the right of the icon, like the dance design positions.
+        // name to the right of the icon, same gap-from-edge as the dance
+        // positions (LABEL_GAP) so the two label styles line up.
         ctx.fillStyle = color('text-dim');
         ctx.font = `11px ${mono()}`;
         const label = `sys${v.sysid}`;
+        // the dart's max radius is the nose (0.6111*size); clear it + LABEL_GAP.
         ctx.textAlign = 'left';
-        ctx.fillText(label, p.x + size + 6, p.y + 4);
+        ctx.fillText(label, p.x + size * 0.6111 + LABEL_GAP, p.y + 4);
         ctx.textAlign = 'left';
     }
 
