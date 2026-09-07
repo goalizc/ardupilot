@@ -126,6 +126,16 @@ export async function open() {
           它显示机队摆位。</p>
       </section>
       <section>
+        <h4 class="section-title">舞步集</h4>
+        <div class="formrow">
+          <input id="showzip-file" type="file" accept=".zip"
+                 aria-label="选择舞步集 zip">
+          <button id="b-showzip-load" class="btn secondary">加载舞步集 (ZIP)</button>
+        </div>
+        <p class="hint">选择一个包含各 .show 与 show-init.json 的 zip 包；加载后二维
+          视图显示舞步设计位点。</p>
+      </section>
+      <section>
         <h4 class="section-title">分组</h4>
         <div id="group-editor" class="btnrow group-picker"></div>
         <p class="hint">点击按钮切到该组；Ctrl+1..9 存入当前选定、数字键 1..9 快速切换、0 全队；
@@ -155,6 +165,25 @@ export async function open() {
         }
         const r = await ipc.planeOriginSet(origin);
         toast.show(r && r.ok ? '舞步原点已保存' : '原点保存失败');
+    });
+    // load a舞步集 zip: read the chosen file's bytes, POST to the server,
+    // which unpacks it (zlib) and stores the show set.
+    const zipInput = host.querySelector('#showzip-file');
+    const loadZip = () => {
+        const f = zipInput && zipInput.files && zipInput.files[0];
+        if (!f) { toast.show('请先选择一个舞步集 zip 文件'); return; }
+        f.arrayBuffer().then((ab) => {
+            const base64 = btoa(String.fromCharCode(...new Uint8Array(ab)));
+            return ipc.showlibLoadZip({ dir: f.name.replace(/\.zip$/, ''), zip: base64 });
+        }).then((r) => {
+            if (r && r.ok) toast.show(`舞步集已加载：${(r.showset && r.showset.name) || ''}`);
+            else toast.show((r && r.reason) || '舞步集加载失败');
+        }).catch(() => toast.show('读取 zip 失败'));
+    };
+    const loadBtn = host.querySelector('#b-showzip-load');
+    if (loadBtn) loadBtn.addEventListener('click', loadZip);
+    if (zipInput) zipInput.addEventListener('change', () => {
+        if (zipInput.files && zipInput.files[0]) loadZip();
     });
     const swatches = host.querySelector('.theme-swatches');
     for (const [name, t] of Object.entries(theme.THEMES)) {

@@ -289,6 +289,27 @@ function actions(inst) {
             save(cfg);
             return { ok: true, showset: r.showset, showlibs: cfg.showlibs };
         },
+        // showlib:loadZip - load a zip bundle of the dance show set (the
+        // .show files + show-init.json).  `zip` is the raw zip bytes (base64
+        // in browser mode / Buffer in Electron).  Unpacked with the built-in
+        // zlib (see showzip.js) and then run through loadShowset.
+        showlibLoadZip({ dir, zip }) {
+            const { unzip } = require('./showzip.js');
+            const buf = typeof zip === 'string' ? Buffer.from(zip, 'base64') : zip;
+            let entries;
+            try { entries = unzip(buf); }
+            catch (e) { return { ok: false, reason: 'zip:' + e.message }; }
+            const files = [];
+            let initText = '';
+            for (const e of entries) {
+                if (e.name.endsWith('.show')) files.push({ name: e.name, buf: e.data });
+                else if (e.name.endsWith('show-init.json')) initText = e.data.toString('utf8');
+            }
+            if (!files.length) {
+                return { ok: false, reason: 'zip 中未找到 .show 文件' };
+            }
+            return this.showlibLoadSet({ dir: dir || 'zip', files, initText });
+        },
         // placement:compute - run the geometry assignment (R1-R5) for a
         // show set against ground vehicles (already C_g positions).
         placementCompute({ showset, vehicles, devThreshold }) {
