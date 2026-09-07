@@ -355,11 +355,11 @@ function buildViewBar() {
          <span class="vsep"></span>
          <span class="fieldctl" title="拖动调节视口旋转(北向)">
            <span class="field-dial" data-viewdial><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
-           <input class="field-deg" data-viewdeg value="0" inputmode="numeric" title="视口旋转角(°)" /><span class="deg-unit">°</span>
+           <input class="field-deg" data-viewdeg value="0" type="number" min="-360" max="360" step="1" title="视口旋转角(°)" /><span class="deg-unit">°</span>
          </span>
          <span class="fieldctl" title="拖动调节舞步绕原点旋转">
            <span class="field-dial" data-dial><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
-           <input class="field-deg" data-fielddeg value="0" inputmode="numeric" title="舞步绕原点旋转角(°)" /><span class="deg-unit">°</span>
+           <input class="field-deg" data-fielddeg value="0" type="number" min="-360" max="360" step="1" title="舞步绕原点旋转角(°)" /><span class="deg-unit">°</span>
          </span>
          <span class="vsep"></span>
          <span class="viewbar-scale" data-scale>-- m</span>`;
@@ -388,13 +388,23 @@ function buildViewBar() {
         if (!input) return;
         const commit = () => {
             const deg = Number(input.value);
-            if (Number.isFinite(deg)) set(deg);
+            if (Number.isFinite(deg)) {
+                // clamp to a sane range so odd input cannot spin the view
+                // off into a confusing rotation or throw off the projection.
+                const d = ((deg % 360) + 360) % 360;
+                set(d);
+                input.value = `${Math.round(d)}`;
+            } else {
+                input.value = '0';
+                set(0);
+            }
             input.blur();
         };
         input.addEventListener('change', commit);
         input.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') { e.preventDefault(); commit(); }
         });
+        input.addEventListener('blur', commit);
     };
     const refreshDials = () => {
         if (viewdegInput) viewdegInput.value = `${Math.round(plane2d.viewRot())}`;

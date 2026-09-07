@@ -150,8 +150,10 @@ export async function open() {
             const base64 = btoa(String.fromCharCode(...new Uint8Array(ab)));
             return ipc.showlibLoadZip({ dir: f.name, zip: base64 });
         }).then((r) => {
-            if (r && r.ok) toast.show(`舞步集已加载：${(r.showset && r.showset.name) || ''}`);
-            else toast.show((r && r.reason) || '舞步集加载失败');
+            if (r && r.ok) {
+                toast.show(`舞步集已加载：${(r.showset && r.showset.name) || ''}`);
+                renderShowlibs();   // 立即把新记录加入历史列表
+            } else toast.show((r && r.reason) || '舞步集加载失败');
         }).catch(() => toast.show('读取 zip 失败'));
     };
     const loadBtn = host.querySelector('#b-showzip-load');
