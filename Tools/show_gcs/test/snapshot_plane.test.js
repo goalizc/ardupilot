@@ -18,16 +18,22 @@ test('snapshot attaches plane x/y/heading with an origin', () => {
     assert.strictEqual(v.heading, 90);
 });
 
-test('no origin or no gps leaves the plane fields out', () => {
+test('no origin falls back to the min-GPS corner (auto origin)', () => {
     const fm = new FleetManager();
     fm.addVehicle(1, 's1');
-    fm.onTelemetry(1, { lat: 0, lon: 0 }, 1000);
-    const noOrigin = snapshot(fm, null).vehicles[0];
-    assert.strictEqual(noOrigin.x, undefined);
-    const noGps = snapshot(fm, ORIGIN).vehicles[0];   // lat/lon 0 valid? use none
-    assert.ok(noGps.x !== undefined);                 // origin + 0/0 -> (0,0)
-    const fm2 = new FleetManager();
-    fm2.addVehicle(1, 's1');
-    fm2.onTelemetry(1, { battVolt: 4.0 }, 1000);
-    assert.strictEqual(snapshot(fm2, ORIGIN).vehicles[0].x, undefined);
+    fm.addVehicle(2, 's2');
+    fm.onTelemetry(1, { lat: 10, lon: 20 }, 1000);
+    fm.onTelemetry(2, { lat: 8, lon: 15 }, 1000);   // min lat/lng = 8,15
+    const v = snapshot(fm, null).vehicles[0];
+    // auto origin = (8,15) -> s1 (10,20) is north+east of it
+    assert.ok(typeof v.x === 'number' && typeof v.y === 'number',
+        'auto origin yields x/y: ' + JSON.stringify({x:v.x,y:v.y}));
+});
+
+test('no gps still leaves the plane fields out', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 's1');
+    fm.onTelemetry(1, { battVolt: 4.0 }, 1000);
+    assert.strictEqual(snapshot(fm, ORIGIN).vehicles[0].x, undefined);
+    assert.strictEqual(snapshot(fm, null).vehicles[0].x, undefined);
 });

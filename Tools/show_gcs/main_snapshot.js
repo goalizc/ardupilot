@@ -6,8 +6,29 @@
 // x/y and heading for the 二维 view.
 const { gpsToPlane, planeHeading } = require('./fleet/geo.js');
 
+// autoOrigin - derive a default show origin from the fleet's GPS: the
+// minimum latitude/longitude of all vehicles that report a position, so
+// the 2D view still shows vehicle positions (relative to that south-west
+// corner) before an explicit show origin is configured.
+function autoOrigin(fleet) {
+    let lat = Infinity, lng = Infinity, seen = false;
+    for (const v of fleet.vehicles().values()) {
+        const t = v.telemetry || {};
+        if (typeof t.lat === 'number' && typeof t.lon === 'number') {
+            lat = Math.min(lat, t.lat);
+            lng = Math.min(lng, t.lon);
+            seen = true;
+        }
+    }
+    return seen ? { lat, lng, orientation: 0 } : null;
+}
+
 function snapshot(fleet, origin) {
     const vehicles = [];
+    // Use the configured origin, else fall back to the fleet's min-GPS
+    // corner so positions are always available for the 2D view.
+    const useOrigin = (origin && typeof origin.lat === 'number'
+        && typeof origin.lng === 'number') ? origin : autoOrigin(fleet);
     for (const v of fleet.vehicles().values()) {
         const item = {
             sysid: v.sysid,
@@ -20,11 +41,9 @@ function snapshot(fleet, origin) {
             durationMs: v.status ? v.status.durationMs : 0,
         };
         const t = v.telemetry || {};
-        const hasOrigin = !!(origin && typeof origin.lat === 'number'
-            && typeof origin.lng === 'number');
-        if (hasOrigin && typeof t.lat === 'number'
+        if (useOrigin && typeof t.lat === 'number'
             && typeof t.lon === 'number') {
-            const p = gpsToPlane(t.lat, t.lon, origin);
+            const p = gpsToPlane(t.lat, t.lon, useOrigin);
             item.x = p.x;
             item.y = p.y;
             const yaw = typeof t.yawDeg === 'number' ? t.yawDeg
@@ -50,4 +69,4 @@ function vehicleDetail(v) {
     };
 }
 
-module.exports = { snapshot, vehicleDetail };
+module.exports = { snapshot, vehicleDetail, autoOrigin };
