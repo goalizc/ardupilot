@@ -459,6 +459,10 @@ function buildViewBar() {
 
 // ---- global shortcuts -------------------------------------------- //
 document.addEventListener('keydown', (e) => {
+    // ignore keystrokes typed into form fields (angle boxes, search box,
+    // etc.) — they must not trigger the view/group shortcuts below.
+    const t = e.target;
+    if (t && /^(input|textarea|select)$/i.test(t.tagName)) return;
     if (e.key === '/') { e.preventDefault(); filterbar.focusQuery(); return; }
     if (e.key === 'Escape') {
         if (modal.isOpen()) modal.closeTop();
