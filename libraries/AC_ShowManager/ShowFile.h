@@ -57,9 +57,9 @@ namespace ShowFile {
     // a single trajectory keyframe (position event payload)
     struct Keyframe {
         uint32_t t_ms;          // time since show start
-        int32_t pos_x_mm;       // show coordinates, NED (down positive)
-        int32_t pos_y_mm;
-        int32_t pos_z_mm;
+        int32_t pos_x_mm;       // show coords: x = east (东), metres*1000
+        int32_t pos_y_mm;       // show coords: y = north (北), metres*1000
+        int32_t pos_z_mm;       // show coords: z = up (上正), metres*1000
         int16_t vel_x_mms;
         int16_t vel_y_mms;
         int16_t vel_z_mms;

@@ -560,18 +560,22 @@ bool AC_ShowManager::show_to_global_location(const ShowFile::Keyframe &kf, Locat
         return false;
     }
     float north_m, east_m;
-    rotate_show_NE_mm(orientation_deg_effective(), kf.pos_x_mm, kf.pos_y_mm, north_m, east_m);
+    show_xy_to_north_east(orientation_deg_effective(), kf.pos_x_mm, kf.pos_y_mm,
+                          north_m, east_m);
 
     loc.zero();
     loc.lat = _origin_lat;
     loc.lng = _origin_lng;
-    const float alt_m = kf.pos_z_mm * 0.001f;   // show altitude is down positive
+    // 新约定: show pos_z 上正(正=高于基准面)。高度基线处理: AMSL 模式用
+    // origin AMSL; AGL 模式用 +rel_h(上正, 直接在 home 上方)。z 基准取值由
+    // GCS 决定(见 spec §6), 本轮固件仅按"上正"处理, 不新增 z 基准参数。
+    const float alt_m = kf.pos_z_mm * 0.001f;   // show alt: up-positive
     if (_origin_amsl_mm > 0) {
         // AMSL mode: show altitude above the configured origin AMSL
         loc.set_alt_m(alt_m + _origin_amsl_mm * 0.001f, Location::AltFrame::ABSOLUTE);
     } else {
-        // AGL mode: show altitude above home
-        loc.set_alt_m(-alt_m, Location::AltFrame::ABOVE_HOME);
+        // AGL mode: show altitude above home (z 上正, 直接用正高度)
+        loc.set_alt_m(alt_m, Location::AltFrame::ABOVE_HOME);
     }
     loc.offset(north_m, east_m);
     return true;
