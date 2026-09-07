@@ -338,3 +338,14 @@ test('project at field=0 keeps east to the right (no regress)', async () => {
     assert.ok(Math.abs(p.x - 500) < 0.01 && Math.abs(p.y - 300) < 0.01,
         JSON.stringify(p));
 });
+
+// compassNeedle - 罗盘北针屏幕方向(随视口旋转 phi)。
+test('compassNeedle points north at phi=0 and turns with the view', async () => {
+    const { compassNeedle } = await load();
+    const n0 = compassNeedle(0);
+    assert.ok(Math.abs(n0.x) < 1e-9, 'n0.x=' + n0.x);
+    assert.ok(Math.abs(n0.y + 1) < 1e-9, 'n0.y=' + n0.y);   // 北在屏幕上(上)
+    const n90 = compassNeedle(90);
+    assert.ok(Math.abs(n90.x - 1) < 1e-9, 'n90.x=' + n90.x); // 视口转90°北在右
+    assert.ok(Math.abs(n90.y) < 1e-9, 'n90.y=' + n90.y);
+});

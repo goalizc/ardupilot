@@ -511,30 +511,47 @@ export function draw(ctx, live) {
     return list.length;
 }
 
+// compassNeedle - 罗盘北针的屏幕方向单位向量(随视口旋转 phi)。
+export function compassNeedle(phi) {
+    return headingDir(0, phi);   // headingDir(0,phi): world-north 经 view 旋转的屏幕方向
+}
+
 // drawCompass - a small fixed compass rose in a corner.  The needle
-// always points true north on screen: at phi=0 north is up, and rotating
-// the view by phi turns the needle by the same amount (headingDir(0, phi)
-// gives the screen direction of world north).  A faint ring and "N" label
-// make it read as a fixed bearing indicator, not tied to the origin.
+// always points world north on screen: at phi=0 north is up, and rotating
+// the view by phi turns the needle the same way.  A refined dial: a
+// double ring, a cardinal dot for south, and an "N" needle (accent) so it
+// reads as a bearing indicator rather than a plain circle.
 function drawCompass(ctx, x, y, phi) {
-    const nd = headingDir(0, phi);          // screen dir of world north
-    const r = 16;
-    // outer ring
+    const nd = compassNeedle(phi);          // screen dir of world north
+    const r = 17;
+    // outer ring + thin inner ring (a bezel look)
     ctx.strokeStyle = color('line-strong');
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.stroke();
-    // north needle
+    ctx.strokeStyle = color('line');
+    ctx.lineWidth = 0.8;
+    ctx.beginPath();
+    ctx.arc(x, y, r - 4, 0, Math.PI * 2);
+    ctx.stroke();
+    // cardinal tick marks (N/E/S/W) around the ring
+    ctx.fillStyle = color('text-faint');
+    ctx.font = `9px ${mono()}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tick = (deg, ch) => {
+        const a = headingDir(deg, phi);   // cardinal deg -> screen, rotated
+        const tx = x + a.x * (r + 6);
+        const ty = y + a.y * (r + 6);
+        ctx.fillText(ch, tx, ty);
+    };
+    tick(0, 'N'); tick(90, 'E'); tick(180, 'S'); tick(270, 'W');
+    ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
+    // north needle (accent arrow) pointing along nd
     const tip = { x: x + nd.x * (r - 2), y: y + nd.y * (r - 2) };
     const base = { x: x - nd.x * (r - 2), y: y - nd.y * (r - 2) };
     drawArrow(ctx, base.x, base.y, tip.x, tip.y, color('accent'));
-    // "N" label beyond the ring on the north side
-    const lx = x + nd.x * (r + 7);
-    const ly = y + nd.y * (r + 7);
-    ctx.fillStyle = color('text-dim');
-    ctx.font = `11px ${mono()}`;
-    ctx.fillText('N', lx, ly + 4);
 }
 
 function drawArrow(ctx, x0, y0, x1, y1, fill) {
