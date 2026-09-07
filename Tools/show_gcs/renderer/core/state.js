@@ -11,6 +11,7 @@ export const state = {
     view: 'points',          // 'points' | 'timeline' (viewMode registry)
     groups: null,            // {n: {name, sysids}} loaded on settings open
     showPlacementLayer: null,  // {on, plan} placement overlay for the 2D view
+    showlib: null,           // current show set {name, files:[{designed:{x,y}}]}
 };
 
 const listeners = new Set();
@@ -75,6 +76,11 @@ export const actions = {
     // positions, vehicle positions and their match lines).
     setShowPlacementLayer(layer) {
         state.showPlacementLayer = layer || null;
+        changed();
+    },
+    // current show set (its files' designed positions are drawn on the 2D)
+    setShowlib(lib) {
+        state.showlib = lib || null;
         changed();
     },
 };

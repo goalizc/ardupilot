@@ -346,6 +346,37 @@ function drawPlacementLayer(ctx, w, h) {
     ctx.globalAlpha = 1;
 }
 
+// drawDanceDesignPositions - show-library design positions (each show
+// file's designed x/y from show-init.json, C_g x=东/y=北) drawn alongside
+// the fleet, so the operator sees the intended dance layout over the real
+// vehicle positions.  Loaded show sets only.
+function drawDanceDesignPositions(ctx, w, h) {
+    const lib = state.showlib;
+    if (!lib || !lib.files || !lib.files.length) return;
+    ctx.globalAlpha = 1;
+    const col = color('accent');
+    ctx.lineWidth = 1.2;
+    for (const f of lib.files) {
+        const dp = (f.designed && f.designed.x !== undefined) ? f.designed : null;
+        if (!dp) continue;
+        const p = project(w, h, dp.y, dp.x);   // C_g (east,north) -> project(north,east)
+        if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) continue;
+        // hollow diamond marker for a dance design position
+        ctx.strokeStyle = col;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y - 7);
+        ctx.lineTo(p.x + 7, p.y);
+        ctx.lineTo(p.x, p.y + 7);
+        ctx.lineTo(p.x - 7, p.y);
+        ctx.closePath();
+        ctx.stroke();
+        // file name label (小字)
+        ctx.fillStyle = color('text-dim');
+        ctx.font = `10px ${mono()}`;
+        ctx.fillText(String(f.name || ''), p.x + 9, p.y + 4);
+    }
+}
+
 // --- draw --------------------------------------------------------- //
 export function draw(ctx, live) {
     const cvEl = cv();
@@ -426,6 +457,9 @@ export function draw(ctx, live) {
     // placement layer: designed positions, vehicle positions and match
     // lines, drawn under the vehicles.  Toggled via the toolbar.
     drawPlacementLayer(ctx, w, h);
+
+    // dance design positions (show-init.json x/y) drawn with the fleet.
+    drawDanceDesignPositions(ctx, w, h);
 
     // vehicles: dart symbol (nose = heading) + status dot + sysid
     for (const v of list) {

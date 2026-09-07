@@ -272,6 +272,16 @@ canvas.addEventListener('contextmenu', (e) => {
 // canvas point.  The renderer unprojects the point to show-frame metres,
 // and the server converts that to a lat/lng via the current origin (the
 // geo conversion lives server side; the renderer cannot import fleet/).
+// loadShowlibToState - load the most recent show set into state so the
+// 2D view draws the dance design positions (show-init.json x/y).
+function loadShowlibToState() {
+    ipc.showlibList().then((r) => {
+        const libs = (r && r.showlibs) || [];
+        const last = libs[libs.length - 1];
+        if (last) actions.setShowlib(last);
+    }).catch(() => {});
+}
+
 // togglePlacementLayer - compute a placement plan from the last loaded
 // showset + current vehicle C_g positions, then flip the overlay.  If the
 // layer is off it is turned on (and the plan cached); if on it is hidden.
@@ -457,6 +467,7 @@ theme.applyTheme(theme.resolveThemeName(null));   // index default in HTML
 ipc.settingsGet().then((display) => {
     theme.applyTheme(theme.resolveThemeName(display));
 }).catch(() => {});
+loadShowlibToState();          // draw dance design positions on the 2D view
 void registeredViews;                              // registry count hook
 filterbar.init();
 events.init();
