@@ -546,13 +546,13 @@ export function draw(ctx, live) {
             ctx.arc(tailX, tailY, 3, 0, Math.PI * 2);
             ctx.fill();
         }
-        // sysid directly below the icon (the dart fill colour already
-        // encodes status, so there is no separate status dot).
+        // name to the right of the icon, like the dance design positions.
         ctx.fillStyle = color('text-dim');
         ctx.font = `11px ${mono()}`;
         const label = `sys${v.sysid}`;
-        const lw = ctx.measureText(label).width;
-        ctx.fillText(label, p.x - lw / 2, p.y + size + 14);
+        ctx.textAlign = 'left';
+        ctx.fillText(label, p.x + size + 6, p.y + 4);
+        ctx.textAlign = 'left';
     }
 
     // status text / empty states
