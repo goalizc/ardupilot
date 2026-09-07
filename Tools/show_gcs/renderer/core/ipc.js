@@ -31,6 +31,7 @@ function electronTransport() {
         showlibList: () => gcs().showlibList(),
         showlibLoadSet: (args) => gcs().showlibLoadSet(args),
         showlibLoadZip: (args) => gcs().showlibLoadZip(args),
+        showlibRemove: (args) => gcs().showlibRemove(args),
         placementCompute: (args) => gcs().placementCompute(args),
         placementLayerSet: (args) => gcs().placementLayerSet(args),
         showlibUpload: (args) => gcs().showlibUpload(args),
@@ -93,6 +94,7 @@ function httpTransport() {
         showlibList: () => call('showlib:list', []),
         showlibLoadSet: (args) => call('showlib:loadSet', [args]),
         showlibLoadZip: (args) => call('showlib:loadZip', [args]),
+        showlibRemove: (args) => call('showlib:remove', [args]),
         placementCompute: (args) => call('placement:compute', [args]),
         placementLayerSet: (args) => call('plane:placementLayerSet', [args]),
         showlibUpload: (args) => call('showlib:upload', [args]),
@@ -139,6 +141,9 @@ export async function showlibLoadSet(args) {
 }
 export async function showlibLoadZip(args) {
     return transport.showlibLoadZip(args);
+}
+export async function showlibRemove(args) {
+    return transport.showlibRemove(args);
 }
 export async function placementCompute(args) {
     return transport.placementCompute(args);

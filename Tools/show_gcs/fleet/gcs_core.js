@@ -310,6 +310,16 @@ function actions(inst) {
             }
             return this.showlibLoadSet({ dir: dir || 'zip', files, initText });
         },
+        // showlib:remove - drop a persisted show set by its dir.
+        showlibRemove({ dir }) {
+            const { load, save } = require('../settings.js');
+            const cfg = load();
+            const before = (cfg.showlibs || []).length;
+            cfg.showlibs = (cfg.showlibs || []).filter((s) => s.dir !== dir);
+            const ok = save(cfg);
+            return { ok, removed: before !== cfg.showlibs.length,
+                     showlibs: cfg.showlibs };
+        },
         // placement:compute - run the geometry assignment (R1-R5) for a
         // show set against ground vehicles (already C_g positions).
         placementCompute({ showset, vehicles, devThreshold }) {

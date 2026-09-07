@@ -6,7 +6,7 @@ import * as ipc from '../core/ipc.js';
 import * as modal from '../components/modal.js';
 import * as themeMenu from '../widgets/theme_menu.js';
 import * as theme from '../core/theme.js';
-import { actions } from '../core/state.js';
+import { actions, state } from '../core/state.js';
 import * as filterbar from '../widgets/filterbar.js';
 import * as toast from '../widgets/toast.js';
 import { openPop } from '../components/popover.js';
@@ -208,23 +208,38 @@ export async function open() {
         }
         showlibList.classList.remove('empty');
         for (const s of libs.slice().reverse()) {
-            const row = document.createElement('button');
-            row.type = 'button';
+            const row = document.createElement('div');
             row.className = 'showlib-item';
             row.title = s.dir;
             const name = document.createElement('span');
             name.className = 'showlib-name';
-            name.textContent = s.name || s.dir || '舞步集';
+            name.textContent = s.dir || s.name || '舞步集';   // 完整路径
             const meta = document.createElement('span');
             meta.className = 'showlib-meta';
             meta.textContent = `${(s.files || []).length} 文件`;
+            const rm = document.createElement('button');
+            rm.type = 'button';
+            rm.className = 'showlib-rm';
+            rm.title = '移除该舞步集';
+            rm.textContent = '×';
+            rm.addEventListener('click', (e) => {
+                e.stopPropagation();   // 不触发选中
+                ipc.showlibRemove({ dir: s.dir }).then(() => {
+                    toast.show('已移除舞步集');
+                    renderShowlibs();
+                    if (state.showlib && state.showlib.dir === s.dir) {
+                        actions.setShowlib(null);
+                    }
+                }).catch(() => {});
+            });
             row.appendChild(name);
             row.appendChild(meta);
+            row.appendChild(rm);
             row.addEventListener('click', () => {
                 actions.setShowlib(s);   // 选用该舞步集 -> 二维视图显示位点
                 showlibList.querySelectorAll('.showlib-item')
                     .forEach((x) => x.classList.toggle('active', x === row));
-                toast.show(`已选用舞步集：${s.name || ''}`);
+                toast.show('已选用舞步集');
             });
             showlibList.appendChild(row);
         }
