@@ -8,8 +8,7 @@ import { alertColor } from './points.js';
 
 // --- viewport state ----------------------------------------------- //
 const view = { s: 1, phi: 0, panx: 0, pany: 0 };   // scale, rot deg, pan px
-let showMode = 'design';       // 'design' | 'field' (场地 preview)
-let fieldOrientation = 0;      // deg, CW rotation of the design frame in 场地
+let fieldOrientation = 0;      // deg, CW rotation of the design (dance) frame
 
 export function resetView() {
     view.s = 1; view.phi = 0; view.panx = 0; view.pany = 0;
@@ -17,9 +16,7 @@ export function resetView() {
 }
 export function alignShow() { view.phi = 0; renderSoon(); }
 
-// show-mode accessors for the 二维 toolbar
-export function getShowMode() { return showMode; }
-export function setShowMode(mode) { showMode = mode; renderSoon(); }
+// dance-rotation accessors for the 二维 toolbar
 export function getFieldOrientation() { return fieldOrientation; }
 export function setFieldOrientation(deg) {
     fieldOrientation = ((deg % 360) + 360) % 360;
@@ -164,7 +161,7 @@ function project(w, h, wx, wy) {
     // field orientation (CW, north->east), matching the firmware
     // rotate_show_NE_mm: north' = N·cos − E·sin ; east' = N·sin + E·cos.
     let N = wx, E = wy;                 // wx=north, wy=east
-    if (showMode === 'field' && fieldOrientation) {
+    if (fieldOrientation) {
         const fr = fieldOrientation * Math.PI / 180;
         const n2 = N * Math.cos(fr) - E * Math.sin(fr);
         const e2 = N * Math.sin(fr) + E * Math.cos(fr);
@@ -185,7 +182,7 @@ function unproject(w, h, px, py) {
     const n = ix * Math.sin(r) - iy * Math.cos(r);
     const e = ix * Math.cos(r) + iy * Math.sin(r);
     // invert the field rotation (CW): N' = N·cos + E·sin ; E' = −N·sin + E·cos
-    if (showMode === 'field' && fieldOrientation) {
+    if (fieldOrientation) {
         const fr = fieldOrientation * Math.PI / 180;
         return {
             x: n * Math.cos(fr) + e * Math.sin(fr),

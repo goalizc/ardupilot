@@ -285,13 +285,12 @@ test('fieldRotate 0 is identity and 360 returns to start', async () => {
         JSON.stringify(full));
 });
 
-// 场地 mode rotates the world about the origin by the field orientation.
-test('project in 场地 mode rotates north toward east at +90', async () => {
-    const { projectToScreen, setShowMode, setFieldOrientation } = await load();
-    setShowMode('field');
+// 舞步绕原点旋转(fieldOrientation)始终生效(合并双体系后), 不再需要 setShowMode.
+test('project applies dance rotation north toward east at +90', async () => {
+    const { projectToScreen, setFieldOrientation } = await load();
     setFieldOrientation(90);
     try {
-        // point 100m north (north=100, east=0) -> field-rotated to east -> right
+        // point 100m north (north=100, east=0) -> dance 90° -> east -> right
         const p = projectToScreen(800, 600, 100, 0);
         assert.ok(Math.abs(p.x - 500) < 0.01 && Math.abs(p.y - 300) < 0.01,
             JSON.stringify(p));
@@ -300,20 +299,42 @@ test('project in 场地 mode rotates north toward east at +90', async () => {
         assert.ok(Math.abs(e.y - 400) < 0.01 && Math.abs(e.x - 400) < 0.01,
             JSON.stringify(e));
     } finally {
-        setShowMode('design');
         setFieldOrientation(0);
     }
 });
 
-test('unproject inverts the 场地 rotation', async () => {
-    const { projectToScreen, unprojectFromScreen, setShowMode, setFieldOrientation } = await load();
-    setShowMode('field'); setFieldOrientation(45);
+test('unproject inverts the dance rotation', async () => {
+    const { projectToScreen, unprojectFromScreen, setFieldOrientation } = await load();
+    setFieldOrientation(45);
     try {
         const p = projectToScreen(800, 600, 12.3, -45.6);
         const back = unprojectFromScreen(800, 600, p.x, p.y);
         assert.ok(Math.abs(back.x - 12.3) < 0.01, JSON.stringify(back));
         assert.ok(Math.abs(back.y + 45.6) < 0.01, JSON.stringify(back));
     } finally {
-        setShowMode('design'); setFieldOrientation(0);
+        setFieldOrientation(0);
     }
+});
+
+// 合并双体系后: fieldOrientation(舞步绕原点旋转) 始终生效(无需 setShowMode)。
+test('project applies dance-rotation without setShowMode (merged)', async () => {
+    const { projectToScreen, setFieldOrientation, _view } = await load();
+    const v = _view(); v.phi = 0; v.s = 1; v.panx = 0; v.pany = 0;
+    setFieldOrientation(90);
+    try {
+        // 设计正东100 (wx=north=0, wy=east=100); dance 90° 顺时针 -> 屏幕(400,400)
+        const p = projectToScreen(800, 600, 0, 100);
+        assert.ok(Math.abs(p.x - 400) < 0.01 && Math.abs(p.y - 400) < 0.01,
+            JSON.stringify(p));
+    } finally {
+        setFieldOrientation(0);
+    }
+});
+
+test('project at field=0 keeps east to the right (no regress)', async () => {
+    const { projectToScreen, _view } = await load();
+    const v = _view(); v.phi = 0; v.s = 1; v.panx = 0; v.pany = 0;
+    const p = projectToScreen(800, 600, 0, 100);
+    assert.ok(Math.abs(p.x - 500) < 0.01 && Math.abs(p.y - 300) < 0.01,
+        JSON.stringify(p));
 });
