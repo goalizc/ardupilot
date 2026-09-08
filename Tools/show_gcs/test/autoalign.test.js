@@ -62,3 +62,33 @@ test('fitProcrustes recovers a known rotation and translation', () => {
     assert.ok(Math.abs(t[0] - tx) < 1e-6, 'tx ' + t[0]);
     assert.ok(Math.abs(t[1] - ty) < 1e-6, 'ty ' + t[1]);
 });
+
+test('align recovers a known origin and rotation', () => {
+    const { align } = require('../fleet/autoalign.js');
+    const M_PER_DEG = 111320.0, DEG = Math.PI / 180;
+    const ref = { lat: -35.363261, lng: 149.165230 };
+    const th = 40 * Math.PI / 180, ct = Math.cos(th), st = Math.sin(th);
+    const tx = 50, ty = -30;
+    const designed = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 0, y: 15 }, { x: 20, y: 15 }];
+    const fake = designed.map(({ x, y }) => ({
+        x: ct * x - st * y + tx, y: st * x + ct * y + ty,
+    }));
+    const positions = fake.map(({ x: e, y: n }) => ({
+        lat: ref.lat + n / M_PER_DEG,
+        lng: ref.lng + e / (M_PER_DEG * Math.cos(ref.lat * DEG)),
+    }));
+    const res = align({ positions, designed });
+    assert.ok(res.ok, JSON.stringify(res));
+    assert.ok(Math.abs(res.rotationDeg - 40) < 0.5, 'rot ' + res.rotationDeg);
+    assert.ok(res.totalDev < 1.0, 'totalDev ' + res.totalDev);
+    assert.strictEqual(res.matched.length, designed.length, 'all matched');
+    for (const m of res.matched) {
+        assert.ok(m.fileIndex >= 0 && m.sysidIndex >= 0 && m.dev < 1.0, JSON.stringify(m));
+    }
+});
+
+test('align returns ok:false when there is nothing to align', () => {
+    const { align } = require('../fleet/autoalign.js');
+    assert.strictEqual(align({ positions: [], designed: [] }).ok, false);
+    assert.strictEqual(align({ positions: [{ lat: 0, lng: 0 }], designed: [] }).ok, false);
+});
