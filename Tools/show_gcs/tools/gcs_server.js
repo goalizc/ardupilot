@@ -74,6 +74,7 @@ function buildActionMap(A) {
         'showlib:loadZip': (a) => A.showlibLoadZip(a[0]),
         'showlib:remove': (a) => A.showlibRemove(a[0]),
         'placement:compute': (a) => A.placementCompute(a[0]),
+        'auto:align': (a) => A.autoAlign(a[0]),
         'plane:placementLayerSet': (a) => A.placementLayerSet(a[0]),
         'showlib:upload': (a) => A.showlibUpload(a[0]),
     };

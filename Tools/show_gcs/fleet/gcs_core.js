@@ -329,6 +329,21 @@ function actions(inst) {
                      plan: assign(files, vehicles || [],
                          { devThreshold: devThreshold || 1.0 }) };
         },
+        // auto:align - compute the optimal show origin + dance rotation that
+        // maps the show's designed template onto the given vehicles.
+        autoAlign({ positions, showset }) {
+            const { align } = require('./autoalign.js');
+            const files = (showset && showset.files) || [];
+            const designed = files
+                .map((f) => (f.designed && typeof f.designed.x === 'number'
+                    ? { x: f.designed.x, y: f.designed.y } : null))
+                .filter(Boolean);
+            if (!designed.length) return { ok: false, reason: '舞步集无 designed 位点' };
+            if (!positions || !positions.length) {
+                return { ok: false, reason: '无有效机位' };
+            }
+            return align({ positions, designed });
+        },
         // plane:placementLayerSet - toggle/hold the placement layer the
         // renderer draws over the 2D view.
         placementLayerSet({ on, plan }) {
