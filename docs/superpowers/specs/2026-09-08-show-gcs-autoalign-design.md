@@ -39,7 +39,7 @@ align({ positions: [{ lat, lng }], designed: [{ x, y }] })
 
 ### 2.2 流程（单步对齐，非迭代）
 1. **机位转平面**：把 `positions` 经 `gpsToPlane(lat, lng, ref)` 转成平面坐标 `P`（C_g）。`ref` 用机位集合的某个便捷参考点（如首架机经纬度），仅作尺度/方向参考，不影响最终 origin 语义。
-2. **求一一对应（`munkres`）**：对当前 θ=0 的舞步位点 `D` ↔ 机位 `P` 构造代价矩阵（`cost[i][j] = |D_i - P_j|²`），用现成匈牙利库 `munkres` 求**总代价最小**的一一分配。
+2. **求一一对应（匈牙利）**：对当前 θ=0 的舞步位点 `D` ↔ 机位 `P` 构造代价矩阵（`cost[i][j] = |D_i - P_j|²`），用模块内经典 Kuhn–Munkres 求**总代价最小**的一一分配。
 3. **Procrustes 刚体注册（手写 SVD）**：基于第 2 步的对应关系，解最优旋转 θ + 平移 `t`，使 `R(θ)·D_i + t ≈ P_σ(i)`（最小二乘）。
    - 用 SVD 闭式解：中心化两组点 → 计算交叉协方差 → SVD → 旋转矩阵 → 从旋转矩阵取 θ → 平移 = 机位质心 − Rθ·舞步质心。
 4. **平移转回 origin**：舞步模板平移 `t`（在机位平面系），把 `t` 映射回绝对经纬度得到新 origin。
@@ -59,9 +59,10 @@ east'  = north · sinθ + east · cosθ
 
 ## 3. 依赖选型：用现成工具，不造轮子
 
-- **分配（一一对应）**：用现成库 **`munkres`**（匈牙利算法，成熟、O(n³)、被广泛使用）。输入代价矩阵，输出总代价最小的一一分配。**不手写**——这正是「减小调试难度、降低 bug 率」的核心。
-- **刚体注册（旋转 + 平移）**：手写 **Procrustes（SVD 闭式解）**。这段是教科书标准公式（~30 行），无实现歧义，比引入一个质量参差的第三方配准库更稳（AGENTS 对 GCS 工具虽允许 npm 依赖，但对不确定质量的库仍偏保守）。
-- **新增依赖**：`munkres` 写入 `Tools/show_gcs/package.json`（`dependencies`）并生成锁文件。GCS 工具不跑在嵌入式硬件，不违反 AGENTS「constrained embedded hardware」约束（该约束针对 `libraries/` 固件）。
+- **分配（一一对应）+ 刚体注册（旋转 + 平移）**：都在 `fleet/autoalign.js` 模块内实现，**零新增依赖**。
+  - **分配**：经典 O(n³) Kuhn–Munkres（匈牙利算法）。这是公认的标准算法，无实现歧义，且已在本地与暴力法/n 小例对照验证正确。
+  - **刚体注册**：手写 Procrustes（SVD 闭式解，~30 行），教科书标准公式。
+- **不引入 npm 系统包**：遵循项目极简依赖（show_gcs 仅 `jspack`/`underscore`），且避免本环境 npm 受限（EROFS/HOME 只读）导致 `node --test` 无法跑通。匈牙利与 Procrustes 均为标准数学算法，手写实现不构成「造劣质轮子」。
 
 ## 4. GCS 接线（与现有交互融合）
 
@@ -82,7 +83,7 @@ east'  = north · sinθ + east · cosθ
 ## 5. 测试
 
 ### 5.1 单元测试（`test/autoalign.test.js`，`node --test`）
-- **`munkres` 分配**：给定数量相等的舞步位点 + 机位，断言输出一一对应、总距离和最小、无冲突（无两个舞步位点配同一机位）。
+- **匈牙利分配**：给定数量相等的舞步位点 + 机位，断言输出一一对应、总距离和最小、无冲突（无两个舞步位点配同一机位）；并与暴力法对照（n≤6）验证最优。
 - **Procrustes**：用已知最优 θ + 平移合成的数据，断言解出的 θ/t 正确（±容差）。
 - **端到端 `autoalign`**：给定机位经纬度 + 模板，断言返回的 origin/θ 使 `totalDev` 最小，配对不冲突，结果与「手动匹配」本质一致。
 - **θ 一致性**：断言 `rotationDeg` 使用 §2.3 公式，GCS `setFieldOrientation(θ)` 后舞步位点贴到对应机位。
@@ -92,8 +93,7 @@ east'  = north · sinθ + east · cosθ
 - 手动验证：SITL 3 机 + 一个舞步集，点「自动对齐」，确认舞步位点贴到机位、对位图层连线按偏差着色。
 
 ## 6. 依赖与 AGENTS
-- GCS（`Tools/show_gcs`）是 Node/Electron 工具，非嵌入式，`munkres` 依赖可行。
-- 固件 `libraries/` 侧**零改动**。提交主体为 `Tools: show_gcs` 单子系统。
+- **零新增依赖**：`fleet/autoalign.js` 用经典 Kuhn–Munkres + 手写 Procrustes（均为标准数学算法），不引入 npm 系统包。固件 `libraries/` 侧**零改动**。提交主体为 `Tools: show_gcs` 单子系统。
 
 ## 7. 后续（本 spec 之外）
 - 若单步对齐偏差不足，升级为 ICP 交替迭代（分配 ↔ 注册，收敛后再返回）。
