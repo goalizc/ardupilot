@@ -46,4 +46,29 @@ function hungarian(cost) {
     return res;
 }
 
-module.exports = { hungarian };
+
+// fitProcrustes - least-squares rigid fit of pa onto pb (2D).  Minimises
+// sum |R a_i + t - b_i|^2.  Closed form via atan2(cross, dot) after centering.
+function fitProcrustes(pa, pb) {
+    const n = pa.length;
+    const ma = [0, 0], mb = [0, 0];
+    for (let i = 0; i < n; i++) {
+        ma[0] += pa[i][0]; ma[1] += pa[i][1];
+        mb[0] += pb[i][0]; mb[1] += pb[i][1];
+    }
+    ma[0] /= n; ma[1] /= n; mb[0] /= n; mb[1] /= n;
+    let dot = 0, cross = 0;
+    for (let i = 0; i < n; i++) {
+        const x = pa[i][0] - ma[0], y = pa[i][1] - ma[1];
+        const X = pb[i][0] - mb[0], Y = pb[i][1] - mb[1];
+        dot += x * X + y * Y;
+        cross += x * Y - y * X;
+    }
+    const theta = Math.atan2(cross, dot);
+    const ct = Math.cos(theta), st = Math.sin(theta);
+    const t = [ mb[0] - (ct * ma[0] - st * ma[1]),
+                mb[1] - (st * ma[0] + ct * ma[1]) ];
+    return { theta, t };
+}
+
+module.exports = { hungarian, fitProcrustes };

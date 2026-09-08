@@ -49,3 +49,16 @@ test('hungarian handles a single element', () => {
     const res = hungarian([[7]]);
     assert.deepStrictEqual(res, [0]);
 });
+
+test('fitProcrustes recovers a known rotation and translation', () => {
+    const { fitProcrustes } = require('../fleet/autoalign.js');
+    const th = 30 * Math.PI / 180, ct = Math.cos(th), st = Math.sin(th);
+    const tx = 3, ty = -2;
+    const base = [[1, 0], [2, 1], [0, 2], [-1, 1], [3, -1]];
+    const pa = base;
+    const pb = base.map(([x, y]) => [ct * x - st * y + tx, st * x + ct * y + ty]);
+    const { theta, t } = fitProcrustes(pa, pb);
+    assert.ok(Math.abs(theta - th) < 1e-9, 'theta ' + theta);
+    assert.ok(Math.abs(t[0] - tx) < 1e-6, 'tx ' + t[0]);
+    assert.ok(Math.abs(t[1] - ty) < 1e-6, 'ty ' + t[1]);
+});
