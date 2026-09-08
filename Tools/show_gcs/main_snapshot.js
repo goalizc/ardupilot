@@ -46,6 +46,8 @@ function snapshot(fleet, origin) {
             const p = gpsToPlane(t.lat, t.lon, useOrigin);
             item.x = p.x;
             item.y = p.y;
+            item.lat = t.lat;      // absolute position, for the auto-align tool
+            item.lng = t.lon;
             const yaw = typeof t.yawDeg === 'number' ? t.yawDeg
                 : (typeof t.cog === 'number' ? t.cog : null);
             if (yaw !== null) {

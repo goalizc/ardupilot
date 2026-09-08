@@ -312,6 +312,30 @@ function togglePlacementLayer() {
         }).catch(() => {});
 }
 
+// autoAlignPlacement - smart placement: fit the show template onto the
+// current vehicle positions (optimal origin + dance rotation), then apply
+// it to the GCS and show the placement layer.
+async function autoAlignPlacement() {
+    const veh = state.vehicles.filter((v) => typeof v.lat === 'number'
+        && typeof v.lng === 'number')
+        .map((v) => ({ lat: v.lat, lng: v.lng }));
+    if (!veh.length) { toast.show('自动对齐需要机位 GPS'); return; }
+    const libRes = await ipc.showlibList();
+    const showlibs = (libRes && libRes.showlibs) || [];
+    const showset = showlibs[showlibs.length - 1];
+    if (!showset) { toast.show('请先加载舞步集'); return; }
+    const r = await ipc.autoAlign({ positions: veh, showset });
+    if (!r || !r.ok) { toast.show((r && r.reason) || '自动对齐失败'); return; }
+    // apply the computed origin + dance rotation to the GCS
+    await ipc.planeOriginSet({ lat: r.origin.lat, lng: r.origin.lng,
+                               orientation: Math.round(r.rotationDeg) });
+    plane2d.setFieldOrientation(r.rotationDeg);
+    toast.show(`自动对齐完成：偏离 ${r.totalDev.toFixed(2)} m，` +
+        `${r.matched.length} 架匹配`);
+    plane2d.togglePlacementLayer(null);   // clear any old layer
+    togglePlacementLayer();
+}
+
 function setOriginAtScreen(px, py) {
     const world = plane2d.screenToWorld(px, py);
     // convert the screen point to a lat/lng (server, via current origin),
@@ -350,7 +374,7 @@ function buildViewBar() {
          <span class="vsep"></span>
          <button data-act="fit" title="框住全部机位与舞步位点">${VIS.fit}</button>
          <button data-act="reset" title="回到原点并复位">${VIS.reset}</button>
-         <button data-act="align" title="对齐舞步朝向">${VIS.align}</button>
+         <button data-act="align" title="自动对齐（贴合机位）">${VIS.align}</button>
          <button data-act="placement" title="显示/隐藏 舞步对位图层">${VIS.map}</button>
          <span class="vsep"></span>
          <span class="fieldctl" title="拖动调节视口旋转(北向)">
@@ -373,7 +397,7 @@ function buildViewBar() {
         const act = btn.dataset.act;
         if (act === 'fit') plane2d.fitView();
         else if (act === 'reset') plane2d.resetView();
-        else if (act === 'align') plane2d.alignShow();
+        else if (act === 'align') autoAlignPlacement();
         else if (act === 'placement') togglePlacementLayer();
     });
     scaleLabelEl = bar.querySelector('[data-scale]');
