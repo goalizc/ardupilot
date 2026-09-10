@@ -464,11 +464,13 @@ test('designToSite off-axis absolute anchor', async () => {
 // match line length).
 function fakeCtx() {
     const arcs = [];
-    return { arcs,
+    const fills = [];
+    return { arcs, fills,
         globalAlpha: 1, lineWidth: 1, strokeStyle: '', fillStyle: '',
         font: '', textAlign: 'left', textBaseline: 'alphabetic',
         beginPath() {}, closePath() {}, moveTo() {}, lineTo() {},
-        stroke() {}, fill() {}, fillRect() {}, strokeRect() {},
+        stroke() {}, fill() {}, strokeRect() {},
+        fillRect(x, y, w, h) { fills.push({ x, y, w, h }); },
         fillText() {},
         arc(x, y, r) { arcs.push({ x, y, r }); } };
 }
@@ -529,4 +531,10 @@ test('drawPlacementLayer shows the legend and an empty-state hint',
             'legend present: ' + JSON.stringify(seen));
         assert.ok(seen.some((t) => t.includes('无可用机位')),
             'empty-state hint present: ' + JSON.stringify(seen));
+        // 全局约束：图例必须落在画布右下角（右上 viewbar、左上罗盘、
+        // 左下比例尺都不许压）。fakeCtx 记录的 fillRect 即图例底板。
+        const box = ctx.fills[0];
+        assert.ok(box, 'legend box drawn: ' + JSON.stringify(ctx.fills));
+        assert.ok(box.x > 800 / 2 && box.y > 600 / 2,
+            'legend in the bottom-right quadrant: ' + JSON.stringify(box));
     });

@@ -285,15 +285,20 @@ function loadShowlibToState() {
 
 // togglePlacementLayer - compute a placement plan from the last loaded
 // showset + current vehicle site positions, then flip the overlay.  The
-// cached plan is only reused while the dance rotation and the show origin
-// it was computed from are unchanged; a stale plan would silently show
-// the wrong match lines.
+// cached plan is only reused while the dance rotation, the show origin and
+// the vehicle positions it was computed from are unchanged; a stale plan
+// would silently show the wrong match lines - and, worse, the wrong
+// deviation colour, since match/overDev membership is decided at compute
+// time from the vehicle positions.
 let _placementLayer = null;
 let _placementKey = null;
 
 function placementKey() {
     const o = state.planeOrigin || {};
-    return `${plane2d.getFieldOrientation()}|${o.lat}|${o.lng}`;
+    const vs = state.vehicles
+        .filter((v) => typeof v.x === 'number')
+        .map((v) => `${v.sysid}:${v.x},${v.y}`).join(';');
+    return `${plane2d.getFieldOrientation()}|${o.lat}|${o.lng}|${vs}`;
 }
 
 function togglePlacementLayer() {
