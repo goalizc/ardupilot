@@ -338,33 +338,32 @@ export function scaleLabel() {
 }
 
 // drawPlacementLayer - overlay the placement plan on the 2D view: each
-// match draws the designed position (hollow marker), the vehicle's actual
-// position, and a match line coloured by deviation.  Designed position is
-// derived from the vehicle position minus the match offset (dx,dy).
-function drawPlacementLayer(ctx, w, h) {
-    const layer = state.showPlacementLayer;
+// match draws the designed (site) position as a hollow marker, the
+// vehicle's actual position, and a match line coloured by deviation.
+// The designed point comes from the plan (siteEast/siteNorth, already
+// rotated into the site frame by the server), so it is FIXED: it does not
+// follow the vehicle when the aircraft moves.
+export function drawPlacementLayer(ctx, w, h, layer) {
     if (!layer || !layer.on || !layer.plan) return;
     const plan = layer.plan;
-    const thr = layer.devThreshold || 1.0;
+    const thr = plan.devThreshold || 1.0;
     const veh = new Map();
     for (const v of state.vehicles) if (typeof v.x === 'number') veh.set(v.sysid, v);
     ctx.globalAlpha = 1;
     ctx.lineWidth = 1.5;
     const colFor = (dev) => (dev > 2 * thr ? 'danger'
         : (dev > thr ? 'warn' : 'ok'));
-    // matched entries: designed<->vehicle line, coloured by deviation.
+    // matched entries: fixed designed point <-> vehicle, coloured by dev
     for (const m of plan.match || []) {
         const v = veh.get(m.sysid);
         if (!v) continue;
-        // designed = vehicle - offset (C_g).  project expects (north, east);
-        // C_g is (east, north), so swap the arguments.
-        const dxg = v.x - m.dx, dyg = v.y - m.dy;
-        const pd = project(w, h, dyg, dxg);   // designed point
-        const pv = project(w, h, v.y, v.x);   // vehicle actual
-        const col = colFor(m.dev);
-        ctx.strokeStyle = color(col);
+        // project takes (north, east); C_g is (east, north).
+        const pd = project(w, h, m.siteNorth, m.siteEast);
+        const pv = project(w, h, v.y, v.x);
+        ctx.strokeStyle = color(colFor(m.dev));
         ctx.globalAlpha = 0.85;
-        ctx.beginPath(); ctx.moveTo(pd.x, pd.y); ctx.lineTo(pv.x, pv.y); ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(pd.x, pd.y); ctx.lineTo(pv.x, pv.y); ctx.stroke();
         ctx.beginPath(); ctx.arc(pd.x, pd.y, 5, 0, Math.PI * 2); ctx.stroke();
     }
     // over-dev vehicles: no match (no designed reference), so just a
@@ -378,6 +377,49 @@ function drawPlacementLayer(ctx, w, h) {
         ctx.beginPath(); ctx.arc(pv.x, pv.y, 9, 0, Math.PI * 2); ctx.stroke();
     }
     ctx.globalAlpha = 1;
+    drawPlacementLegend(ctx, w, h, plan);
+}
+
+// drawPlacementLegend - the layer's legend in the bottom-right corner
+// (the top-right holds the viewbar, the top-left the compass, the
+// bottom-left the scale readout) plus the §5b empty-state hint: with
+// nothing matched the layer must say so instead of silently drawing an
+// empty overlay.
+function drawPlacementLegend(ctx, w, h, plan) {
+    const rows = [['marker', '舞步设计位点'], ['ok', '偏差 ≤ 阈值'],
+                  ['warn', '≤ 2× 阈值'], ['danger', '> 2× 阈值']];
+    const pad = 8, lh = 14, boxW = 128;
+    const boxH = rows.length * lh + pad * 2;
+    const x = w - boxW - 12, y = h - boxH - 12;
+    ctx.globalAlpha = 0.9;
+    ctx.fillStyle = color('bg-panel');
+    ctx.fillRect(x, y, boxW, boxH);
+    ctx.strokeStyle = color('line-strong');
+    ctx.lineWidth = 1;
+    ctx.strokeRect(x, y, boxW, boxH);
+    ctx.globalAlpha = 1;
+    ctx.font = `10px ${mono()}`;
+    ctx.textBaseline = 'middle';
+    rows.forEach(([kind, label], i) => {
+        const cy = y + pad + lh * i + lh / 2;
+        const cx = x + pad + 5;
+        if (kind === 'marker') {
+            ctx.strokeStyle = color('accent');
+            ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.stroke();
+        } else {
+            ctx.strokeStyle = color(kind);
+            ctx.beginPath();
+            ctx.moveTo(cx - 5, cy); ctx.lineTo(cx + 5, cy); ctx.stroke();
+        }
+        ctx.fillStyle = color('text-dim');
+        ctx.fillText(label, cx + 12, cy);
+    });
+    if (!(plan.match || []).length && !(plan.overDev || []).length) {
+        ctx.fillStyle = color('text-faint');
+        ctx.font = `11px ${mono()}`;
+        ctx.textBaseline = 'alphabetic';
+        ctx.fillText('无可用机位可对位', x, y - 8);
+    }
 }
 
 // drawDanceDesignPositions - show-library design positions (each show
@@ -490,7 +532,7 @@ export function draw(ctx, live) {
 
     // placement layer: designed positions, vehicle positions and match
     // lines, drawn under the vehicles.  Toggled via the toolbar.
-    drawPlacementLayer(ctx, w, h);
+    drawPlacementLayer(ctx, w, h, state.showPlacementLayer);
 
     // dance design positions (show-init.json x/y) drawn with the fleet.
     drawDanceDesignPositions(ctx, w, h);

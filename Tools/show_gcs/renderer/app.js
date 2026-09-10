@@ -284,29 +284,40 @@ function loadShowlibToState() {
 }
 
 // togglePlacementLayer - compute a placement plan from the last loaded
-// showset + current vehicle C_g positions, then flip the overlay.  If the
-// layer is off it is turned on (and the plan cached); if on it is hidden.
+// showset + current vehicle site positions, then flip the overlay.  The
+// cached plan is only reused while the dance rotation and the show origin
+// it was computed from are unchanged; a stale plan would silently show
+// the wrong match lines.
 let _placementLayer = null;
+let _placementKey = null;
+
+function placementKey() {
+    const o = state.planeOrigin || {};
+    return `${plane2d.getFieldOrientation()}|${o.lat}|${o.lng}`;
+}
+
 function togglePlacementLayer() {
     const cur = state.showPlacementLayer;
     if (cur && cur.on) { plane2d.togglePlacementLayer(null); return; }
-    if (_placementLayer && _placementLayer.plan) {
+    const key = placementKey();
+    if (_placementLayer && _placementLayer.plan && _placementKey === key) {
         plane2d.togglePlacementLayer(_placementLayer);
         return;
     }
-    // no cached plan: fetch the last showset + vehicle positions and compute
-    Promise.all([ipc.showlibList(), Promise.resolve({ vehicles: state.vehicles.filter((v) => typeof v.x === 'number') })])
-        .then(([libRes]) => {
+    // no usable cached plan: fetch the last showset + vehicle positions
+    ipc.showlibList()
+        .then((libRes) => {
             const showlibs = (libRes && libRes.showlibs) || [];
             const showset = showlibs[showlibs.length - 1];
             if (!showset) { toast.show('请先加载舞步集'); return; }
             const veh = state.vehicles.filter((v) => typeof v.x === 'number')
                 .map((v) => ({ sysid: v.sysid, rx: v.x, ry: v.y }));
-            return ipc.placementCompute({ showset, vehicles: veh, devThreshold: 1.0 });
+            return ipc.placementCompute({ showset, vehicles: veh });
         })
         .then((r) => {
             if (r && r.ok) {
-                _placementLayer = { on: true, plan: r.plan, devThreshold: 1.0 };
+                _placementLayer = { on: true, plan: r.plan };
+                _placementKey = key;
                 plane2d.togglePlacementLayer(_placementLayer);
             } else if (r && r.reason) toast.show(r.reason);
         }).catch(() => {});
@@ -327,12 +338,18 @@ async function autoAlignPlacement() {
     const r = await ipc.autoAlign({ positions: veh, showset });
     if (!r || !r.ok) { toast.show((r && r.reason) || '自动对齐失败'); return; }
     // apply the computed origin + dance rotation to the GCS
-    await ipc.planeOriginSet({ lat: r.origin.lat, lng: r.origin.lng,
-                               orientation: Math.round(r.rotationDeg) });
+    const setRes = await ipc.planeOriginSet({
+        lat: r.origin.lat, lng: r.origin.lng,
+        orientation: Math.round(r.rotationDeg) });
+    // 立刻把服务端返回的 origin 落到本地 state（同快照处理）。否则下一次
+    // 表盘写入会带旧 lat/lng 回写，把刚自动对齐的原点又转回去——快照 5 Hz，
+    // 可能还没到。
+    if (setRes && setRes.planeOrigin) state.planeOrigin = setRes.planeOrigin;
     plane2d.setFieldOrientation(r.rotationDeg);
     toast.show(`自动对齐完成：偏离 ${r.totalDev.toFixed(2)} m，` +
         `${r.matched.length} 架匹配`);
     plane2d.togglePlacementLayer(null);   // clear any old layer
+    _placementLayer = null; _placementKey = null;
     togglePlacementLayer();
 }
 

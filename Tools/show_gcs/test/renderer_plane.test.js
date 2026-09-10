@@ -443,3 +443,86 @@ test('designToSite matches the firmware gtest expectations', async () => {
     assert.ok(Math.abs(c.north + 1) < 1e-9 && Math.abs(c.east) < 1e-9,
         JSON.stringify(c));
 });
+
+// off-axis 绝对值锚点：轴对齐角度之外的情况（θ=45 时 cos/sin 均非 0），
+// 关闭「两边同错且仅在非轴对齐可见」的逃逸类。
+test('designToSite off-axis absolute anchor', async () => {
+    const { designToSite } = require('../fleet/geo.js');
+    // 设计正东 1 m、θ=45°顺时针 -> 场地 north = -sin45, east = +cos45
+    const s = designToSite(1, 0, 45);
+    assert.ok(Math.abs(s.north + Math.SQRT1_2) < 1e-12, 'north ' + s.north);
+    assert.ok(Math.abs(s.east - Math.SQRT1_2) < 1e-12, 'east ' + s.east);
+    // 设计正北 1 m、θ=45° -> north = +cos45, east = +sin45
+    const n = designToSite(0, 1, 45);
+    assert.ok(Math.abs(n.north - Math.SQRT1_2) < 1e-12, 'north ' + n.north);
+    assert.ok(Math.abs(n.east - Math.SQRT1_2) < 1e-12, 'east ' + n.east);
+});
+
+// drawPlacementLayer - the designed marker must be FIXED at the plan's
+// site point; it must NOT be re-derived from the vehicle position (that
+// old behaviour dragged the marker along with the aircraft and froze the
+// match line length).
+function fakeCtx() {
+    const arcs = [];
+    return { arcs,
+        globalAlpha: 1, lineWidth: 1, strokeStyle: '', fillStyle: '',
+        font: '', textAlign: 'left', textBaseline: 'alphabetic',
+        beginPath() {}, closePath() {}, moveTo() {}, lineTo() {},
+        stroke() {}, fill() {}, fillRect() {}, strokeRect() {},
+        fillText() {},
+        arc(x, y, r) { arcs.push({ x, y, r }); } };
+}
+
+test('drawPlacementLayer pins the designed marker to the plan site point',
+    async () => {
+        global.window = global.window || {};     // color() reads window.gcsTokens
+        const { drawPlacementLayer, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        const plan = { orientation: 90, devThreshold: 1.0,
+            match: [{ file: 'a', sysid: 1, dev: 0,
+                      siteEast: 0, siteNorth: -100 }],
+            overDev: [], missingFiles: [], conflicts: [] };
+        actions.setVehicles([{ sysid: 1, x: 0, y: -100 }]);
+        const ctx1 = fakeCtx();
+        drawPlacementLayer(ctx1, 800, 600, { on: true, plan });
+        const marker1 = ctx1.arcs.find((a) => a.r === 5);
+        assert.ok(marker1, 'designed marker drawn');
+        // 机位东移 30 m：设计的空心圆必须原地不动
+        actions.setVehicles([{ sysid: 1, x: 30, y: -100 }]);
+        const ctx2 = fakeCtx();
+        drawPlacementLayer(ctx2, 800, 600, { on: true, plan });
+        const marker2 = ctx2.arcs.find((a) => a.r === 5);
+        assert.deepStrictEqual(marker2, marker1);
+        // 而机位圆环（overDev 用的 r=9）与连线起点会跟着动
+        actions.setVehicles([]);
+    });
+
+test('drawPlacementLayer draws nothing when the layer is off', async () => {
+    global.window = global.window || {};
+    const { drawPlacementLayer } = await load();
+    const ctx = fakeCtx();
+    drawPlacementLayer(ctx, 800, 600, { on: false, plan: null });
+    assert.strictEqual(ctx.arcs.length, 0);
+});
+
+test('drawPlacementLayer shows the legend and an empty-state hint',
+    async () => {
+        global.window = global.window || {};
+        const { drawPlacementLayer, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        actions.setVehicles([]);
+        const seen = [];
+        const ctx = fakeCtx();
+        ctx.fillText = (t) => seen.push(String(t));
+        drawPlacementLayer(ctx, 800, 600, { on: true,
+            plan: { orientation: 0, devThreshold: 1.0, match: [],
+                    overDev: [], missingFiles: ['a'], conflicts: [] } });
+        assert.ok(seen.some((t) => t.includes('舞步设计位点')),
+            'legend present: ' + JSON.stringify(seen));
+        assert.ok(seen.some((t) => t.includes('无可用机位')),
+            'empty-state hint present: ' + JSON.stringify(seen));
+    });
