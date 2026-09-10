@@ -411,7 +411,7 @@ function setOriginAtScreen(px, py) {
         if (r && r.ok) origin.applyOrigin(r.origin);
         else if (r && r.reason) toast.show(r.reason);
         else toast.show('原点设置失败');
-    }).catch(() => {});
+    }).catch(() => toast.show('原点设置失败'));
 }
 
 // Feather-style inline icons for the plane view bar (stroke inherits the
