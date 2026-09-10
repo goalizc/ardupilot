@@ -75,5 +75,18 @@ function designToGps(x, y, origin) {
     return { lat, lng };
 }
 
+// designToSite - 设计帧 C_g (x=东,y=北) 绕原点旋转 θ 到场地帧 C_g
+// (x=东,y=北)。θ 顺时针为正（北→东），等于固件 SHOW_ORIENTATION。
+// 公式与固件 AC_ShowManager::rotate_show_NE_mm 逐字一致（spec §2.2）：
+//   north = cosθ·yn − sinθ·xe ; east = sinθ·yn + cosθ·xe
+// 这是服务端唯一的旋转转换点；渲染层 projectDance 是独立实现，
+// 由 test/renderer_plane.test.js 的跨层一致性用例锁定二者同值（经验库 E3）。
+function designToSite(xe, yn, orientationDeg) {
+    const r = orientationDeg * Math.PI / 180;
+    const c = Math.cos(r), s = Math.sin(r);
+    return { east: s * yn + c * xe, north: c * yn - s * xe };
+}
+
 module.exports = { northEast, gpsToPlane, planeToGPS, planeHeading,
-    designToNed, nedToDesign, gpsToDesign, designToGps, EARTH_M_PER_DEG };
+    designToNed, nedToDesign, gpsToDesign, designToGps, designToSite,
+    EARTH_M_PER_DEG };

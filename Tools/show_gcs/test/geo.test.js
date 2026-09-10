@@ -106,3 +106,31 @@ test('designToGps inverts gpsToDesign', () => {
     assert.ok(Math.abs(back.lat - (-35.353261)) < 1e-6, 'lat ' + back.lat);
     assert.ok(Math.abs(back.lng - 149.175230) < 1e-6, 'lng ' + back.lng);
 });
+
+// designToSite - 设计帧 C_g (x=东,y=北) 绕原点旋转 θ 到场地帧 C_g。
+// 公式必须与固件 rotate_show_NE_mm 一致（spec §2.2）。
+test('designToSite rotates the design frame to the site frame', () => {
+    const { designToSite } = require('../fleet/geo.js');
+    // 设计正东 100 m
+    const e0 = designToSite(100, 0, 0);        // θ=0 恒等
+    assert.ok(Math.abs(e0.east - 100) < 1e-9 && Math.abs(e0.north) < 1e-9,
+        JSON.stringify(e0));
+    const e90 = designToSite(100, 0, 90);      // 顺时针 90° -> 正南
+    assert.ok(Math.abs(e90.east) < 1e-9 && Math.abs(e90.north + 100) < 1e-9,
+        JSON.stringify(e90));
+    const e180 = designToSite(100, 0, 180);    // -> 正西
+    assert.ok(Math.abs(e180.east + 100) < 1e-9 && Math.abs(e180.north) < 1e-9,
+        JSON.stringify(e180));
+    const e270 = designToSite(100, 0, 270);    // -> 正北
+    assert.ok(Math.abs(e270.east) < 1e-9 && Math.abs(e270.north - 100) < 1e-9,
+        JSON.stringify(e270));
+    // 设计正北 100 m 在 θ=90° 应落到场地正东
+    const n90 = designToSite(0, 100, 90);
+    assert.ok(Math.abs(n90.east - 100) < 1e-9 && Math.abs(n90.north) < 1e-9,
+        JSON.stringify(n90));
+    // 负角与 360-θ 等价
+    const neg = designToSite(30, 55, -90);
+    const pos = designToSite(30, 55, 270);
+    assert.ok(Math.abs(neg.east - pos.east) < 1e-9
+        && Math.abs(neg.north - pos.north) < 1e-9, JSON.stringify({ neg, pos }));
+});
