@@ -54,6 +54,18 @@ function registerIpc(inst) {
         A.debugSubscribe(mode));
     ipcMain.handle('fleet:readiness', () => A.readiness());
     ipcMain.handle('plane:originSet', (_e, origin) => A.planeOriginSet(origin));
+    ipcMain.handle('plane:screenToOrigin', (_e, world) =>
+        A.screenToOrigin(world));
+    ipcMain.handle('showlib:list', () => A.showlibList());
+    ipcMain.handle('showlib:loadSet', (_e, args) => A.showlibLoadSet(args));
+    ipcMain.handle('showlib:loadZip', (_e, args) => A.showlibLoadZip(args));
+    ipcMain.handle('showlib:remove', (_e, args) => A.showlibRemove(args));
+    ipcMain.handle('placement:compute', (_e, args) =>
+        A.placementCompute(args));
+    ipcMain.handle('auto:align', (_e, args) => A.autoAlign(args));
+    ipcMain.handle('plane:placementLayerSet', (_e, args) =>
+        A.placementLayerSet(args));
+    ipcMain.handle('showlib:upload', (_e, args) => A.showlibUpload(args));
     return off;
 }
 

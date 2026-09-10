@@ -28,4 +28,19 @@ contextBridge.exposeInMainWorld('gcs', {
     planeOriginSet(origin) {
         return ipcRenderer.invoke('plane:originSet', origin);
     },
+    screenToOrigin(world) {
+        return ipcRenderer.invoke('plane:screenToOrigin', world);
+    },
+    showlibList() { return ipcRenderer.invoke('showlib:list'); },
+    showlibLoadSet(args) { return ipcRenderer.invoke('showlib:loadSet', args); },
+    showlibLoadZip(args) { return ipcRenderer.invoke('showlib:loadZip', args); },
+    showlibRemove(args) { return ipcRenderer.invoke('showlib:remove', args); },
+    placementCompute(args) {
+        return ipcRenderer.invoke('placement:compute', args);
+    },
+    autoAlign(args) { return ipcRenderer.invoke('auto:align', args); },
+    placementLayerSet(args) {
+        return ipcRenderer.invoke('plane:placementLayerSet', args);
+    },
+    showlibUpload(args) { return ipcRenderer.invoke('showlib:upload', args); },
 });
