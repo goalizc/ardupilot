@@ -315,6 +315,35 @@ function main() {
                 `viewrot=${viewRot} orientation=` + (inst.planeOrigin
                     && inst.planeOrigin.orientation));
 
+            // ⑤ 角度输入框必须跟随真实状态：自动对齐（app.js 的
+            // autoAlignPlacement）直接调 plane2d.setFieldOrientation 落 θ，
+            // 不经过表盘的 change 事件，输入框会停在旧值上——用户报的正是
+            // 「自动对齐改了角度但输入框没更新」。这里用同一机制驱动（直接
+            // 改模块角度），并轮询渲染层真实状态位，而不是定长 sleep。
+            await js(win, `(async () => {
+                const m = await import('./views/plane2d.js');
+                m.setFieldOrientation(33);
+                m.setViewRotation(17);
+                return true; })()`);
+            const tDial = Date.now();
+            let fieldBox = null; let viewBox = null; let localTheta = null;
+            while (Date.now() - tDial < 3000) {
+                fieldBox = await js(win,
+                    valueOf('#stage .viewbar [data-fielddeg]'));
+                viewBox = await js(win,
+                    valueOf('#stage .viewbar [data-viewdeg]'));
+                localTheta = await js(win, `(async () => {
+                    const m = await import('./views/plane2d.js');
+                    return m.getFieldOrientation(); })()`);
+                if (fieldBox === '33' && viewBox === '17') break;
+                await sleep(50);
+            }
+            check('a dance theta set outside the dial reaches its input box',
+                localTheta === 33 && fieldBox === '33',
+                `localTheta=${localTheta} box=${fieldBox}`);
+            check('a view rotation set outside the dial reaches its input box',
+                viewBox === '17', 'box=' + viewBox);
+
             await js(win, `document.querySelector(
                 '#filterbar [data-view="points"]').click()`);
             await waitFor(win, `(() => { const b = document.querySelector(

@@ -414,6 +414,8 @@ async function autoAlignPlacement() {
     // 可能还没到。
     if (setRes.planeOrigin) state.planeOrigin = setRes.planeOrigin;
     plane2d.setFieldOrientation(r.rotationDeg);
+    // 不等下一次快照：自动对齐刚改了舞步角，输入框要立刻显示它。
+    refreshDials();
     toast.show(`自动对齐完成：偏离 ${r.totalDev.toFixed(2)} m，` +
         `${r.matched.length} 架匹配`);
     plane2d.togglePlacementLayer(null);   // clear any old layer
@@ -637,9 +639,13 @@ ipc.onSnapshot((snap) => {
         if (!_thetaSeeded) {
             _thetaSeeded = true;
             plane2d.setFieldOrientation(snap.planeOrigin.orientation || 0);
-            refreshDials();
         }
     }
+    // 两个角度输入框必须跟随真实状态：自动对齐等路径直接改 plane2d 的 θ，
+    // 不经过表盘的 change 事件，输入框会停在旧值上（用户报「自动对齐改了
+    // 角度但输入框没更新」）。快照是这类改动落地的时刻，这里统一刷新一次；
+    // 首次播种也走这一条，所以上面不再单独调 refreshDials()。
+    refreshDials();
     // 图层开着时，机位/θ/原点任一变化都必须让冻结的 plan 失效（见
     // schedulePlacementRefresh）。
     schedulePlacementRefresh();
