@@ -374,6 +374,11 @@ export function drawPlacementLayer(ctx, w, h, layer) {
         ctx.globalAlpha = 0.85;
         ctx.beginPath();
         ctx.moveTo(pd.x, pd.y); ctx.lineTo(pv.x, pv.y); ctx.stroke();
+        // the designed marker: a hollow circle in the ACCENT colour the
+        // legend's own swatch uses.  Colouring it by deviation made it
+        // exactly the fill colour of a well-placed aircraft (#2FD98A), so
+        // even drawn on top a green ring over a green dart stays invisible.
+        ctx.strokeStyle = color('accent');
         ctx.beginPath(); ctx.arc(pd.x, pd.y, 5, 0, Math.PI * 2); ctx.stroke();
     }
     // over-dev vehicles: no match (no designed reference), so just a
