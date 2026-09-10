@@ -29,9 +29,7 @@ export function togglePlacementLayer(layer) {
     if (!layer) { actions.setShowPlacementLayer(null); return; }
     const cur = state.showPlacementLayer;
     const on = !(cur && cur.on);
-    actions.setShowPlacementLayer({ on, plan: layer.plan || cur.plan,
-                                    devThreshold: layer.devThreshold
-                                        || cur.devThreshold });
+    actions.setShowPlacementLayer({ on, plan: layer.plan || cur.plan });
 }
 
 let gesture = null;                                  // {sx,sy, pan, moved}

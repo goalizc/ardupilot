@@ -489,6 +489,10 @@ test('drawPlacementLayer pins the designed marker to the plan site point',
         drawPlacementLayer(ctx1, 800, 600, { on: true, plan });
         const marker1 = ctx1.arcs.find((a) => a.r === 5);
         assert.ok(marker1, 'designed marker drawn');
+        // 绝对值锚点：siteNorth=-100 -> 屏 y 400；siteEast=0 -> 屏 x 400。
+        // 没有这一行，NaN 点位也能通过下面的 deepStrictEqual（Object.is）。
+        assert.deepStrictEqual({ x: marker1.x, y: marker1.y },
+            { x: 400, y: 400 });
         // 机位东移 30 m：设计的空心圆必须原地不动
         actions.setVehicles([{ sysid: 1, x: 30, y: -100 }]);
         const ctx2 = fakeCtx();
