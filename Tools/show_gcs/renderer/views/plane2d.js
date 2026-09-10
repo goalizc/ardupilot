@@ -392,6 +392,19 @@ function localSitePoint(file, theta) {
     return { east: r.x, north: r.y };
 }
 
+// diamondPath - the one diamond shape used by every "design position" symbol:
+// the show library's own positions (stroked) and the placement layer's matched
+// positions and legend swatch (filled).  Outline = a designed position, filled
+// = a designed position the placement layer has matched to an aircraft.
+function diamondPath(ctx, x, y, r) {
+    ctx.beginPath();
+    ctx.moveTo(x, y - r);
+    ctx.lineTo(x + r, y);
+    ctx.lineTo(x, y + r);
+    ctx.lineTo(x - r, y);
+    ctx.closePath();
+}
+
 // matchSitePoint - the designed (site-frame) point a match is drawn at.
 // `theta` is the θ we draw with, `planTheta` the θ the plan's siteEast/
 // siteNorth were computed with.  While the two differ the plan's points belong
@@ -427,7 +440,7 @@ function matchSitePoint(m, theta, planTheta) {
 }
 
 // drawPlacementLayer - overlay the placement plan on the 2D view: each
-// match draws the designed (site) position as a hollow marker, the
+// match draws the designed (site) position as a FILLED diamond, the
 // vehicle's actual position, and a match line coloured by deviation.
 export function drawPlacementLayer(ctx, w, h, layer) {
     if (!layer || !layer.on || !layer.plan) return;
@@ -459,12 +472,17 @@ export function drawPlacementLayer(ctx, w, h, layer) {
         ctx.globalAlpha = 0.85;
         ctx.beginPath();
         ctx.moveTo(pd.x, pd.y); ctx.lineTo(pv.x, pv.y); ctx.stroke();
-        // the designed marker: a hollow circle in the ACCENT colour the
-        // legend's own swatch uses.  Colouring it by deviation made it
-        // exactly the fill colour of a well-placed aircraft (#2FD98A), so
-        // even drawn on top a green ring over a green dart stays invisible.
-        ctx.strokeStyle = color('accent');
-        ctx.beginPath(); ctx.arc(pd.x, pd.y, 5, 0, Math.PI * 2); ctx.stroke();
+        // the designed marker: a FILLED diamond in the ACCENT colour the
+        // legend's own swatch uses.  It used to be a hollow circle inscribed
+        // in the hollow diamond the show library draws at the same point, so a
+        // well-placed fleet showed only a slightly thicker diamond; filling the
+        // same outline makes "matched to an aircraft" readable.  Colouring it
+        // by deviation was also invisible - the fill of a well-placed aircraft
+        // (#2FD98A) is the 'ok' colour, so a green ring over a green dart
+        // disappears.
+        ctx.fillStyle = color('accent');
+        diamondPath(ctx, pd.x, pd.y, 7);
+        ctx.fill();
     }
     // over-dev vehicles: no match (no designed reference), so just a
     // warning ring at the vehicle position, coloured red/orange.
@@ -509,8 +527,9 @@ function drawPlacementLegend(ctx, w, h, plan, unplotted = 0) {
         const cy = y + pad + lh * i + lh / 2;
         const cx = x + pad + 5;
         if (kind === 'marker') {
-            ctx.strokeStyle = color('accent');
-            ctx.beginPath(); ctx.arc(cx, cy, 4, 0, Math.PI * 2); ctx.stroke();
+            ctx.fillStyle = color('accent');
+            diamondPath(ctx, cx, cy, 4);
+            ctx.fill();
         } else {
             ctx.strokeStyle = color(kind);
             ctx.beginPath();
@@ -569,12 +588,7 @@ function drawDanceDesignPositions(ctx, w, h) {
         if (p.x < -30 || p.x > w + 30 || p.y < -30 || p.y > h + 30) continue;
         // hollow diamond marker for a dance design position
         ctx.strokeStyle = col;
-        ctx.beginPath();
-        ctx.moveTo(p.x, p.y - 7);
-        ctx.lineTo(p.x + 7, p.y);
-        ctx.lineTo(p.x, p.y + 7);
-        ctx.lineTo(p.x - 7, p.y);
-        ctx.closePath();
+        diamondPath(ctx, p.x, p.y, 7);
         ctx.stroke();
         // file name label (小字): diamond right edge at p.x+7, +LABEL_GAP.
         ctx.fillStyle = color('text-dim');

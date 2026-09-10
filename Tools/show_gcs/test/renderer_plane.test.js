@@ -556,7 +556,9 @@ function fakeCtx() {
     const moves = [];
     const lines = [];
     const stack = [];
+    let pathFills = 0;
     return { arcs, fills, moves, lines,
+        get pathFills() { return pathFills; },
         globalAlpha: 1, lineWidth: 1, strokeStyle: '', fillStyle: '',
         font: '', textAlign: 'left', textBaseline: 'alphabetic',
         save() {
@@ -572,7 +574,7 @@ function fakeCtx() {
         beginPath() {}, closePath() {},
         moveTo(x, y) { moves.push({ x, y }); },
         lineTo(x, y) { lines.push({ x, y }); },
-        stroke() {}, fill() {}, strokeRect() {},
+        stroke() {}, strokeRect() {}, fill() { pathFills++; },
         fillRect(x, y, w, h) { fills.push({ x, y, w, h }); },
         fillText() {},
         arc(x, y, r) { arcs.push({ x, y, r }); } };
@@ -615,19 +617,22 @@ test('drawPlacementLayer pins the designed marker to the plan site point',
         actions.setVehicles([{ sysid: 1, x: 0, y: -100 }]);
         const ctx1 = fakeCtx();
         drawPlacementLayer(ctx1, 800, 600, { on: true, plan });
-        const marker1 = ctx1.arcs.find((a) => a.r === 5);
-        assert.ok(marker1, 'designed marker drawn');
-        // 绝对值锚点：siteNorth=-100 -> 屏 y 400；siteEast=0 -> 屏 x 400。
-        // 没有这一行，NaN 点位也能通过下面的 deepStrictEqual（Object.is）。
-        assert.deepStrictEqual({ x: marker1.x, y: marker1.y },
-            { x: 400, y: 400 });
-        // 机位东移 30 m：设计的空心圆必须原地不动
+        // 实心菱形 r=7，中心 (400,400) -> 顶点 (400,393)。绝对值锚点：没有
+        // 这一行，NaN 点位也能通过下面的比较（Object.is(NaN,NaN) 为 true）。
+        const top = { x: 400, y: 393 };
+        assert.ok(ctx1.moves.some((p) => p.x === top.x && p.y === top.y),
+            'designed marker drawn at the plan site point: '
+            + JSON.stringify(ctx1.moves));
+        // 机位东移 30 m：设计位点的标记必须原地不动，而连线的机位端要跟着动
         actions.setVehicles([{ sysid: 1, x: 30, y: -100 }]);
         const ctx2 = fakeCtx();
         drawPlacementLayer(ctx2, 800, 600, { on: true, plan });
-        const marker2 = ctx2.arcs.find((a) => a.r === 5);
-        assert.deepStrictEqual(marker2, marker1);
-        // 而机位圆环（overDev 用的 r=9）与连线起点会跟着动
+        assert.ok(ctx2.moves.some((p) => p.x === top.x && p.y === top.y),
+            'the marker stayed at the plan site point: '
+            + JSON.stringify(ctx2.moves));
+        assert.ok(ctx2.lines.some((p) => p.x === 430 && p.y === 400),
+            'the vehicle end of the match line did move: '
+            + JSON.stringify(ctx2.lines));
         actions.setVehicles([]);
     });
 
@@ -689,12 +694,10 @@ test('a plan without site points still draws its markers (stale server)',
         try {
             const ctx = fakeCtx();
             drawPlacementLayer(ctx, 800, 600, { on: true, plan });
-            const marker = ctx.arcs.find((a) => a.r === 5);
-            assert.ok(marker, 'designed marker drawn from the local show set: '
-                + JSON.stringify(ctx.arcs));
-            // 设计位点 (东0,北100) -> 屏 (400,200)
-            assert.deepStrictEqual({ x: marker.x, y: marker.y },
-                { x: 400, y: 200 });
+            // 设计位点 (东0,北100) -> 屏 (400,200)；实心菱形顶点 (400,193)
+            assert.ok(ctx.moves.some((p) => p.x === 400 && p.y === 193),
+                'designed marker drawn from the local show set: '
+                + JSON.stringify(ctx.moves));
         } finally {
             actions.setShowlib(null);
             actions.setVehicles([]);
@@ -766,11 +769,11 @@ test('the marker uses the plan site point when the show set cannot resolve it',
                         match: [{ file: 'a.show', sysid: 1, dev: 0.3,
                                   siteEast: 100, siteNorth: 0 }],
                         overDev: [], missingFiles: [], conflicts: [] } });
-            const marker = ctx.arcs.find((a) => a.r === 5);
-            // θ=90：设计正北 100 m -> 场地东 100 m -> 屏 (500,300)
-            assert.ok(marker, 'marker drawn');
-            assert.ok(Math.abs(marker.x - 500) < 1e-9
-                && Math.abs(marker.y - 300) < 1e-9, JSON.stringify(marker));
+            // θ=90：设计正北 100 m -> 场地东 100 m -> 屏 (500,300)；实心菱形
+            // 的顶点在 (500,293)（r=7，与舞步菱形同尺寸）。
+            assert.ok(ctx.moves.some((p) => p.x === 500 && p.y === 293),
+                'marker diamond at the plan site point: '
+                + JSON.stringify(ctx.moves));
         } finally {
             actions.setShowlib(null);
             actions.setVehicles([]);
@@ -799,13 +802,75 @@ test('a stale plan site point is still drawn when the show set cannot resolve it
                         match: [{ file: 'a.show', sysid: 1, dev: 0.3,
                                   siteEast: 100, siteNorth: 0 }],
                         overDev: [], missingFiles: [], conflicts: [] } });
-            const marker = ctx.arcs.find((a) => a.r === 5);
-            assert.ok(marker, 'marker drawn');
-            assert.ok(Math.abs(marker.x - 500) < 1e-9
-                && Math.abs(marker.y - 300) < 1e-9, JSON.stringify(marker));
+            // 实心菱形顶点 (500,293)：陈旧 plan 的位点仍被采用（见用例说明）
+            assert.ok(ctx.moves.some((p) => p.x === 500 && p.y === 293),
+                'marker diamond at the stale plan site point: '
+                + JSON.stringify(ctx.moves));
         } finally {
             actions.setShowlib(null);
             actions.setVehicles([]);
+            setFieldOrientation(0);
+        }
+    });
+
+// ④ 对位标记改成**实心菱形**：舞步集本身的设计位点画的是空心菱形
+// （drawDanceDesignPositions，r=7），而标记原来是与它内切的空心圆 r=5，
+// 于是摆准时两者叠在一起，几乎只表现为「菱形稍微厚一点」。改成同尺寸实心
+// 菱形后画面语言是：空心菱形 = 舞步集的设计位点；实心菱形 = 该位点已匹配
+// 到机位。
+test('the designed marker is a filled diamond, not a hollow circle',
+    async () => {
+        global.window = global.window || {};
+        const { drawPlacementLayer, setFieldOrientation, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        setFieldOrientation(0);
+        actions.setVehicles([{ sysid: 1, x: 10, y: 0 }]);
+        try {
+            const ctx = fakeCtx();
+            drawPlacementLayer(ctx, 800, 600, { on: true,
+                plan: { orientation: 0, devThreshold: 1.0,
+                        match: [{ file: 'a', sysid: 1, dev: 0,
+                                  siteEast: 0, siteNorth: 100 }],
+                        overDev: [], missingFiles: [], conflicts: [] } });
+            // 设计位点在屏 (400,200)：内切空心圆 r=5 已不该再出现
+            assert.ok(!ctx.arcs.some((a) => a.r === 5),
+                'the hollow r=5 marker is gone: ' + JSON.stringify(ctx.arcs));
+            // 实心菱形 r=7：顶点在 (400,193)，且路径被 fill（不是 stroke）
+            assert.ok(ctx.moves.some((p) => p.x === 400 && p.y === 193),
+                'diamond top vertex drawn: ' + JSON.stringify(ctx.moves));
+            assert.strictEqual(ctx.pathFills, 2,
+                'marker + legend swatch are the two filled paths: '
+                + ctx.pathFills);
+        } finally {
+            actions.setVehicles([]);
+            setFieldOrientation(0);
+        }
+    });
+
+// ④ 图例第一行（「舞步设计位点」）的色标必须与画面上的标记同形状：原来画的是
+// r=4 空心圆，与画面上的菱形对不上。
+test('the legend draws its designed-position swatch as a filled diamond',
+    async () => {
+        global.window = global.window || {};
+        const { drawPlacementLayer, setFieldOrientation, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        setFieldOrientation(0);
+        try {
+            const ctx = fakeCtx();
+            // 无 match：唯一被填充的路径就是图例第一行的色标
+            drawPlacementLayer(ctx, 800, 600, { on: true,
+                plan: { orientation: 0, devThreshold: 1.0, match: [],
+                        overDev: [], missingFiles: [], conflicts: [] } });
+            assert.ok(!ctx.arcs.some((a) => a.r === 4),
+                'legend swatch is no longer a hollow circle: '
+                + JSON.stringify(ctx.arcs));
+            assert.strictEqual(ctx.pathFills, 1,
+                'the swatch is filled: ' + ctx.pathFills);
+        } finally {
             setFieldOrientation(0);
         }
     });
