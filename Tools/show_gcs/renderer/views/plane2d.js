@@ -136,32 +136,20 @@ function applyView(vp) {
 
 let autoFitted = false;   // frame the fleet once on first entering 二维
 
-// danceRotated - apply the dance (fieldOrientation) rotation to a C_g design
-// position, so the fit bbox matches how projectDance actually draws it.
-function danceRotated(x, y) {
-    if (!fieldOrientation) return { x, y };
-    const fr = fieldOrientation * Math.PI / 180;
-    // projectDance: N=y (north), E=x (east); north'=N·cos−E·sin, east'=N·sin+E·cos
-    const N = y, E = x;
-    const n2 = N * Math.cos(fr) - E * Math.sin(fr);
-    const e2 = N * Math.sin(fr) + E * Math.cos(fr);
-    return { x: e2, y: n2 };   // C_g (east, north)
-}
-
 // fitView - centre and zoom the whole scene (vehicles + dance design
 // positions) into the stage, sizing it to ~80% of the drawing area so the
 // bbox and every element sit inside the viewport with margin.  Falls back
 // to resetView when there is nothing (yet) to frame.
 export function fitView() {
     // everything drawn on the 2D view: vehicles + dance design positions,
-    // the latter rotated to match projectDance.
+    // the latter rotated to match projectDance (same single helper).
     const pts = visible().filter((v) => v.x !== undefined)
         .map((v) => ({ x: v.x, y: v.y }));
     const lib = state.showlib;
     if (lib && lib.files) {
         for (const f of lib.files) {
             const dp = (f.designed && f.designed.x !== undefined) ? f.designed : null;
-            if (dp) pts.push(danceRotated(dp.x, dp.y));   // C_g east/north
+            if (dp) pts.push(fieldRotate(dp.x, dp.y, danceTheta()));   // C_g east/north
         }
     }
     const w = cv().clientWidth || 300;
@@ -202,18 +190,26 @@ function project(w, h, wx, wy) {
     return { x: cx + dx * view.s + view.panx,
              y: cy + dy * view.s + view.pany };
 }
-// projectDance - a dance design position (C_g x=east, y=north) to screen.
-// The dance is rotated about the origin by fieldOrientation (the firmware
-// ORIENTATION), then the view rotation (view.phi) is applied like the scene.
-function projectDance(w, h, xe, yn) {
-    let N = yn, E = xe;                 // C_g (east,north) -> (north,east)
-    if (fieldOrientation) {
-        const fr = fieldOrientation * Math.PI / 180;
-        const n2 = N * Math.cos(fr) - E * Math.sin(fr);
-        const e2 = N * Math.sin(fr) + E * Math.cos(fr);
-        N = n2; E = e2;
+// danceTheta - the θ the dance design positions are drawn with.  While the
+// placement layer is ON its circles/lines come from the plan, and the plan
+// carries the SERVER's θ; drawing the diamonds with the local dial value
+// made the two overlays visibly disagree right after a dial move.  With the
+// layer off the local dial value is all we have.
+function danceTheta() {
+    const l = state.showPlacementLayer;
+    if (l && l.on && l.plan && typeof l.plan.orientation === 'number') {
+        return l.plan.orientation;
     }
-    return project(w, h, N, E);
+    return fieldOrientation;
+}
+
+// projectDance - a dance design position (C_g x=east, y=north) to screen.
+// The dance is rotated about the origin by the dance θ (the firmware
+// ORIENTATION), then the view rotation (view.phi) is applied like the scene.
+// The rotation math lives in exactly one place: fieldRotate.
+function projectDance(w, h, xe, yn) {
+    const r = fieldRotate(xe, yn, danceTheta());
+    return project(w, h, r.y, r.x);   // C_g (east,north) -> project(north,east)
 }
 function unproject(w, h, px, py) {
     const cx = w / 2, cy = h / 2;

@@ -425,6 +425,62 @@ test('geo designToSite and projectDance agree at every angle', async () => {
     }
 });
 
+// CF-5：渲染层的旋转只剩 fieldRotate 一份实现。projectDance 必须由它
+// 派生（这条锁会在有人再写一遍公式并漂移时失败）。
+test('projectDance derives from fieldRotate at every angle', async () => {
+    const { projectDance, projectToScreen, fieldRotate, setFieldOrientation,
+            _view } = await load();
+    const v = _view();
+    v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+    const designed = [{ x: 100, y: 0 }, { x: 0, y: 100 },
+                      { x: -30, y: 55 }, { x: 12, y: -8 }];
+    try {
+        for (const deg of [0, 37, 90, 180, 271, 359]) {
+            setFieldOrientation(deg);
+            for (const d of designed) {
+                const r = fieldRotate(d.x, d.y, deg);
+                const viaDance = projectDance(800, 600, d.x, d.y);
+                const viaRot = projectToScreen(800, 600, r.y, r.x);
+                assert.ok(Math.abs(viaDance.x - viaRot.x) < 1e-9
+                    && Math.abs(viaDance.y - viaRot.y) < 1e-9,
+                    `θ=${deg} d=${JSON.stringify(d)} `
+                    + JSON.stringify({ viaDance, viaRot }));
+            }
+        }
+    } finally {
+        setFieldOrientation(0);
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+    }
+});
+
+// CF-3（纯逻辑部分）：图层开启时，菱形必须用 **plan 的 θ**（服务端事实），
+// 而不是本地表盘值——否则拖完表盘，菱形（本地 θ）与空心圆（plan 的服务端
+// θ）会立刻可见地错位。
+test('projectDance follows the plan theta while the layer is open',
+    async () => {
+        const { projectDance, setFieldOrientation, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        setFieldOrientation(0);            // dial shows 0
+        try {
+            const off = projectDance(800, 600, 100, 0);
+            assert.deepStrictEqual(off, { x: 500, y: 300 },
+                'layer off: dial θ=0 keeps east to the right');
+            actions.setShowPlacementLayer({ on: true,
+                plan: { orientation: 90, devThreshold: 1.0, match: [],
+                        overDev: [], missingFiles: [], conflicts: [] } });
+            const on = projectDance(800, 600, 100, 0);
+            assert.ok(Math.abs(on.x - 400) < 0.01
+                && Math.abs(on.y - 400) < 0.01,
+                'layer on: plan θ=90 must win, got ' + JSON.stringify(on));
+        } finally {
+            actions.setShowPlacementLayer(null);
+            setFieldOrientation(0);
+            v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        }
+    });
+
 // 固件锚点：期望值逐字抄自固件自己的单测
 // libraries/AC_ShowManager/tests/test_show_player.cpp:119-142。
 // 固件公式若漂移，在这里留下可追溯的对照点（见 spec Ruling 4）。
