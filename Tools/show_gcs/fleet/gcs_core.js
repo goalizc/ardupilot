@@ -321,13 +321,17 @@ function actions(inst) {
                      showlibs: cfg.showlibs };
         },
         // placement:compute - run the geometry assignment (R1-R5) for a
-        // show set against ground vehicles (already C_g positions).
-        placementCompute({ showset, vehicles, devThreshold }) {
+        // show set against ground vehicles (already site-frame C_g
+        // positions).  The dance rotation is the show origin's
+        // orientation: it is the single source of truth, so the client
+        // does not pass theta (nor the threshold - the plan carries both).
+        placementCompute({ showset, vehicles }) {
             const { assign } = require('./placement.js');
             const files = (showset && showset.files) || [];
+            const orientation = (inst.planeOrigin
+                && Number(inst.planeOrigin.orientation)) || 0;
             return { ok: true,
-                     plan: assign(files, vehicles || [],
-                         { devThreshold: devThreshold || 1.0 }) };
+                     plan: assign(files, vehicles || [], { orientation }) };
         },
         // auto:align - compute the optimal show origin + dance rotation that
         // maps the show's designed template onto the given vehicles.
