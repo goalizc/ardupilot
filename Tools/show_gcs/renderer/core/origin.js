@@ -14,6 +14,10 @@ import { state } from './state.js';
 export async function applyOrigin(origin) {
     plane2d.pinFleet();
     const r = await ipc.planeOriginSet(origin);
+    // 立刻把服务端返回的 origin 落到本地 state（与 app.js 自动对齐路径
+    // 同一处理）。快照 ≤5 Hz，若只等快照，紧接着的舞步表盘提交会带**旧**
+    // lat/lng 回写新 θ，把刚设好的展示参考系静默转回去。
+    if (r && r.planeOrigin) state.planeOrigin = r.planeOrigin;
     toast.show(r && r.ok ? '舞步原点已保存' : '原点设置失败');
     return !!r;
 }
