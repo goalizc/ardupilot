@@ -458,17 +458,41 @@ export function drawPlacementLayer(ctx, w, h, layer) {
     const theta = fieldOrientation;
     const planTheta = (typeof plan.orientation === 'number')
         ? plan.orientation : null;
+    // The plan supplies the ASSIGNMENT (which aircraft pairs with which show
+    // file).  The deviation is recomputed here whenever the plan is not
+    // current: after a dial move the plan's own `dev` still describes the θ it
+    // was computed at, and reusing it would leave the colours and the counts
+    // frozen until the debounced server round trip landed (measured ~0.2–2.5 s
+    // away) even though the geometry had already rotated with the dial.
+    const planIsCurrent = Number.isFinite(planTheta) && planTheta === theta;
+    const devOf = (m, site, v) => (planIsCurrent && Number.isFinite(m.dev)
+        ? Number(m.dev)
+        : (site ? Math.hypot(v.x - site.east, v.y - site.north)
+                : Number(m.dev)));
     // matched entries: fixed designed point <-> vehicle, coloured by dev
     let unplotted = 0;
+    const stats = { matched: 0, over: 0, worst: 0,
+                    missing: (plan.missingFiles || []).length };
+    const count = (dev) => {
+        if (!Number.isFinite(dev)) return;
+        if (dev > thr) {
+            stats.over++;
+            stats.worst = Math.max(stats.worst, dev);
+        } else {
+            stats.matched++;
+        }
+    };
     for (const m of plan.match || []) {
         const v = veh.get(m.sysid);
-        if (!v) continue;
+        if (!v) { count(Number(m.dev)); continue; }
         const site = matchSitePoint(m, theta, planTheta);
-        if (!site) { unplotted++; continue; }
+        if (!site) { unplotted++; count(Number(m.dev)); continue; }
+        const dev = devOf(m, site, v);
+        count(dev);
         // project takes (north, east); C_g is (east, north).
         const pd = project(w, h, site.north, site.east);
         const pv = project(w, h, v.y, v.x);
-        ctx.strokeStyle = color(colFor(m.dev));
+        ctx.strokeStyle = color(colFor(dev));
         ctx.globalAlpha = 0.85;
         ctx.beginPath();
         ctx.moveTo(pd.x, pd.y); ctx.lineTo(pv.x, pv.y); ctx.stroke();
@@ -484,18 +508,22 @@ export function drawPlacementLayer(ctx, w, h, layer) {
         diamondPath(ctx, pd.x, pd.y, 7);
         ctx.fill();
     }
-    // over-dev vehicles: no match (no designed reference), so just a
-    // warning ring at the vehicle position, coloured red/orange.
+    // over-dev vehicles: no reference is drawn for them (the plan lists them
+    // without a usable match), so just a warning ring at the vehicle position,
+    // coloured by the same recomputed deviation.
     for (const m of plan.overDev || []) {
         const v = veh.get(m.sysid);
-        if (!v) continue;
+        if (!v) { count(Number(m.dev)); continue; }
+        const site = matchSitePoint(m, theta, planTheta);
+        const dev = devOf(m, site, v);
+        count(dev);
         const pv = project(w, h, v.y, v.x);
-        ctx.strokeStyle = color(colFor(m.dev));
+        ctx.strokeStyle = color(colFor(dev));
         ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.arc(pv.x, pv.y, 9, 0, Math.PI * 2); ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    drawPlacementLegend(ctx, w, h, plan, unplotted);
+    drawPlacementLegend(ctx, w, h, stats, unplotted);
 }
 
 // drawPlacementLegend - the layer's legend in the bottom-right corner
@@ -504,7 +532,10 @@ export function drawPlacementLayer(ctx, w, h, layer) {
 // "why don't I see the circles?": the §5b empty-state hint when nothing
 // matched, otherwise the match/over-dev/missing counts, and - when a match
 // has no resolvable designed point - the reason it cannot be drawn.
-function drawPlacementLegend(ctx, w, h, plan, unplotted = 0) {
+// `stats` is computed by the caller from the deviations it actually drew
+// (see drawPlacementLayer), so the numbers follow a live theta change instead
+// of the plan the server computed earlier.
+function drawPlacementLegend(ctx, w, h, stats, unplotted = 0) {
     const rows = [['marker', '舞步设计位点'], ['ok', '偏差 ≤ 阈值'],
                   ['warn', '≤ 2× 阈值'], ['danger', '> 2× 阈值']];
     const pad = 8, lh = 14, boxW = 128;
@@ -538,7 +569,7 @@ function drawPlacementLegend(ctx, w, h, plan, unplotted = 0) {
         ctx.fillStyle = color('text-dim');
         ctx.fillText(label, cx + 12, cy);
     });
-    if (!(plan.match || []).length && !(plan.overDev || []).length) {
+    if (!stats.matched && !stats.over) {
         ctx.fillStyle = color('text-faint');
         ctx.font = `11px ${mono()}`;
         ctx.textBaseline = 'alphabetic';
@@ -548,9 +579,9 @@ function drawPlacementLegend(ctx, w, h, plan, unplotted = 0) {
         // there only red rings and no circles?"; the second line carries the
         // actionable fact - the worst deviation (how far the show origin is
         // off) or the reason a match cannot be plotted at all.
-        const nm = (plan.match || []).length;
-        const nv = (plan.overDev || []).length;
-        const nf = (plan.missingFiles || []).length;
+        const nm = stats.matched;
+        const nv = stats.over;
+        const nf = stats.missing;
         ctx.fillStyle = color('text-faint');
         ctx.font = `11px ${mono()}`;
         ctx.textBaseline = 'alphabetic';
@@ -563,9 +594,8 @@ function drawPlacementLegend(ctx, w, h, plan, unplotted = 0) {
             ctx.fillText(`设计位点缺失 ${unplotted} 条：请重启 GCS 服务`,
                 x + boxW, y - 22);
         } else if (nv) {
-            const worst = Math.max(...(plan.overDev || [])
-                .map((m) => Number(m.dev) || 0));
-            ctx.fillText(`最大超差 ${worst.toFixed(1)} m`, x + boxW, y - 22);
+            ctx.fillText(`最大超差 ${stats.worst.toFixed(1)} m`,
+                x + boxW, y - 22);
         }
     }
     ctx.restore();

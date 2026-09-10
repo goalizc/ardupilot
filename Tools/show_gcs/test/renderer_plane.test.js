@@ -555,9 +555,10 @@ function fakeCtx() {
     const fills = [];
     const moves = [];
     const lines = [];
+    const strokes = [];
     const stack = [];
     let pathFills = 0;
-    return { arcs, fills, moves, lines,
+    return { arcs, fills, moves, lines, strokes,
         get pathFills() { return pathFills; },
         globalAlpha: 1, lineWidth: 1, strokeStyle: '', fillStyle: '',
         font: '', textAlign: 'left', textBaseline: 'alphabetic',
@@ -574,7 +575,8 @@ function fakeCtx() {
         beginPath() {}, closePath() {},
         moveTo(x, y) { moves.push({ x, y }); },
         lineTo(x, y) { lines.push({ x, y }); },
-        stroke() {}, strokeRect() {}, fill() { pathFills++; },
+        stroke() { strokes.push({ style: this.strokeStyle }); },
+        strokeRect() {}, fill() { pathFills++; },
         fillRect(x, y, w, h) { fills.push({ x, y, w, h }); },
         fillText() {},
         arc(x, y, r) { arcs.push({ x, y, r }); } };
@@ -932,6 +934,87 @@ test('the legend reports the counts and the worst over-dev deviation',
                 'worst deviation: ' + JSON.stringify(seen));
         } finally {
             actions.setVehicles([]);
+        }
+    });
+
+// 实时刷新（用户要求）：plan 只提供「谁配谁」，偏差/颜色/条数按**当前** θ
+// 当场重算。否则拖表盘时几何会跟着转（①）而颜色与条数要等服务端往返
+// （实测防抖叠加后 ~0.2–2.5 s），看上去仍像「只有刚开启时的一个状态」。
+test('a dial move re-colours and re-counts the layer at once', async () => {
+    global.window = global.window || {};
+    const saved = global.window.gcsTokens;
+    global.window.gcsTokens = { COLORS: { ok: '#0F0', warn: '#FA0',
+                                          danger: '#F00', accent: '#0FF' } };
+    const { drawPlacementLayer, setFieldOrientation, _view } = await load();
+    const { actions } = await import('../renderer/core/state.js');
+    const v = _view();
+    v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+    setFieldOrientation(90);          // 表盘已到 90°，plan 还是 0° 时算的
+    actions.setShowlib({ name: 'live',
+        files: [{ name: 'a.show', designed: { x: 0, y: 100 } }] });
+    actions.setVehicles([{ sysid: 1, x: 0, y: 100 }]);
+    const seen = [];
+    const ctx = fakeCtx();
+    ctx.fillText = (t) => seen.push(String(t));
+    try {
+        drawPlacementLayer(ctx, 800, 600, { on: true,
+            plan: { orientation: 0, devThreshold: 1.0,
+                    match: [{ file: 'a.show', sysid: 1, dev: 0.1,
+                              siteEast: 0, siteNorth: 100 }],
+                    overDev: [], missingFiles: [], conflicts: [] } });
+        // θ=90 时设计正北 100 m 落到场地东 100 m，而机位还在正北 100 m
+        // -> 偏差 141.42 m > 2×阈值 -> danger，而不是 plan 里那个 0.1 m
+        assert.ok(ctx.strokes.length > 0, 'something was stroked');
+        // strokes[0] 是第一条匹配连线（图例的色标描边在其后）
+        assert.strictEqual(ctx.strokes[0].style, '#F00',
+            'line colour must follow the recomputed deviation: '
+            + JSON.stringify(ctx.strokes));
+        assert.ok(seen.some((t) => t.includes('匹配 0 · 超差 1 · 缺失 0')),
+            'counts must follow the recompute: ' + JSON.stringify(seen));
+        assert.ok(seen.some((t) => t.includes('最大超差 141.4 m')),
+            'worst deviation must follow the recompute: '
+            + JSON.stringify(seen));
+    } finally {
+        actions.setShowlib(null);
+        actions.setVehicles([]);
+        setFieldOrientation(0);
+        global.window.gcsTokens = saved;
+    }
+});
+
+// 稳态零行为变化：plan 的 θ 与当前画图 θ 一致时，plan 自带的 dev 是权威值
+// （服务端算出来的那个），画面与图例都不许被本地重算改写。
+test('the plan deviation stays authoritative while the plan is current',
+    async () => {
+        global.window = global.window || {};
+        const saved = global.window.gcsTokens;
+        global.window.gcsTokens = { COLORS: { ok: '#0F0', warn: '#FA0',
+                                              danger: '#F00', accent: '#0FF' } };
+        const { drawPlacementLayer, setFieldOrientation, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        setFieldOrientation(0);
+        actions.setVehicles([{ sysid: 1, x: 0, y: 105 }]);
+        const seen = [];
+        const ctx = fakeCtx();
+        ctx.fillText = (t) => seen.push(String(t));
+        try {
+            // 故意让 plan 的 dev(0.1) 与几何距离(5 m) 不一致：plan 当前有效
+            // 时以 plan 为准（这条钉住「fresh 就用 plan」的规则）。
+            drawPlacementLayer(ctx, 800, 600, { on: true,
+                plan: { orientation: 0, devThreshold: 1.0,
+                        match: [{ file: 'a.show', sysid: 1, dev: 0.1,
+                                  siteEast: 0, siteNorth: 100 }],
+                        overDev: [], missingFiles: [], conflicts: [] } });
+            assert.strictEqual(ctx.strokes[0].style, '#0F0',
+                'current plan keeps its own dev: ' + JSON.stringify(ctx.strokes));
+            assert.ok(seen.some((t) => t.includes('匹配 1 · 超差 0 · 缺失 0')),
+                'counts follow the current plan: ' + JSON.stringify(seen));
+        } finally {
+            actions.setVehicles([]);
+            setFieldOrientation(0);
+            global.window.gcsTokens = saved;
         }
     });
 
