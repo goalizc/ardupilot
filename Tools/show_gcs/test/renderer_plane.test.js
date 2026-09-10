@@ -650,6 +650,133 @@ test('drawPlacementLayer shows the legend and an empty-state hint',
             'legend in the bottom-right quadrant: ' + JSON.stringify(box));
     });
 
+// 版本错位（真实用户缺陷）：浏览器模式的 gcs_server 进程可以比 renderer
+// 旧 —— 2026-09-10 20:16:08（8363a09594）之前服务端 assign() 返回的 match
+// 条目只有 {file,sysid,dx,dy,dev}，没有 siteEast/siteNorth。渲染层照旧拿
+// m.siteEast 投影得到 NaN，而 Canvas 对非有限路径坐标**静默丢弃**：空心圆
+// 与连线一个像素都不画；图例照画，空态提示又因 match 非空而不出现 ——
+// 正是用户 图1「没看出来有什么变化」。（overDev 的红环画在机位自身坐标
+// 上，所以 图2 只剩红圈。）渲染层必须能用本地 showlib 的设计位点兜底。
+test('a plan without site points still draws its markers (stale server)',
+    async () => {
+        global.window = global.window || {};
+        const { drawPlacementLayer, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        // 旧服务端的 plan：match 只有 dx/dy，没有 siteEast/siteNorth
+        const plan = { match: [{ file: 'a.show', sysid: 1, dx: 0, dy: 100,
+                                dev: 0.3 }],
+                       overDev: [], missingFiles: [], conflicts: [] };
+        actions.setShowlib({ name: 'legacy',
+            files: [{ name: 'a.show', designed: { x: 0, y: 100 } }] });
+        actions.setVehicles([{ sysid: 1, x: 0, y: 100 }]);
+        try {
+            const ctx = fakeCtx();
+            drawPlacementLayer(ctx, 800, 600, { on: true, plan });
+            const marker = ctx.arcs.find((a) => a.r === 5);
+            assert.ok(marker, 'designed marker drawn from the local show set: '
+                + JSON.stringify(ctx.arcs));
+            // 设计位点 (东0,北100) -> 屏 (400,200)
+            assert.deepStrictEqual({ x: marker.x, y: marker.y },
+                { x: 400, y: 200 });
+        } finally {
+            actions.setShowlib(null);
+            actions.setVehicles([]);
+        }
+    });
+
+// 兜底用的 θ 必须是 plan 的 θ（服务端事实），与菱形同源；否则兜底画出的
+// 空心圆会和舞步菱形错位——正是当年 a696d85305 要消除的那类不一致。
+test('the fallback site point uses the plan theta, not the dial',
+    async () => {
+        global.window = global.window || {};
+        const { drawPlacementLayer, setFieldOrientation, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        setFieldOrientation(0);                    // 表盘 0°，plan 90°
+        actions.setShowlib({ name: 'legacy',
+            files: [{ name: 'a.show', designed: { x: 0, y: 100 } }] });
+        actions.setVehicles([{ sysid: 1, x: 100, y: 0 }]);
+        try {
+            const ctx = fakeCtx();
+            drawPlacementLayer(ctx, 800, 600, { on: true,
+                plan: { orientation: 90,
+                        match: [{ file: 'a.show', sysid: 1, dev: 0.3 }],
+                        overDev: [], missingFiles: [], conflicts: [] } });
+            const marker = ctx.arcs.find((a) => a.r === 5);
+            // θ=90：设计正北 100 m -> 场地东 100 m -> 屏 (500,300)
+            assert.ok(marker, 'marker drawn');
+            assert.ok(Math.abs(marker.x - 500) < 1e-9
+                && Math.abs(marker.y - 300) < 1e-9, JSON.stringify(marker));
+        } finally {
+            actions.setShowlib(null);
+            actions.setVehicles([]);
+            setFieldOrientation(0);
+        }
+    });
+
+// 兜底也拿不到位点时（本地 showlib 里没有这个文件）必须**说出来**，不能再
+// 静默什么都不画：图例要报条数，并点名设计位点缺失。
+test('an unresolvable match is reported in the legend, not drawn as NaN',
+    async () => {
+        global.window = global.window || {};
+        const { drawPlacementLayer, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        actions.setShowlib({ name: 'other',
+            files: [{ name: 'b.show', designed: { x: 5, y: 5 } }] });
+        actions.setVehicles([{ sysid: 1, x: 0, y: 100 }]);
+        const seen = [];
+        const ctx = fakeCtx();
+        ctx.fillText = (t) => seen.push(String(t));
+        try {
+            drawPlacementLayer(ctx, 800, 600, { on: true,
+                plan: { match: [{ file: 'a.show', sysid: 1, dev: 0.3 }],
+                        overDev: [], missingFiles: ['c.show'],
+                        conflicts: [] } });
+            assert.strictEqual(ctx.arcs.filter((a) => a.r === 5).length, 0,
+                'no NaN marker');
+            assert.ok(seen.some((t) => t.includes('匹配 1')),
+                'counts line: ' + JSON.stringify(seen));
+            assert.ok(seen.some((t) => t.includes('设计位点')),
+                'site-point warning: ' + JSON.stringify(seen));
+        } finally {
+            actions.setShowlib(null);
+            actions.setVehicles([]);
+        }
+    });
+
+// 全超差时图例必须说出「差多少」：用户 图2 只看到机位处的红圈，不知道
+// 是原点偏了 4.75 m（实测该 origin 相对机队设计位点偏 4.73-4.78 m）。
+test('the legend reports the counts and the worst over-dev deviation',
+    async () => {
+        global.window = global.window || {};
+        const { drawPlacementLayer, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        actions.setVehicles([{ sysid: 2, x: 0, y: 0 }]);
+        const seen = [];
+        const ctx = fakeCtx();
+        ctx.fillText = (t) => seen.push(String(t));
+        try {
+            drawPlacementLayer(ctx, 800, 600, { on: true,
+                plan: { orientation: 0, devThreshold: 1.0, match: [],
+                        overDev: [{ file: 'b.show', sysid: 2, dev: 4.7845,
+                                    siteEast: 0, siteNorth: 11 }],
+                        missingFiles: ['c.show'], conflicts: [] } });
+            assert.ok(seen.some((t) => t.includes('匹配 0 · 超差 1 · 缺失 1')),
+                'counts line: ' + JSON.stringify(seen));
+            assert.ok(seen.some((t) => t.includes('最大超差 4.8 m')),
+                'worst deviation: ' + JSON.stringify(seen));
+        } finally {
+            actions.setVehicles([]);
+        }
+    });
+
 // 自动对齐的 sanity bound：fitWithinSingleStep 决定 app.js 是否允许把拟合
 // 出的 origin/θ 写进服务端。align() 的分配步固定做在 θ=0 上，大角度会
 // 误配，拟合角与 totalDev 都会变错。实测（零误差合成摆位）：

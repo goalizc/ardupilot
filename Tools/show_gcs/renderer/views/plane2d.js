@@ -365,12 +365,41 @@ export function scaleLabel() {
     return `${gridStep(view.s)} m`;
 }
 
+// matchSitePoint - the designed (site-frame) point a match must be drawn at.
+// The plan normally carries it as siteEast/siteNorth (the server rotated the
+// design point into the site frame), so the marker is FIXED and does not
+// follow the aircraft.  A browser-mode gcs_server started before 2026-09-10
+// 20:16 (8363a09594) returns entries with only dx/dy, and Canvas silently
+// drops non-finite path coordinates: the circle and the match line then draw
+// NOTHING while the legend still draws and the empty-state hint stays hidden
+// because match is non-empty (the reported "no visible difference").  Fall
+// back to the local show set's design position, rotated by the same θ the
+// plan/dial uses (fieldRotate - the one rotation implementation, whose
+// equivalence with the server's designToSite is pinned by a test); null when
+// neither is available, so the caller reports it instead of drawing nothing.
+let _warnedNoSite = false;
+function matchSitePoint(m, theta) {
+    if (Number.isFinite(m.siteEast) && Number.isFinite(m.siteNorth)) {
+        return { east: m.siteEast, north: m.siteNorth };
+    }
+    const lib = state.showlib;
+    const f = lib && lib.files
+        && lib.files.find((x) => x.name === m.file);
+    const d = f && f.designed;
+    if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return null;
+    if (!_warnedNoSite) {
+        _warnedNoSite = true;
+        console.warn('placement: plan has no siteEast/siteNorth (stale '
+            + 'gcs_server?) - falling back to the local show set\'s design '
+            + 'positions');
+    }
+    const r = fieldRotate(d.x, d.y, theta);
+    return { east: r.x, north: r.y };
+}
+
 // drawPlacementLayer - overlay the placement plan on the 2D view: each
 // match draws the designed (site) position as a hollow marker, the
 // vehicle's actual position, and a match line coloured by deviation.
-// The designed point comes from the plan (siteEast/siteNorth, already
-// rotated into the site frame by the server), so it is FIXED: it does not
-// follow the vehicle when the aircraft moves.
 export function drawPlacementLayer(ctx, w, h, layer) {
     if (!layer || !layer.on || !layer.plan) return;
     const plan = layer.plan;
@@ -381,12 +410,19 @@ export function drawPlacementLayer(ctx, w, h, layer) {
     ctx.lineWidth = 1.5;
     const colFor = (dev) => (dev > 2 * thr ? 'danger'
         : (dev > thr ? 'warn' : 'ok'));
+    // the θ the plan was computed with; falls back to the dial when the
+    // (stale) server did not carry it, matching danceTheta()'s diamonds.
+    const theta = (typeof plan.orientation === 'number')
+        ? plan.orientation : danceTheta();
     // matched entries: fixed designed point <-> vehicle, coloured by dev
+    let unplotted = 0;
     for (const m of plan.match || []) {
         const v = veh.get(m.sysid);
         if (!v) continue;
+        const site = matchSitePoint(m, theta);
+        if (!site) { unplotted++; continue; }
         // project takes (north, east); C_g is (east, north).
-        const pd = project(w, h, m.siteNorth, m.siteEast);
+        const pd = project(w, h, site.north, site.east);
         const pv = project(w, h, v.y, v.x);
         ctx.strokeStyle = color(colFor(m.dev));
         ctx.globalAlpha = 0.85;
@@ -410,15 +446,16 @@ export function drawPlacementLayer(ctx, w, h, layer) {
         ctx.beginPath(); ctx.arc(pv.x, pv.y, 9, 0, Math.PI * 2); ctx.stroke();
     }
     ctx.globalAlpha = 1;
-    drawPlacementLegend(ctx, w, h, plan);
+    drawPlacementLegend(ctx, w, h, plan, unplotted);
 }
 
 // drawPlacementLegend - the layer's legend in the bottom-right corner
 // (the top-right holds the viewbar, the top-left the compass, the
-// bottom-left the scale readout) plus the §5b empty-state hint: with
-// nothing matched the layer must say so instead of silently drawing an
-// empty overlay.
-function drawPlacementLegend(ctx, w, h, plan) {
+// bottom-left the scale readout) plus the line above it that has to answer
+// "why don't I see the circles?": the §5b empty-state hint when nothing
+// matched, otherwise the match/over-dev/missing counts, and - when a match
+// has no resolvable designed point - the reason it cannot be drawn.
+function drawPlacementLegend(ctx, w, h, plan, unplotted = 0) {
     const rows = [['marker', '舞步设计位点'], ['ok', '偏差 ≤ 阈值'],
                   ['warn', '≤ 2× 阈值'], ['danger', '> 2× 阈值']];
     const pad = 8, lh = 14, boxW = 128;
@@ -456,6 +493,30 @@ function drawPlacementLegend(ctx, w, h, plan) {
         ctx.font = `11px ${mono()}`;
         ctx.textBaseline = 'alphabetic';
         ctx.fillText('无可用机位可对位', x, y - 8);
+    } else {
+        // counts: "0 match / 3 over-dev" is half the answer to "why are
+        // there only red rings and no circles?"; the second line carries the
+        // actionable fact - the worst deviation (how far the show origin is
+        // off) or the reason a match cannot be plotted at all.
+        const nm = (plan.match || []).length;
+        const nv = (plan.overDev || []).length;
+        const nf = (plan.missingFiles || []).length;
+        ctx.fillStyle = color('text-faint');
+        ctx.font = `11px ${mono()}`;
+        ctx.textBaseline = 'alphabetic';
+        // right-aligned at the box edge: these lines are longer than the box
+        // and would be clipped by the canvas edge if they grew rightwards
+        ctx.textAlign = 'right';
+        ctx.fillText(`匹配 ${nm} · 超差 ${nv} · 缺失 ${nf}`,
+            x + boxW, y - 8);
+        if (unplotted) {
+            ctx.fillText(`设计位点缺失 ${unplotted} 条：请重启 GCS 服务`,
+                x + boxW, y - 22);
+        } else if (nv) {
+            const worst = Math.max(...(plan.overDev || [])
+                .map((m) => Number(m.dev) || 0));
+            ctx.fillText(`最大超差 ${worst.toFixed(1)} m`, x + boxW, y - 22);
+        }
     }
     ctx.restore();
 }
