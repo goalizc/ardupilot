@@ -386,6 +386,17 @@ async function autoAlignPlacement() {
     if (!showset) { toast.show('请先加载舞步集'); return; }
     const r = await ipc.autoAlign({ positions: veh, showset });
     if (!r || !r.ok) { toast.show((r && r.reason) || '自动对齐失败'); return; }
+    // Sanity bound: align() is single-step and mis-fits past small rotations
+    // (a 30-point template already fails at 20°); totalDev separates a good
+    // fit (≈0) from a bad one (≥18 m measured).  Applying a bad fit would
+    // overwrite a good origin and push a wrong SHOW_ORIENTATION, so refuse
+    // and say what to do instead of leaving a toast number as the only signal.
+    if (!plane2d.fitWithinSingleStep(r.totalDev)) {
+        toast.show('自动对齐结果超出单步算法的可信范围（偏离 ' +
+            `${Number(r.totalDev).toFixed(1)} m），未应用；` +
+            '请手动设置舞步原点，或用表盘微调');
+        return;
+    }
     // apply the computed origin + dance rotation to the GCS
     const setRes = await ipc.planeOriginSet({
         lat: r.origin.lat, lng: r.origin.lng,

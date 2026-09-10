@@ -48,6 +48,24 @@ export function placementKey(origin, vehicles) {
     return `${theta}|${o.lat}|${o.lng}|${vs}`;
 }
 
+// MAX_SINGLE_STEP_DEV_M / fitWithinSingleStep - sanity bound on the auto-align
+// result before app.js applies it.  align() is SINGLE-STEP: the assignment is
+// done at θ=0, so a large rotation mis-pairs and the fitted angle (and
+// totalDev) go wrong.  Measured with error-free synthetic layouts: a 30-point
+// grid is exact up to 10° and jumps to 51.7 m at 20°; a 5-point set is exact
+// up to 40° and jumps to 18.81 m at 50°.  A good fit is ≈ 0, so 5 m leaves a
+// large margin both ways.  A caller must NOT apply an out-of-range fit: it
+// would overwrite a good origin and push a wrong SHOW_ORIENTATION.
+// ponytail: one fixed bound, not normalised per point.  totalDev is the
+// 2-norm of the match residuals, so it grows as √n and a very large fleet
+// with noisy GPS could false-reject - the safe direction, since the operator
+// is then told to set the origin manually.  Upgrade path: compare
+// totalDev / Math.sqrt(matched.length) against a per-point bound.
+export const MAX_SINGLE_STEP_DEV_M = 5.0;
+export function fitWithinSingleStep(totalDev) {
+    return Number(totalDev) <= MAX_SINGLE_STEP_DEV_M;
+}
+
 let gesture = null;                                  // {sx,sy, pan, moved}
 let suppressClick = false;
 

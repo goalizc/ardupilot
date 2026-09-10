@@ -649,3 +649,60 @@ test('drawPlacementLayer shows the legend and an empty-state hint',
         assert.ok(box.x > 800 / 2 && box.y > 600 / 2,
             'legend in the bottom-right quadrant: ' + JSON.stringify(box));
     });
+
+// 自动对齐的 sanity bound：fitWithinSingleStep 决定 app.js 是否允许把拟合
+// 出的 origin/θ 写进服务端。align() 的分配步固定做在 θ=0 上，大角度会
+// 误配，拟合角与 totalDev 都会变错。实测（零误差合成摆位）：
+//   30 点规则网格：0–10° ≈ 0.001 m，20° 起 51.7 m
+//   5 点夹具：     0–40° ≈ 0 m，     50°   18.81 m
+// totalDev 是匹配残差的 2-范数（随点数按 √n 增长）。阈值 5 m：良合有数千
+// 倍余量，实测最坏下限 18.81 m 仍有 3.8 倍余量。
+test('single-step fit guard accepts good fits and rejects the measured bad ones',
+    async () => {
+        const { fitWithinSingleStep, MAX_SINGLE_STEP_DEV_M } = await load();
+        assert.strictEqual(MAX_SINGLE_STEP_DEV_M, 5);
+        assert.strictEqual(fitWithinSingleStep(0.001), true, 'good fit');
+        assert.strictEqual(fitWithinSingleStep(5), true, 'exactly at the bound');
+        assert.strictEqual(fitWithinSingleStep(5.01), false, 'over the bound');
+        assert.strictEqual(fitWithinSingleStep(18.81), false,
+            'smallest measured bad fit (5 points @ 50deg)');
+        assert.strictEqual(fitWithinSingleStep(NaN), false,
+            'a missing totalDev must not pass');
+    });
+
+test('the guard verdict follows the real fit at the measured angles',
+    async () => {
+        const { fitWithinSingleStep } = await load();
+        const { align } = require('../fleet/autoalign.js');
+        const { designToSite } = require('../fleet/geo.js');
+        const M_PER_DEG = 111320.0, DEG = Math.PI / 180;
+        const ref = { lat: -35.363261, lng: 149.165230 };
+        const tx = 50, ty = -30;
+        const at = (designed, deg) => {
+            const positions = designed.map(({ x, y }) => {
+                const s = designToSite(x, y, deg);
+                return { lat: ref.lat + (s.north + ty) / M_PER_DEG,
+                         lng: ref.lng + (s.east + tx)
+                             / (M_PER_DEG * Math.cos(ref.lat * DEG)) };
+            });
+            return align({ positions, designed });
+        };
+        const grid30 = [];
+        for (let i = 0; i < 6; i++) {
+            for (let j = 0; j < 5; j++) {
+                grid30.push({ x: i * 20 - 50, y: j * 20 - 40 });
+            }
+        }
+        const five = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 0, y: 15 },
+                      { x: 20, y: 15 }, { x: -12, y: 7 }];
+        for (const r of [at(grid30, 10), at(five, 40)]) {
+            assert.ok(r.totalDev < 1, 'good fit dev ' + r.totalDev);
+            assert.strictEqual(fitWithinSingleStep(r.totalDev), true,
+                'good fit dev ' + r.totalDev);
+        }
+        for (const r of [at(grid30, 20), at(five, 50)]) {
+            assert.ok(r.totalDev >= 18, 'bad fit dev ' + r.totalDev);
+            assert.strictEqual(fitWithinSingleStep(r.totalDev), false,
+                'bad fit dev ' + r.totalDev);
+        }
+    });
