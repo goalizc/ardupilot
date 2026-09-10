@@ -63,16 +63,28 @@ test('fitProcrustes recovers a known rotation and translation', () => {
     assert.ok(Math.abs(t[1] - ty) < 1e-6, 'ty ' + t[1]);
 });
 
+// cwSite - the site-frame position of a design point (C_g x=东/y=北)
+// rotated by the SHOW rotation θ, which is CLOCKWISE positive (north→east)
+// exactly like geo.designToSite / the firmware rotate_show_NE_mm:
+//   east' = e·cosθ + n·sinθ ;  north' = n·cosθ − e·sinθ
+// The fixture MUST use this matrix (not its inverse): with the CCW matrix
+// the fitted angle comes out negated, which used to cement the wrong sign
+// in align()'s `rotationDeg`.
+function cwSite(e, n, deg) {
+    const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    return { east: e * c + n * s, north: n * c - e * s };
+}
+
 test('align recovers a known origin and rotation', () => {
     const { align } = require('../fleet/autoalign.js');
     const M_PER_DEG = 111320.0, DEG = Math.PI / 180;
     const ref = { lat: -35.363261, lng: 149.165230 };
-    const th = 40 * Math.PI / 180, ct = Math.cos(th), st = Math.sin(th);
     const tx = 50, ty = -30;
     const designed = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 0, y: 15 }, { x: 20, y: 15 }];
-    const fake = designed.map(({ x, y }) => ({
-        x: ct * x - st * y + tx, y: st * x + ct * y + ty,
-    }));
+    const fake = designed.map(({ x, y }) => {
+        const s = cwSite(x, y, 40);
+        return { x: s.east + tx, y: s.north + ty };
+    });
     const positions = fake.map(({ x: e, y: n }) => ({
         lat: ref.lat + n / M_PER_DEG,
         lng: ref.lng + e / (M_PER_DEG * Math.cos(ref.lat * DEG)),
@@ -84,6 +96,52 @@ test('align recovers a known origin and rotation', () => {
     assert.strictEqual(res.matched.length, designed.length, 'all matched');
     for (const m of res.matched) {
         assert.ok(m.fileIndex >= 0 && m.sysidIndex >= 0 && m.dev < 1.0, JSON.stringify(m));
+    }
+});
+
+// 跨层一致性（autoalign spec 2026-09-08 §5：「align → setFieldOrientation
+// 落到机位上」从未写过）。align() 返回的 θ 会被 app.js 原样交给服务端
+// （planeOriginSet.orientation → SHOW_ORIENTATION），服务端/固件随后用
+// geo.designToSite 把设计位点转到场地帧。因此必须证明：用 align 拟合出的
+// θ 与 origin 经 designToSite/designToGps 映射后，正好落在无人机上。
+// 这条断言在 θ 符号写反时失败（映射误差 = 2θ，200 m 量级），是 CF-1 的
+// 跨层守卫。
+// 角度范围限于 ±40°：align() 的分配步在 θ=0 上做，spec §2.2 注/§7 已把
+// 「单步 → ICP 迭代」显式列为后续（实测 |θ|≳50° 会误分配，见报告
+// NEW-F1）。这里只锁已有算法能力内的跨层契约，不假装覆盖更大角度。
+test('align theta maps the design points onto the vehicles (spec §5)', () => {
+    const { align } = require('../fleet/autoalign.js');
+    const { designToSite, designToGps } = require('../fleet/geo.js');
+    const M_PER_DEG = 111320.0, DEG = Math.PI / 180;
+    const ref = { lat: -35.363261, lng: 149.165230 };
+    const designed = [{ x: 0, y: 0 }, { x: 20, y: 0 }, { x: 0, y: 15 },
+                      { x: 20, y: 15 }, { x: -12, y: 7 }];
+    for (const deg of [0, 15, 40]) {
+        const tx = 50, ty = -30;
+        const fake = designed.map(({ x, y }) => {
+            const s = cwSite(x, y, deg);
+            return { east: s.east + tx, north: s.north + ty };
+        });
+        const positions = fake.map(({ east: e, north: n }) => ({
+            lat: ref.lat + n / M_PER_DEG,
+            lng: ref.lng + e / (M_PER_DEG * Math.cos(ref.lat * DEG)),
+        }));
+        const res = align({ positions, designed });
+        assert.ok(res.ok, JSON.stringify(res));
+        // angular difference (mod 360: 359.99999 means 0)
+        const diff = Math.abs(((res.rotationDeg - deg + 540) % 360) - 180);
+        assert.ok(diff < 0.5, `fitted ${res.rotationDeg} for ${deg}`);
+        for (const m of res.matched) {
+            const d = designed[m.fileIndex];
+            const site = designToSite(d.x, d.y, res.rotationDeg);
+            const gps = designToGps(site.east, site.north, res.origin);
+            const vlat = positions[m.sysidIndex].lat;
+            const vlng = positions[m.sysidIndex].lng;
+            const err = Math.hypot((gps.lat - vlat) * M_PER_DEG,
+                (gps.lng - vlng) * M_PER_DEG * Math.cos(ref.lat * DEG));
+            assert.ok(err < 1.0,
+                `θ=${deg} file=${m.fileIndex} lands ${err.toFixed(3)} m off`);
+        }
     }
 });
 

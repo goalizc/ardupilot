@@ -140,7 +140,13 @@ function align({ positions, designed }) {
         totalDev += dev * dev;
         matched.push({ fileIndex: i, sysidIndex: j, dev });
     }
-    const rotationDeg = ((theta * 180 / Math.PI) % 360 + 360) % 360;
+    // fitProcrustes returns the angle of the standard CCW rotation that
+    // maps the template onto the fleet.  Every consumer of this value
+    // (geo.designToSite, plane2d.projectDance, firmware SHOW_ORIENTATION)
+    // uses the site convention, which is CLOCKWISE positive (north->east),
+    // i.e. the INVERSE rotation -- so negate before returning.  Returning
+    // the raw fitted angle applies the inverse of the fit (error 2θ).
+    const rotationDeg = (((-theta * 180 / Math.PI) % 360) + 360) % 360;
     // template (0,0) lands at t (east,north, relative to ref) -> the origin.
     const origin = toLatLng(t[0], t[1], ref);
     return { ok: true, origin, rotationDeg, totalDev: Math.sqrt(totalDev),
