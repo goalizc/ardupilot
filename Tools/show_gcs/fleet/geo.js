@@ -1,13 +1,13 @@
 // fleet/geo - plane-frame geometry for the 二维 view and show upload
 // placement (spec view2d §2, upload spec §2).  Pure functions used by
-// the main process (snapshot x/y/heading) and tests.  Convention:
-// show frame x = north within the show, y = east; the GCS origin is
-// the single show-space origin the whole fleet shares.
-//
-// Conversion with a rotated show axis (orientation = clockwise degrees
-// of the show's north axis from true north, as in SHOW_ORIENTATION):
-//   sx = relN * cosθ + relE * sinθ
-//   sy = −relN * sinθ + relE * cosθ
+// the main process (snapshot x/y/heading) and tests.  Convention
+// (coordinate-xeyn-rework §2): both the design frame C_g and the site
+// frame C_g are x=东/east, y=北/north, z=up, right-handed; they differ
+// only by the dance rotation θ, applied once by designToSite() below.
+// The GCS origin is the single show-space origin the whole fleet shares.
+// (The pre-rework "x=north, y=east" convention is gone: gpsToPlane /
+// gpsToDesign return x=east, y=north and the rotation is clockwise
+// positive, matching firmware SHOW_ORIENTATION.)
 const EARTH_M_PER_DEG = 111320;
 
 function toRad(deg) { return deg * Math.PI / 180; }
