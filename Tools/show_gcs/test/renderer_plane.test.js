@@ -1107,6 +1107,105 @@ test('dragging the origin moves the show and recomputes the deviation live',
         }
     });
 
+// 画什么（连线/菱形/红圈）必须由**本地重算的偏差**决定，而不是由 plan 把它
+// 分进了 match 还是 overDev：否则拉远时颜色实时变红、可服务端一重算把这一对
+// 挪进 overDev，连线与菱形就整条消失、只剩红圈——用户报的「本来有对位关系，
+// 突然就没有了」。
+test('a pair the plan put in overDev still draws its line and marker',
+    async () => {
+        global.window = global.window || {};
+        const saved = global.window.gcsTokens;
+        global.window.gcsTokens = { COLORS: { ok: '#0F0', warn: '#FA0',
+                                              danger: '#F00', accent: '#0FF' } };
+        const { drawPlacementLayer, setFieldOrientation, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        setFieldOrientation(0);
+        actions.setShowlib({ name: 'ink',
+            files: [{ name: 'a.show', designed: { x: 0, y: 100 } }] });
+        actions.setVehicles([{ sysid: 1, x: 100, y: 100 }]);   // 偏离 100 m
+        try {
+            const ctx = fakeCtx();
+            drawPlacementLayer(ctx, 800, 600, { on: true,
+                plan: { orientation: 0, devThreshold: 1.0, match: [],
+                        overDev: [{ file: 'a.show', sysid: 1, dev: 100,
+                                    siteEast: 0, siteNorth: 100 }],
+                        missingFiles: [], conflicts: [] } });
+            // 设计位点 (东0,北100) -> 屏 (400,200)，菱形顶点 (400,193)
+            assert.ok(ctx.strokes.length > 0 && ctx.strokes[0].style === '#F00',
+                'the over-dev pair keeps its line: '
+                + JSON.stringify(ctx.strokes));
+            assert.ok(ctx.moves.some((p) => p.x === 400 && p.y === 193),
+                'and its designed marker: ' + JSON.stringify(ctx.moves));
+            assert.ok(ctx.arcs.some((a) => a.r === 9),
+                'and the warning ring at the aircraft: '
+                + JSON.stringify(ctx.arcs));
+        } finally {
+            actions.setShowlib(null);
+            actions.setVehicles([]);
+            setFieldOrientation(0);
+            global.window.gcsTokens = saved;
+        }
+    });
+
+// 反过来：plan 说这一对是 match（偏差 0），但按当前 θ 重算后偏离很远——菱形
+// 与连线留着（它们就是「该在哪」的参考），同时补上机位处的红圈。
+test('a match that drifted out of threshold gains the warning ring',
+    async () => {
+        global.window = global.window || {};
+        const saved = global.window.gcsTokens;
+        global.window.gcsTokens = { COLORS: { ok: '#0F0', warn: '#FA0',
+                                              danger: '#F00', accent: '#0FF' } };
+        const { drawPlacementLayer, setFieldOrientation, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        setFieldOrientation(90);           // plan 还是 0° 时算的
+        actions.setShowlib({ name: 'ink',
+            files: [{ name: 'a.show', designed: { x: 0, y: 100 } }] });
+        actions.setVehicles([{ sysid: 1, x: 0, y: 100 }]);
+        try {
+            const ctx = fakeCtx();
+            drawPlacementLayer(ctx, 800, 600, { on: true,
+                plan: { orientation: 0, devThreshold: 1.0,
+                        match: [{ file: 'a.show', sysid: 1, dev: 0,
+                                  siteEast: 0, siteNorth: 100 }],
+                        overDev: [], missingFiles: [], conflicts: [] } });
+            // θ=90：设计正北 100 -> 场地东 100；机位仍在正北 100 -> 偏差 141.42
+            assert.strictEqual(ctx.strokes[0].style, '#F00',
+                'line colour follows the recompute: '
+                + JSON.stringify(ctx.strokes));
+            assert.ok(ctx.moves.some((p) => p.x === 500 && p.y === 293),
+                'marker still drawn at the designed point: '
+                + JSON.stringify(ctx.moves));
+            assert.ok(ctx.arcs.some((a) => a.r === 9),
+                'warning ring added at the aircraft: '
+                + JSON.stringify(ctx.arcs));
+        } finally {
+            actions.setShowlib(null);
+            actions.setVehicles([]);
+            setFieldOrientation(0);
+            global.window.gcsTokens = saved;
+        }
+    });
+
+// 「不定时的重刷」：key 里含机位**原始** x/y，GPS 抖动每次快照都改 key，于是
+// 每 ~200 ms 就重算一次对位（用户看到的不定时刷新）。分类现在由渲染层实时
+// 重算，服务端重算只负责**配对**，亚米级抖动不该触发它。
+test('placementKey ignores sub-metre jitter but follows a real move',
+    async () => {
+        const { placementKey } = await load();
+        const o = { lat: 1, lng: 2, orientation: 0 };
+        const base = placementKey(o, [{ sysid: 1, x: 10, y: 10 }]);
+        assert.strictEqual(base,
+            placementKey(o, [{ sysid: 1, x: 10.3, y: 9.8 }]),
+            'sub-metre GPS jitter must not invalidate the assignment');
+        assert.notStrictEqual(base,
+            placementKey(o, [{ sysid: 1, x: 11.5, y: 10 }]),
+            'a metre-scale move still does');
+    });
+
 // 自动对齐的 sanity bound：fitWithinSingleStep 决定 app.js 是否允许把拟合
 // 出的 origin/θ 写进服务端。align() 的分配步固定做在 θ=0 上，大角度会
 // 误配，拟合角与 totalDev 都会变错。实测（零误差合成摆位）：

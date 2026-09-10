@@ -53,9 +53,15 @@ export function togglePlacementLayer(layer) {
 export function placementKey(origin, vehicles) {
     const o = origin || {};
     const theta = Number(o.orientation) || 0;
+    // Vehicle positions are quantised to 1 m.  The classification is computed
+    // at draw time from the live positions, so all a recompute still adds is
+    // the ASSIGNMENT - and sub-metre GPS jitter cannot change which aircraft is
+    // nearest a show file.  Keying on raw x/y made every jittering snapshot
+    // invalidate the plan (roughly every 200 ms), which the operator saw as the
+    // placement re-shuffling by itself while nothing had actually moved.
     const vs = (vehicles || [])
         .filter((v) => typeof v.x === 'number')
-        .map((v) => `${v.sysid}:${v.x},${v.y}`).join(';');
+        .map((v) => `${v.sysid}:${Math.round(v.x)},${Math.round(v.y)}`).join(';');
     return `${theta}|${o.lat}|${o.lng}|${vs}`;
 }
 
@@ -536,11 +542,31 @@ export function drawPlacementLayer(ctx, w, h, layer) {
             stats.matched++;
         }
     };
-    for (const m of plan.match || []) {
+    // Every pair the server assigned, drawn according to the deviation computed
+    // for the theta/drag being drawn - NOT according to which bucket the plan
+    // put it in.  The ink used to follow the plan's match/overDev split, so as
+    // soon as a refresh moved a pair into overDev its line and marker vanished
+    // and only the warning ring was left: reported as "the pairing just
+    // disappeared by itself", and the reason the layer looked frozen even after
+    // the colours had been made live.
+    for (const m of [...(plan.match || []), ...(plan.overDev || [])]) {
         const v = veh.get(m.sysid);
         if (!v) { count(Number(m.dev)); continue; }
         const site = matchSitePoint(m, theta, planTheta);
-        if (!site) { unplotted++; count(Number(m.dev)); continue; }
+        if (!site) {
+            // no designed reference for this entry (stale browser-mode server
+            // plus a show set that cannot resolve the file): keep the aircraft
+            // marked with its ring, and report the missing point
+            unplotted++;
+            const known = Number(m.dev);
+            count(known);
+            const pv = project(w, h, v.y, v.x);
+            ctx.strokeStyle = color(Number.isFinite(known)
+                ? colFor(known) : 'warn');
+            ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(pv.x, pv.y, 9, 0, Math.PI * 2); ctx.stroke();
+            continue;
+        }
         const dev = devOf(m, site, v);
         count(dev);
         // project takes (north, east); C_g is (east, north).
@@ -561,20 +587,13 @@ export function drawPlacementLayer(ctx, w, h, layer) {
         ctx.fillStyle = color('accent');
         diamondPath(ctx, pd.x, pd.y, 7);
         ctx.fill();
-    }
-    // over-dev vehicles: no reference is drawn for them (the plan lists them
-    // without a usable match), so just a warning ring at the vehicle position,
-    // coloured by the same recomputed deviation.
-    for (const m of plan.overDev || []) {
-        const v = veh.get(m.sysid);
-        if (!v) { count(Number(m.dev)); continue; }
-        const site = matchSitePoint(m, theta, planTheta);
-        const dev = devOf(m, site, v);
-        count(dev);
-        const pv = project(w, h, v.y, v.x);
-        ctx.strokeStyle = color(colFor(dev));
-        ctx.lineWidth = 1.5;
-        ctx.beginPath(); ctx.arc(pv.x, pv.y, 9, 0, Math.PI * 2); ctx.stroke();
+        // over-dev aircraft get the warning ring on top of the reference line
+        if (dev > thr) {
+            ctx.globalAlpha = 1;
+            ctx.strokeStyle = color(colFor(dev));
+            ctx.lineWidth = 1.5;
+            ctx.beginPath(); ctx.arc(pv.x, pv.y, 9, 0, Math.PI * 2); ctx.stroke();
+        }
     }
     ctx.globalAlpha = 1;
     drawPlacementLegend(ctx, w, h, stats, unplotted);
