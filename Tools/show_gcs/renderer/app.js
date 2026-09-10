@@ -40,13 +40,16 @@ const viewModes = {
 const registeredViews = () => Object.keys(viewModes);
 
 function fitCanvas() {
-    const r = canvas.parentElement.getBoundingClientRect();
+    // size the drawing buffer from the CANVAS's own laid-out box.  Using the
+    // parent's rect made the canvas claim the whole stage (the filterbar's
+    // height too), so the bottom of the drawing - the placement legend - was
+    // clipped away by #stage's overflow:hidden.
+    const w = canvas.clientWidth || 300;
+    const h = canvas.clientHeight || 200;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.max(10, r.width * dpr);
-    canvas.height = Math.max(10, r.height * dpr);
+    canvas.width = Math.max(10, Math.round(w * dpr));
+    canvas.height = Math.max(10, Math.round(h * dpr));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    canvas.style.width = `${r.width}px`;
-    canvas.style.height = `${r.height}px`;
 }
 window.addEventListener('resize', fitCanvas);
 
