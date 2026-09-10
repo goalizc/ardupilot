@@ -344,6 +344,12 @@ function main() {
             check('a view rotation set outside the dial reaches its input box',
                 viewBox === '17', 'box=' + viewBox);
 
+            // ② 比例尺只剩画布左下角一处（plane2d.scaleReadout）：viewbar 里
+            // 曾经还有第二份「网格跨度」读数，已按用户要求合并删除，这里挡住
+            // 它悄悄回来。
+            check('the viewbar no longer carries a second scale readout',
+                !(await js(win, exists('#stage .viewbar [data-scale]'))));
+
             await js(win, `document.querySelector(
                 '#filterbar [data-view="points"]').click()`);
             await waitFor(win, `(() => { const b = document.querySelector(

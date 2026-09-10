@@ -357,10 +357,14 @@ export function gridStep(s) {
     return 5000;
 }
 
-// scaleLabel - "<step> m" (one grid cell span) for the viewbar scale
-// readout (how many metres one grid cell spans at the current zoom).
-export function scaleLabel() {
-    return `${gridStep(view.s)} m`;
+// scaleReadout - the ONE scale readout, drawn bottom-left on the canvas.
+// It merges the two readouts that used to exist (the viewbar's "how many
+// metres one grid cell spans" and the canvas's "how many metres one pixel
+// is") into a single line in a single unit style.  The view rotation is NOT
+// repeated here: the viewbar's own rotation input already shows it.
+export function scaleReadout() {
+    return `1 像素 ≈ ${(1 / view.s).toFixed(2)} m`
+        + ` · 网格 ≈ ${gridStep(view.s)} m`;
 }
 
 // matchSitePoint - the designed (site-frame) point a match must be drawn at.
@@ -747,8 +751,7 @@ export function draw(ctx, live) {
     } else {
         ctx.fillStyle = color('text-faint');
         ctx.font = `11px ${mono()}`;
-        ctx.fillText(`1px ≈ ${(1 / view.s).toFixed(2)} m · 旋转 ${Math.round(view.phi)}°`,
-            8, h - 8);
+        ctx.fillText(scaleReadout(), 8, h - 8);
     }
     // fixed compass in the top-left corner: always true north, so the
     // show-frame orientation stays readable when the user spins the view

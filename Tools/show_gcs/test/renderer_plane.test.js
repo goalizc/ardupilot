@@ -236,8 +236,25 @@ test('rotatePoints spins the nose to a heading direction', async () => {
     assert.ok(Math.abs(d0 - d1) < 1e-9, 'wing distance preserved');
 });
 
-// gridStep / scaleLabel - the viewbar scale readout: the grid cell spans
-// a "nice" number of metres, and the label reports it for the current
+// ② 比例尺合并：右上 viewbar 的「网格跨度」读数已删除，只剩左下角画布这一
+// 处，且两种量纲统一成「像素」风格；旋转角不在这里重复（viewbar 已有旋转
+// 输入框）。gridStep 的 nice-step 计算本身不变。
+test('scaleReadout merges both readouts into one pixel-style line', async () => {
+    const { scaleReadout, _view } = await load();
+    const v = _view();
+    v.s = 3.2;              // 1 px = 0.3125 m；64/3.2 = 20 -> 网格 20 m
+    try {
+        const label = scaleReadout();
+        assert.ok(label.includes('1 像素 ≈ 0.31 m'), label);
+        assert.ok(label.includes('网格 ≈ 20 m'), label);
+        assert.ok(!label.includes('旋转'), '旋转角不重复：' + label);
+        assert.ok(!label.includes('1px'), '统一用「像素」而不是 px：' + label);
+    } finally {
+        v.s = 1;
+    }
+});
+
+// gridStep - the grid cell spans a "nice" number of metres at the current
 // zoom.
 test('gridStep picks a nice metre spacing for the zoom', async () => {
     const { gridStep } = await load();
@@ -249,18 +266,6 @@ test('gridStep picks a nice metre spacing for the zoom', async () => {
     assert.strictEqual(gridStep(64), 1);
 });
 
-test('scaleLabel reads the current view zoom', async () => {
-    const { scaleLabel, _view } = await load();
-    const v = _view();
-    v.s = 3.2;                     // 64/3.2 = 20 -> step 20m
-    try {
-        const label = scaleLabel();
-        assert.ok(label.includes('20'), label);
-        assert.ok(label.includes('m'), label);   // "20 m", no 一格 prefix
-    } finally {
-        v.s = 1;
-    }
-});
 
 // The grid must cover the whole canvas even with the view rotated.  A
 // screen corner maps to a rotated world point, so the visible world area

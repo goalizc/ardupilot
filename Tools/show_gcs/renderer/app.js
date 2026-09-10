@@ -136,7 +136,6 @@ function renderFrame() {
         : vm.draw(live);
     emptyState.classList.toggle('hidden', n > 0);
     if (gesture && gesture.active) drawMarquee(gesture);
-    refreshScaleLabel();
 }
 
 function queueFrame() {
@@ -145,13 +144,8 @@ function queueFrame() {
     requestAnimationFrame(() => { rafPending = false; renderFrame(); });
 }
 
-// scaleLabelEl - the viewbar scale readout (populated by buildViewBar).
-let scaleLabelEl = null;
-function refreshScaleLabel() {
-    if (scaleLabelEl && plane2d.scaleLabel) {
-        scaleLabelEl.textContent = plane2d.scaleLabel();
-    }
-}
+// 比例尺只有一处：画布左下角（plane2d.scaleReadout，随 draw() 每帧重画）。
+// viewbar 里曾经还有一份「网格跨度」读数，已按用户要求合并删除。
 
 canvas.addEventListener('mousedown', (e) => {
     if (state.view !== 'points') {
@@ -472,8 +466,7 @@ function buildViewBar() {
            <span class="field-dial" data-dial><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="9"/><line x1="12" y1="12" x2="12" y2="4"/></svg></span>
            <input class="field-deg" data-fielddeg value="0" type="text" inputmode="numeric" autocomplete="off" title="舞步绕原点旋转角(°)" /><span class="deg-unit">°</span>
          </span>
-         <span class="vsep"></span>
-         <span class="viewbar-scale" data-scale>-- m</span>`;
+         <span class="vsep"></span>`;
     bar.addEventListener('click', (e) => {
         // clicks on the SVG icon bubble to the button; resolve the
         // nearest control so icon-area clicks work too.
@@ -487,8 +480,6 @@ function buildViewBar() {
         else if (act === 'align') autoAlignPlacement();
         else if (act === 'placement') togglePlacementLayer();
     });
-    scaleLabelEl = bar.querySelector('[data-scale]');
-    refreshScaleLabel();
 
     // ---- rotation dials: 视口旋转(view.phi) + 舞步绕原点旋转(fieldOrientation) -------- //
     const fielddegInput = bar.querySelector('[data-fielddeg]');
