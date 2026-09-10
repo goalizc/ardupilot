@@ -1018,6 +1018,95 @@ test('the plan deviation stays authoritative while the plan is current',
         }
     });
 
+// ③ 原点可拖动：十字的命中测试与拖动量都是纯函数，先在 node 里钉住。
+test('originHitTest hits the cross and nothing far from it', async () => {
+    const { originHitTest, originScreenPos, beginOriginDrag, endOriginDrag,
+            _view } = await load();
+    const v = _view();
+    v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+    beginOriginDrag();
+    try {
+        // 800x600 canvas: 场地原点 (0,0) 落在画布中心
+        assert.deepStrictEqual(originScreenPos(800, 600), { x: 400, y: 300 });
+        assert.strictEqual(originHitTest(400, 300, 800, 600), true,
+            'the cross itself is a hit');
+        assert.strictEqual(originHitTest(412, 300, 800, 600), true,
+            'within the 12 px grab radius');
+        assert.strictEqual(originHitTest(414, 300, 800, 600), false,
+            'outside the grab radius is not a hit');
+        assert.strictEqual(originHitTest(200, 200, 800, 600), false);
+    } finally {
+        endOriginDrag();
+    }
+});
+
+test('the origin drag accumulates and returns the world delta', async () => {
+    const { beginOriginDrag, moveOriginDrag, endOriginDrag, originDragDelta,
+            originScreenPos, _view } = await load();
+    const v = _view();
+    v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+    assert.strictEqual(originDragDelta(), null, 'no drag before it starts');
+    beginOriginDrag();
+    assert.deepStrictEqual(originDragDelta(), { east: 0, north: 0 });
+    moveOriginDrag(30, -10);
+    assert.deepStrictEqual(originDragDelta(), { east: 30, north: -10 });
+    // the cross follows the drag (east right, north up on screen)
+    assert.deepStrictEqual(originScreenPos(800, 600), { x: 430, y: 310 });
+    assert.deepStrictEqual(endOriginDrag(), { east: 30, north: -10 });
+    assert.strictEqual(originDragDelta(), null, 'cleared on release');
+});
+
+// ③ 拖动期间的实时重绘：十字、舞步设计位点与对位标记一起平移，机队按真实
+// 位置不动；偏差必须按**画出来的**位点重算（此时的 plan 仍是拖动前的，
+// 若继续信它的 dev，颜色会在整个拖动过程中冻住）。
+test('dragging the origin moves the show and recomputes the deviation live',
+    async () => {
+        global.window = global.window || {};
+        const saved = global.window.gcsTokens;
+        global.window.gcsTokens = { COLORS: { ok: '#0F0', warn: '#FA0',
+                                              danger: '#F00', accent: '#0FF' } };
+        const { drawPlacementLayer, setFieldOrientation, beginOriginDrag,
+                moveOriginDrag, endOriginDrag, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        setFieldOrientation(0);
+        actions.setShowlib({ name: 'drag',
+            files: [{ name: 'a.show', designed: { x: 0, y: 100 } }] });
+        actions.setVehicles([{ sysid: 1, x: 0, y: 100 }]);
+        const seen = [];
+        const ctx = fakeCtx();
+        ctx.fillText = (t) => seen.push(String(t));
+        try {
+            // plan 与当前 θ 一致（dev 0，绿），拖动前的一切都正常
+            beginOriginDrag();
+            moveOriginDrag(100, 0);          // 原点东移 100 m
+            drawPlacementLayer(ctx, 800, 600, { on: true,
+                plan: { orientation: 0, devThreshold: 1.0,
+                        match: [{ file: 'a.show', sysid: 1, dev: 0,
+                                  siteEast: 0, siteNorth: 100 }],
+                        overDev: [], missingFiles: [], conflicts: [] } });
+            // 设计位点随之东移到 (东100, 北100) -> 屏 (500,200)
+            assert.ok(ctx.moves.some((p) => p.x === 500 && p.y === 193),
+                'the drawn design point followed the drag: '
+                + JSON.stringify(ctx.moves));
+            // 机位仍在 (0,100)：偏差 100 m > 2×阈值 -> danger，而不是 plan 的 0
+            assert.strictEqual(ctx.strokes[0].style, '#F00',
+                'deviation recomputed from the dragged point: '
+                + JSON.stringify(ctx.strokes));
+            assert.ok(seen.some((t) => t.includes('匹配 0 · 超差 1 · 缺失 0')),
+                'counts follow the drag: ' + JSON.stringify(seen));
+            assert.ok(seen.some((t) => t.includes('最大超差 100.0 m')),
+                'worst deviation follows the drag: ' + JSON.stringify(seen));
+        } finally {
+            endOriginDrag();
+            actions.setShowlib(null);
+            actions.setVehicles([]);
+            setFieldOrientation(0);
+            global.window.gcsTokens = saved;
+        }
+    });
+
 // 自动对齐的 sanity bound：fitWithinSingleStep 决定 app.js 是否允许把拟合
 // 出的 origin/θ 写进服务端。align() 的分配步固定做在 θ=0 上，大角度会
 // 误配，拟合角与 totalDev 都会变错。实测（零误差合成摆位）：

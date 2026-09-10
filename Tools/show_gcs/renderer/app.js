@@ -147,6 +147,31 @@ function queueFrame() {
 // 比例尺只有一处：画布左下角（plane2d.scaleReadout，随 draw() 每帧重画）。
 // viewbar 里曾经还有一份「网格跨度」读数，已按用户要求合并删除。
 
+// ③ 原点拖动：二维视图里的「原点」十字可以拖。拖动期间只移动画面（十字、
+// 舞步设计位点与对位图层随指针平移，机队按真实 GPS 不动），**不发 IPC**；
+// 松手时把累计位移换算成新的 lat/lng 并**一次**落盘。
+// ponytail: 松手时立刻清掉临时偏移，靠现有的 pinFleet/resolvePin 在下一帧
+// 快照落地时补偿 pan。二者之间最多有一帧画面回落（本机 IPC 实测 1 帧量级）；
+// 若服务端很慢则更明显。升级路径：把临时偏移保留到「质心确实移动」的那一帧
+// 再清（与 resolvePin 同一判据），代价是写盘失败时必须额外清一次，否则画面
+// 会永久偏移。
+let originDrag = null;                    // {start:{x,y}} 世界坐标起点
+
+async function finishOriginDrag() {
+    const d = plane2d.endOriginDrag();
+    originDrag = null;
+    if (!d) return;
+    if (Math.hypot(d.east, d.north) < 0.5) return;   // 视为点击，不落盘
+    const conv = await ipc.screenToOrigin({ x: d.east, y: d.north })
+        .catch(() => null);
+    if (!conv || !conv.ok || !conv.origin) {
+        toast.show((conv && conv.reason) || '原点换算失败');
+        return;
+    }
+    // 复用「在此设置原点」的同一条路径：pinFleet + 一次写盘 + 反馈
+    await origin.applyOrigin(conv.origin);
+}
+
 canvas.addEventListener('mousedown', (e) => {
     if (state.view !== 'points') {
         // 二维: middle-button drags to pan; left-button runs the same
@@ -154,6 +179,13 @@ canvas.addEventListener('mousedown', (e) => {
         if (e.button === 1) { plane2d.onDown(e); return; }
         if (e.button !== 0) return;
         const p = canvasPos(e);
+        if (plane2d.originHitTest(p.x, p.y, canvas.clientWidth,
+                                  canvas.clientHeight)) {
+            originDrag = { start: plane2d.screenToWorld(p.x, p.y) };
+            plane2d.beginOriginDrag();
+            suppressClick = true;
+            return;
+        }
         gesture = { x0: p.x, y0: p.y, active: false, live: null };
         suppressClick = false;
         return;
@@ -165,6 +197,13 @@ canvas.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mousemove', (e) => {
+    if (originDrag) {
+        const p = canvasPos(e);
+        const w = plane2d.screenToWorld(p.x, p.y);
+        plane2d.moveOriginDrag(w.x - originDrag.start.x,
+                               w.y - originDrag.start.y);
+        return;
+    }
     if (state.view !== 'points') {
         if (e.buttons === 4) { plane2d.onMove(e); return; }   // middle btn pan
         if (!gesture) return;
@@ -198,6 +237,7 @@ window.addEventListener('mousemove', (e) => {
 });
 
 window.addEventListener('mouseup', (e) => {
+    if (originDrag) { void finishOriginDrag(); return; }
     if (state.view !== 'points' && e.button === 1) {
         plane2d.onUp();
         return;

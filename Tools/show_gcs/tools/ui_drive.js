@@ -350,6 +350,56 @@ function main() {
             check('the viewbar no longer carries a second scale readout',
                 !(await js(win, exists('#stage .viewbar [data-scale]'))));
 
+            // ③ 原点可拖动：在十字上按下-拖动-松手 → 服务端 origin 必须按拖动量
+            // 改变，且方向正确（φ=0 时向右=正东）。拖动期间的画面平移与实时
+            // 偏差由 node 侧绘制用例覆盖；这里覆盖「手势接线 + 一次落盘」。
+            const oBefore = { lat: inst.planeOrigin.lat,
+                              lng: inst.planeOrigin.lng };
+            const dragInfo = await js(win, `(async () => {
+                const p2d = await import('./views/plane2d.js');
+                const cv = document.getElementById('points');
+                const w = cv.clientWidth, h = cv.clientHeight;
+                const o = p2d.originScreenPos(w, h);
+                const r = cv.getBoundingClientRect();
+                const at = (x, y) => ({ clientX: r.left + x, clientY: r.top + y,
+                                        button: 0, bubbles: true });
+                cv.dispatchEvent(new MouseEvent('mousedown', at(o.x, o.y)));
+                window.dispatchEvent(new MouseEvent('mousemove',
+                    at(o.x + 40, o.y)));
+                window.dispatchEvent(new MouseEvent('mouseup',
+                    at(o.x + 40, o.y)));
+                // 视口可能被旋转（本测试台此前的用例把 view rotation 设成
+                // 17°），所以 +40 px 的水平拖动在世界系里是 (东38.25, 北11.69)；
+                // 用它作为「拖动产生的位移」的基准，而不是假设 φ=0。
+                const w0 = p2d.screenToWorld(o.x, o.y);
+                const w1 = p2d.screenToWorld(o.x + 40, o.y);
+                return { s: p2d._view().s, dx: w1.x - w0.x, dy: w1.y - w0.y };
+            })()`);
+            let oMoved = null;
+            const tDrag = Date.now();
+            while (Date.now() - tDrag < 3000) {
+                if (inst.planeOrigin
+                    && (inst.planeOrigin.lng !== oBefore.lng
+                        || inst.planeOrigin.lat !== oBefore.lat)) {
+                    oMoved = { lat: inst.planeOrigin.lat,
+                               lng: inst.planeOrigin.lng };
+                    break;
+                }
+                await sleep(50);
+            }
+            const M_PER_DEG = 111320;
+            const eastMoved = oMoved ? (oMoved.lng - oBefore.lng) * M_PER_DEG
+                * Math.cos(oBefore.lat * Math.PI / 180) : null;
+            const northMoved = oMoved
+                ? (oMoved.lat - oBefore.lat) * M_PER_DEG : null;
+            check('dragging the origin cross saves a new origin moved by the drag',
+                !!oMoved && Math.hypot(eastMoved - dragInfo.dx,
+                                       northMoved - dragInfo.dy) < 0.5,
+                `saved Δ=(${eastMoved && eastMoved.toFixed(2)}, `
+                + `${northMoved && northMoved.toFixed(2)}) m`
+                + ` drag Δ=(${dragInfo.dx.toFixed(2)}, `
+                + `${dragInfo.dy.toFixed(2)}) m (s=${dragInfo.s})`);
+
             await js(win, `document.querySelector(
                 '#filterbar [data-view="points"]').click()`);
             await waitFor(win, `(() => { const b = document.querySelector(

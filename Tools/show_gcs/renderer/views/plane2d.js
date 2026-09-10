@@ -194,7 +194,11 @@ export function fitView() {
     if (lib && lib.files) {
         for (const f of lib.files) {
             const dp = (f.designed && f.designed.x !== undefined) ? f.designed : null;
-            if (dp) pts.push(fieldRotate(dp.x, dp.y, fieldOrientation));   // C_g east/north
+            if (dp) {
+                const r = fieldRotate(dp.x, dp.y, fieldOrientation);
+                const d = dragOrigin || { east: 0, north: 0 };
+                pts.push({ x: r.x + d.east, y: r.y + d.north });   // C_g east/north
+            }
         }
     }
     const w = cv().clientWidth || 300;
@@ -241,7 +245,8 @@ function project(w, h, wx, wy) {
 // The rotation math lives in exactly one place: fieldRotate.
 function projectDance(w, h, xe, yn) {
     const r = fieldRotate(xe, yn, fieldOrientation);
-    return project(w, h, r.y, r.x);   // C_g (east,north) -> project(north,east)
+    const d = dragOrigin || { east: 0, north: 0 };
+    return project(w, h, r.y + d.north, r.x + d.east);
 }
 function unproject(w, h, px, py) {
     const cx = w / 2, cy = h / 2;
@@ -262,6 +267,49 @@ export function screenToWorld(px, py) {
     const h = cvEl.clientHeight || 200;
     const ne = unproject(w, h, px, py);   // {x: north, y: east}
     return { x: ne.y, y: ne.x };          // C_g: x=east, y=north
+}
+
+// --- origin drag ---------------------------------------------------- //
+// Dragging the 「原点」 cross moves the SHOW frame across the field: the cross,
+// the dance design positions and the placement markers all follow the pointer
+// while the fleet keeps its ground position.  The fleet's site coordinates
+// belong to the OLD origin, so the same picture is produced by offsetting the
+// show content by the accumulated world delta - no per-frame IPC, no local
+// copy of the GPS->plane convention (the mapping stays server-side).  On
+// release the caller converts the delta to a lat/lng (screenToOrigin) and
+// saves once; the fleet's coordinates then change by -delta on the next
+// snapshot and the existing pinFleet/resolvePin path compensates the pan, so
+// the picture does not jump.
+let dragOrigin = null;                    // {east, north} world metres
+const ORIGIN_HIT_R = 12;                  // grab radius, screen px
+
+export function originDragDelta() { return dragOrigin; }
+export function beginOriginDrag() {
+    dragOrigin = { east: 0, north: 0 };
+    return dragOrigin;
+}
+export function moveOriginDrag(east, north) {
+    if (!dragOrigin) return null;
+    dragOrigin = { east: Number(east) || 0, north: Number(north) || 0 };
+    renderSoon();
+    return dragOrigin;
+}
+export function endOriginDrag() {
+    const d = dragOrigin;
+    dragOrigin = null;
+    renderSoon();
+    return d;
+}
+// originScreenPos - where the cross is drawn: the frame origin, moved by the
+// drag in progress.
+export function originScreenPos(w, h) {
+    const d = dragOrigin || { east: 0, north: 0 };
+    return project(w, h, d.north, d.east);
+}
+// originHitTest - is a canvas point on the cross (so a drag may start)?
+export function originHitTest(px, py, w, h) {
+    const o = originScreenPos(w, h);
+    return Math.hypot(px - o.x, py - o.y) <= ORIGIN_HIT_R;
 }
 
 function zoomAt(mx, my, f) {
@@ -464,10 +512,16 @@ export function drawPlacementLayer(ctx, w, h, layer) {
     // was computed at, and reusing it would leave the colours and the counts
     // frozen until the debounced server round trip landed (measured ~0.2–2.5 s
     // away) even though the geometry had already rotated with the dial.
-    const planIsCurrent = Number.isFinite(planTheta) && planTheta === theta;
+    // A drag in progress moves the whole show frame across the field while the
+    // fleet's site coordinates still belong to the old origin, so the plan is
+    // not current either: its deviations describe the pre-drag origin.
+    const d = dragOrigin || { east: 0, north: 0 };
+    const planIsCurrent = Number.isFinite(planTheta) && planTheta === theta
+        && !dragOrigin;
     const devOf = (m, site, v) => (planIsCurrent && Number.isFinite(m.dev)
         ? Number(m.dev)
-        : (site ? Math.hypot(v.x - site.east, v.y - site.north)
+        : (site ? Math.hypot(v.x - (site.east + d.east),
+                             v.y - (site.north + d.north))
                 : Number(m.dev)));
     // matched entries: fixed designed point <-> vehicle, coloured by dev
     let unplotted = 0;
@@ -490,7 +544,7 @@ export function drawPlacementLayer(ctx, w, h, layer) {
         const dev = devOf(m, site, v);
         count(dev);
         // project takes (north, east); C_g is (east, north).
-        const pd = project(w, h, site.north, site.east);
+        const pd = project(w, h, site.north + d.north, site.east + d.east);
         const pv = project(w, h, v.y, v.x);
         ctx.strokeStyle = color(colFor(dev));
         ctx.globalAlpha = 0.85;
@@ -693,7 +747,7 @@ export function draw(ctx, live) {
     // origin marker: a small cross with the 「原点」 label set away from
     // any vehicle so it never sits on a symbol.  (The north direction is
     // shown by the fixed compass in the corner, not here.)
-    const o = project(w, h, 0, 0);
+    const o = originScreenPos(w, h);
     ctx.strokeStyle = color('text-faint');
     ctx.lineWidth = 1.2;
     ctx.beginPath();
