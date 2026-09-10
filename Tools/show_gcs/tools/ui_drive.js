@@ -191,13 +191,46 @@ function main() {
                 await js(win, `document.querySelectorAll('#stage .viewbar button')
                     .length >= 4`));
 
-            // 舞步对位图层按钮：此前零点击覆盖，至少保证接线不抛异常
+            // 舞步对位图层按钮：此前零点击覆盖。断言必须看**点击的可观测
+            // 效果**，不能只看按钮还在不在——按钮是 app.js 建的静态 DOM、
+            // 永不被移除，那样恒真=空转；而且 DOM 监听器抛错只进
+            // window.onerror，click() 本身不会失败。
+            // 这里用「图层开着 → 点击后必须被关掉」验证按钮的处理链：
+            // viewbar click → closest('[data-act]') → togglePlacementLayer()
+            // → plane2d.togglePlacementLayer(null) → state.showPlacementLayer
+            // = null。点击处理器没跑，state 就还开着，断言即失败。
+            // 覆盖的是同一处理链的**关闭**分支：Electron 传输缺
+            // window.gcs.showlibList（见报告 Fix round 1 finding），
+            // ipc.showlibList() 直接 reject 并被 .catch 吞掉，「开启」分支在
+            // 本 testbed 里走不通。顺带让 Task 6 的图例/空态绘制（空 plan）
+            // 真跑一遍，画崩了这里会炸。
+            await js(win, `(async () => {
+                const { actions } = await import('./core/state.js');
+                actions.setShowPlacementLayer({ on: true, plan: {
+                    orientation: 0, match: [], overDev: [], missingFiles: [],
+                    conflicts: [], devThreshold: 1 } });
+                return true; })()`);
+            const layerBefore = await js(win, `(async () => {
+                const { state } = await import('./core/state.js');
+                return !!(state.showPlacementLayer
+                    && state.showPlacementLayer.on); })()`);
             await js(win, `document.querySelector(
                 '#stage .viewbar button[data-act="placement"]').click()`);
-            await sleep(200);
-            check('placement layer button is clickable and wired',
-                await js(win, `!!document.querySelector(
-                    '#stage .viewbar button[data-act="placement"]')`));
+            // 有界轮询；超时 = 下面断言失败（不静默通过）。
+            const tLayer = Date.now();
+            while (Date.now() - tLayer < 3000) {
+                const on = await js(win, `(async () => {
+                    const { state } = await import('./core/state.js');
+                    return !!state.showPlacementLayer; })()`);
+                if (!on) break;
+                await sleep(50);
+            }
+            const layerAfter = await js(win, `(async () => {
+                const { state } = await import('./core/state.js');
+                return state.showPlacementLayer; })()`);
+            check('placement layer click toggles the layer off (state effect)',
+                layerBefore === true && layerAfter === null,
+                `beforeOn=${layerBefore} after=` + JSON.stringify(layerAfter));
 
             // 表盘回写：先给服务端一个舞步原点，否则 applyOrientation
             // 会被拒绝（toast「请先设置舞步原点」）。
