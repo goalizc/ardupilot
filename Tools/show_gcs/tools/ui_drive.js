@@ -199,11 +199,7 @@ function main() {
             // viewbar click → closest('[data-act]') → togglePlacementLayer()
             // → plane2d.togglePlacementLayer(null) → state.showPlacementLayer
             // = null。点击处理器没跑，state 就还开着，断言即失败。
-            // 覆盖的是同一处理链的**关闭**分支：Electron 传输缺
-            // window.gcs.showlibList（见报告 Fix round 1 finding），
-            // ipc.showlibList() 直接 reject 并被 .catch 吞掉，「开启」分支在
-            // 本 testbed 里走不通。顺带让 Task 6 的图例/空态绘制（空 plan）
-            // 真跑一遍，画崩了这里会炸。
+            // 顺带让 Task 6 的图例/空态绘制（空 plan）真跑一遍，画崩了这里会炸。
             await js(win, `(async () => {
                 const { actions } = await import('./core/state.js');
                 actions.setShowPlacementLayer({ on: true, plan: {
@@ -231,6 +227,33 @@ function main() {
             check('placement layer click toggles the layer off (state effect)',
                 layerBefore === true && layerAfter === null,
                 `beforeOn=${layerBefore} after=` + JSON.stringify(layerAfter));
+
+            // F1：Electron 桥必须同时暴露 9 个 showlib/placement 通道**并且**
+            // 在 main.js 里注册了 handler。只断言 window.gcs 上有方法不够：
+            // 转发器在、ipcMain.handle 缺失时调用只会 reject。之前 9 个全缺，
+            // 于是「开启」分支的 ipc.showlibList() 被 .catch 吞掉 —— 点按钮
+            // 毫无反应。现在开启分支必须真的到达服务端并给出反馈。
+            const bridge = await js(win, `(async () => {
+                const names = ['screenToOrigin', 'showlibList',
+                    'showlibLoadSet', 'showlibLoadZip', 'showlibRemove',
+                    'placementCompute', 'autoAlign', 'placementLayerSet',
+                    'showlibUpload'];
+                const missing = names.filter(
+                    (n) => typeof window.gcs[n] !== 'function');
+                let rejected = null;
+                try { await window.gcs.showlibList(); }
+                catch (e) { rejected = String(e && e.message); }
+                return { missing, rejected };
+            })()`);
+            check('Electron bridge exposes and serves the showlib/placement channels',
+                bridge.missing.length === 0 && bridge.rejected === null,
+                `missing=${JSON.stringify(bridge.missing)} rejected=${bridge.rejected}`);
+            await js(win, `document.querySelector(
+                '#stage .viewbar button[data-act="placement"]').click()`);
+            await waitFor(win,
+                `${textOf('#toast')}.includes('请先加载舞步集')`, 4000,
+                'placement ON branch feedback');
+            check('placement button ON branch reaches the server and reports', true);
 
             // 表盘回写：先给服务端一个舞步原点，否则 applyOrientation
             // 会被拒绝（toast「请先设置舞步原点」）。
