@@ -393,3 +393,53 @@ test('compassNeedle points north at phi=0 and turns with the view', async () => 
     assert.ok(Math.abs(n90.x - 1) < 1e-9, 'n90.x=' + n90.x); // 视口转90°北在右
     assert.ok(Math.abs(n90.y) < 1e-9, 'n90.y=' + n90.y);
 });
+
+// 跨层一致性锁（经验库 E3）：服务端的 designToSite 与渲染层的
+// projectDance 必须在任意角度给出同一个场地位置，否则对位图层的
+// 空心圆与舞步设计位点菱形会再次错位。
+test('geo designToSite and projectDance agree at every angle', async () => {
+    const { designToSite } = require('../fleet/geo.js');
+    const { projectDance, projectToScreen, setFieldOrientation, _view } =
+        await load();
+    const v = _view();
+    v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+    const designed = [{ x: 100, y: 0 }, { x: 0, y: 100 },
+                      { x: -30, y: 55 }, { x: 12, y: -8 }];
+    try {
+        for (const deg of [0, 45, 90, 180, 270, 330]) {
+            setFieldOrientation(deg);
+            for (const d of designed) {
+                const site = designToSite(d.x, d.y, deg);
+                const viaDance = projectDance(800, 600, d.x, d.y);
+                const viaSite = projectToScreen(800, 600, site.north,
+                    site.east);
+                assert.ok(Math.abs(viaDance.x - viaSite.x) < 1e-6
+                    && Math.abs(viaDance.y - viaSite.y) < 1e-6,
+                    `θ=${deg} d=${JSON.stringify(d)} `
+                    + JSON.stringify({ viaDance, viaSite }));
+            }
+        }
+    } finally {
+        setFieldOrientation(0);
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+    }
+});
+
+// 固件锚点：期望值逐字抄自固件自己的单测
+// libraries/AC_ShowManager/tests/test_show_player.cpp:119-142。
+// 固件公式若漂移，在这里留下可追溯的对照点（见 spec Ruling 4）。
+test('designToSite matches the firmware gtest expectations', async () => {
+    const { designToSite } = require('../fleet/geo.js');
+    // ShowEastMapsToEastAtOri0: (0, x=东1000, y=北0) -> north 0, east 1.0
+    const a = designToSite(1, 0, 0);
+    assert.ok(Math.abs(a.north) < 1e-9 && Math.abs(a.east - 1) < 1e-9,
+        JSON.stringify(a));
+    // ShowNorthMapsToNorthAtOri0: (0, x=东0, y=北1000) -> north 1.0, east 0
+    const b = designToSite(0, 1, 0);
+    assert.ok(Math.abs(b.north - 1) < 1e-9 && Math.abs(b.east) < 1e-9,
+        JSON.stringify(b));
+    // ShowEastMapsToSouthAtOri90: (90, x=东1000, y=北0) -> north -1.0, east 0
+    const c = designToSite(1, 0, 90);
+    assert.ok(Math.abs(c.north + 1) < 1e-9 && Math.abs(c.east) < 1e-9,
+        JSON.stringify(c));
+});
