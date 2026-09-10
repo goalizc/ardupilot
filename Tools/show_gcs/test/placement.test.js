@@ -44,3 +44,37 @@ test('assign never lets one vehicle serve two files (R1)', () => {
     assert.strictEqual(plan.match.length, 1);   // one file gets the only vehicle
     assert.strictEqual(plan.missingFiles.length + plan.overDev.length, 1);
 });
+
+// θ 契约：机位摆在正确的场地位点上就必须命中，而不是被判 overDev。
+// 这条用例在修复前会失败（现状忽略 θ，dev=141.4 m）。
+test('assign applies the dance orientation before matching (theta=90)', () => {
+    // 设计点正东 100 m；θ=90° 后应在场地 north=-100 / east=0
+    const files = [{ name: 'a', designed: { x: 100, y: 0 } }];
+    const vehicles = [{ sysid: 1, rx: 0, ry: -100 }];
+    const plan = assign(files, vehicles, { devThreshold: 1, orientation: 90 });
+    assert.strictEqual(plan.match.length, 1, JSON.stringify(plan));
+    assert.strictEqual(plan.match[0].sysid, 1);
+    assert.ok(plan.match[0].dev < 1e-6, 'dev ' + plan.match[0].dev);
+    assert.deepStrictEqual(plan.overDev, []);
+    // 场地位点固定，供渲染层直接绘制
+    assert.ok(Math.abs(plan.match[0].siteEast) < 1e-9,
+        'siteEast ' + plan.match[0].siteEast);
+    assert.ok(Math.abs(plan.match[0].siteNorth + 100) < 1e-9,
+        'siteNorth ' + plan.match[0].siteNorth);
+    assert.strictEqual(plan.orientation, 90);
+});
+
+test('assign without orientation keeps the unrotated design point', () => {
+    const files = [{ name: 'a', designed: { x: 100, y: 0 } }];
+    const plan = assign(files, [{ sysid: 1, rx: 100, ry: 0 }],
+        { devThreshold: 1 });
+    assert.strictEqual(plan.match.length, 1);
+    assert.strictEqual(plan.orientation, 0);
+    assert.ok(Math.abs(plan.match[0].siteEast - 100) < 1e-9);
+});
+
+test('assign returns a self-describing plan', () => {
+    const plan = assign([], [], { devThreshold: 2.5, orientation: 30 });
+    assert.strictEqual(plan.devThreshold, 2.5);
+    assert.strictEqual(plan.orientation, 30);
+});
