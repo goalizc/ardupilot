@@ -107,8 +107,10 @@ test('align recovers a known origin and rotation', () => {
 // 这条断言在 θ 符号写反时失败（映射误差 = 2θ，200 m 量级），是 CF-1 的
 // 跨层守卫。
 // 角度范围限于 ±40°：align() 的分配步在 θ=0 上做，spec §2.2 注/§7 已把
-// 「单步 → ICP 迭代」显式列为后续（实测 |θ|≳50° 会误分配，见报告
-// NEW-F1）。这里只锁已有算法能力内的跨层契约，不假装覆盖更大角度。
+// 「单步 → ICP 迭代」显式列为后续。实测的可信角限**与模板有关**：5 点夹具
+// 到 40° 仍精确、50° 误分配（totalDev 18.81 m），而 30 点模板 20° 就已误
+// 分配（totalDev 51.7 m）——「|θ|≳50° 才失效」是过于乐观的说法。这里只
+// 锁已有算法能力内的跨层契约，不假装覆盖更大角度。
 test('align theta maps the design points onto the vehicles (spec §5)', () => {
     const { align } = require('../fleet/autoalign.js');
     const { designToSite, designToGps } = require('../fleet/geo.js');

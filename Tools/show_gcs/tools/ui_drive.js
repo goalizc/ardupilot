@@ -233,6 +233,8 @@ function main() {
             // 转发器在、ipcMain.handle 缺失时调用只会 reject。之前 9 个全缺，
             // 于是「开启」分支的 ipc.showlibList() 被 .catch 吞掉 —— 点按钮
             // 毫无反应。现在开启分支必须真的到达服务端并给出反馈。
+            // 诚实边界：9 个通道只逐个断言**存在**；真正调用验证 handler
+            // 已注册的只有 showlibList（其余 8 个是存在性检查）。
             const bridge = await js(win, `(async () => {
                 const names = ['screenToOrigin', 'showlibList',
                     'showlibLoadSet', 'showlibLoadZip', 'showlibRemove',
@@ -245,7 +247,7 @@ function main() {
                 catch (e) { rejected = String(e && e.message); }
                 return { missing, rejected };
             })()`);
-            check('Electron bridge exposes and serves the showlib/placement channels',
+            check('Electron bridge exposes the showlib/placement channels and serves showlibList',
                 bridge.missing.length === 0 && bridge.rejected === null,
                 `missing=${JSON.stringify(bridge.missing)} rejected=${bridge.rejected}`);
             await js(win, `document.querySelector(
