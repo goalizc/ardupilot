@@ -362,7 +362,9 @@ function schedulePlacementRefresh() {
         const live = state.showPlacementLayer;
         if (!live || !live.on) return;
         computePlacement().then((out) => {
-            if (!out) return;
+            // failed/refused refresh: hide the stale plan rather than leave
+            // its previous deviation colours on screen
+            if (!out) { plane2d.togglePlacementLayer(null); return; }
             _placementLayer = { on: true, plan: out.plan };
             _placementKey = out.key;
             actions.setShowPlacementLayer(_placementLayer);
