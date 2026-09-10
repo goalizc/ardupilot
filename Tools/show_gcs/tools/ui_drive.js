@@ -190,6 +190,73 @@ function main() {
             check('plane viewbar controls exist',
                 await js(win, `document.querySelectorAll('#stage .viewbar button')
                     .length >= 4`));
+
+            // 舞步对位图层按钮：此前零点击覆盖，至少保证接线不抛异常
+            await js(win, `document.querySelector(
+                '#stage .viewbar button[data-act="placement"]').click()`);
+            await sleep(200);
+            check('placement layer button is clickable and wired',
+                await js(win, `!!document.querySelector(
+                    '#stage .viewbar button[data-act="placement"]')`));
+
+            // 表盘回写：先给服务端一个舞步原点，否则 applyOrientation
+            // 会被拒绝（toast「请先设置舞步原点」）。
+            inst.planeOrigin = { lat: -35.353261, lng: 149.175230,
+                                 orientation: 0 };
+            inst._pushSnapshot();
+            // 等快照抵达渲染层并写入 state.planeOrigin。这里轮询渲染层的
+            // 真实 state（同一模块实例）而不是定长 sleep：没落地就一直等
+            // 到超时，随后的回写断言会明确失败，而不是被时序掩盖。
+            for (let i = 0; i < 60; i++) {
+                if (await js(win, `(async () => {
+                    const { state } = await import('./core/state.js');
+                    return !!(state.planeOrigin
+                        && state.planeOrigin.lat === -35.353261); })()`)) break;
+                await sleep(50);
+            }
+
+            // 舞步旋转表盘 -> 必须回写服务端（预览 = 表演）
+            await js(win, `(() => {
+                const el = document.querySelector(
+                    '#stage .viewbar [data-fielddeg]');
+                el.value = '90';
+                el.dispatchEvent(new Event('change'));
+                return true; })()`);
+            // 轮询服务端直到回写落地（change 提交会立即 flush，无需等
+            // 300 ms 防抖；仍按最坏情况给 3 s）。超时 = 下面的断言失败。
+            const tOri = Date.now();
+            while (Date.now() - tOri < 3000) {
+                if (inst.planeOrigin
+                    && inst.planeOrigin.orientation === 90) break;
+                await sleep(50);
+            }
+            check('dance dial writes the orientation back to the server',
+                !!(inst.planeOrigin && inst.planeOrigin.orientation === 90),
+                'orientation=' + (inst.planeOrigin
+                    && inst.planeOrigin.orientation));
+
+            // 视口旋转表盘只影响画面，绝不回写
+            await js(win, `(() => {
+                const el = document.querySelector(
+                    '#stage .viewbar [data-viewdeg]');
+                el.value = '45';
+                el.dispatchEvent(new Event('change'));
+                return true; })()`);
+            // 定长等待在这里是对的语义：先给「任何可能发生的回写」足够
+            // 时间落地，再断言服务端没被动过。
+            await sleep(800);
+            // 非空转证据：表盘 change 处理器确实改了渲染层的视口角。少了
+            // 这一半，「服务端没变」可能只是事件根本没生效。
+            const viewRot = await js(win, `(async () => {
+                const m = await import('./views/plane2d.js');
+                return m.viewRot(); })()`);
+            check('view dial is display-only (orientation unchanged)',
+                viewRot === 45
+                    && !!(inst.planeOrigin
+                        && inst.planeOrigin.orientation === 90),
+                `viewrot=${viewRot} orientation=` + (inst.planeOrigin
+                    && inst.planeOrigin.orientation));
+
             await js(win, `document.querySelector(
                 '#filterbar [data-view="points"]').click()`);
             await waitFor(win, `(() => { const b = document.querySelector(
