@@ -453,10 +453,12 @@ test('projectDance derives from fieldRotate at every angle', async () => {
     }
 });
 
-// CF-3（纯逻辑部分）：图层开启时，菱形必须用 **plan 的 θ**（服务端事实），
-// 而不是本地表盘值——否则拖完表盘，菱形（本地 θ）与空心圆（plan 的服务端
-// θ）会立刻可见地错位。
-test('projectDance follows the plan theta while the layer is open',
+// ① 菱形与表盘同源（新规则，取代 CF-3 原先的「图层开着时菱形跟 plan 的
+// 服务端 θ」）：plan 里的 θ 是服务端**上一次**的值，拖表盘期间用它画图就
+// 表现为「旋转舞步角度不重绘」。表盘值才是操作员此刻的意思表示，服务端
+// 一旦带上同一个 θ，两者取值自然相同。与标记/连线的同源关系由下面
+// "a dial move redraws the layer at once" 的两条断言同时锁住。
+test('the dance diamonds follow the dial theta in both layer states',
     async () => {
         const { projectDance, setFieldOrientation, _view } = await load();
         const { actions } = await import('../renderer/core/state.js');
@@ -471,9 +473,13 @@ test('projectDance follows the plan theta while the layer is open',
                 plan: { orientation: 90, devThreshold: 1.0, match: [],
                         overDev: [], missingFiles: [], conflicts: [] } });
             const on = projectDance(800, 600, 100, 0);
-            assert.ok(Math.abs(on.x - 400) < 0.01
-                && Math.abs(on.y - 400) < 0.01,
-                'layer on: plan θ=90 must win, got ' + JSON.stringify(on));
+            assert.deepStrictEqual(on, { x: 500, y: 300 },
+                'layer on: the dial θ=0 must still win while the plan says 90');
+            setFieldOrientation(90);       // 服务端 θ 追上了表盘
+            const agreed = projectDance(800, 600, 100, 0);
+            assert.ok(Math.abs(agreed.x - 400) < 0.01
+                && Math.abs(agreed.y - 400) < 0.01,
+                'dial θ=90 rotates east to south, got ' + JSON.stringify(agreed));
         } finally {
             actions.setShowPlacementLayer(null);
             setFieldOrientation(0);
@@ -542,8 +548,10 @@ test('designToSite off-axis absolute anchor', async () => {
 function fakeCtx() {
     const arcs = [];
     const fills = [];
+    const moves = [];
+    const lines = [];
     const stack = [];
-    return { arcs, fills,
+    return { arcs, fills, moves, lines,
         globalAlpha: 1, lineWidth: 1, strokeStyle: '', fillStyle: '',
         font: '', textAlign: 'left', textBaseline: 'alphabetic',
         save() {
@@ -556,7 +564,9 @@ function fakeCtx() {
             const s = stack.pop();
             if (s) Object.assign(this, s);
         },
-        beginPath() {}, closePath() {}, moveTo() {}, lineTo() {},
+        beginPath() {}, closePath() {},
+        moveTo(x, y) { moves.push({ x, y }); },
+        lineTo(x, y) { lines.push({ x, y }); },
         stroke() {}, fill() {}, strokeRect() {},
         fillRect(x, y, w, h) { fills.push({ x, y, w, h }); },
         fillText() {},
@@ -686,27 +696,105 @@ test('a plan without site points still draws its markers (stale server)',
         }
     });
 
-// 兜底用的 θ 必须是 plan 的 θ（服务端事实），与菱形同源；否则兜底画出的
-// 空心圆会和舞步菱形错位——正是当年 a696d85305 要消除的那类不一致。
-test('the fallback site point uses the plan theta, not the dial',
+// ① 拖表盘立即重绘：图层开着时，plan 里那个 θ 是**服务端上一次**的值
+// （写盘 300 ms 防抖 + ≤200 ms 快照 + 200 ms 刷新防抖才回来）。若画图仍用
+// 它，拖表盘期间画面一点不动——用户报告「开对位图层，旋转舞步角度不重绘」。
+// 表盘值是操作员**此刻**的意思表示，所以画图用它；plan 带上同一个 θ 后两者
+// 自然一致。菱形与标记必须同源（CF-3 的不变量由本用例的两条断言同时锁住）。
+test('a dial move redraws the layer at once (dial theta wins while the plan lags)',
+    async () => {
+        global.window = global.window || {};
+        const { drawPlacementLayer, projectDance, setFieldOrientation, _view } =
+            await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        setFieldOrientation(0);                    // 表盘停在 0°
+        actions.setShowlib({ name: 'live',
+            files: [{ name: 'a.show', designed: { x: 0, y: 100 } }] });
+        actions.setVehicles([{ sysid: 1, x: 0, y: 100 }]);
+        try {
+            // plan 是服务端用旧的 θ=90 算的：设计正北 100 m -> 场地东 100 m
+            const layer = { on: true,
+                plan: { orientation: 90, devThreshold: 1.0,
+                        match: [{ file: 'a.show', sysid: 1, dev: 0,
+                                  siteEast: 100, siteNorth: 0 }],
+                        overDev: [], missingFiles: [], conflicts: [] } };
+            // 必须同时写进 state：菱形读的是 state.showPlacementLayer 的 θ
+            // 状态，只把 layer 传给 drawPlacementLayer 会让菱形那条断言假通过。
+            actions.setShowPlacementLayer(layer);
+            const ctx = fakeCtx();
+            drawPlacementLayer(ctx, 800, 600, layer);
+            const diamond = projectDance(800, 600, 0, 100);
+            // 表盘 θ=0：设计正北 100 m 保持正北 -> 屏 (400,200)
+            assert.deepStrictEqual(diamond, { x: 400, y: 200 },
+                'diamond must use the dial theta, got ' + JSON.stringify(diamond));
+            assert.deepStrictEqual(ctx.moves[0], { x: 400, y: 200 },
+                'the match line must start at the dial-theta site point, got '
+                + JSON.stringify(ctx.moves[0]));
+        } finally {
+            actions.setShowPlacementLayer(null);
+            actions.setShowlib(null);
+            actions.setVehicles([]);
+            setFieldOrientation(0);
+        }
+    });
+
+// plan 自带的 siteEast/siteNorth 是服务端算出的权威值：本地 show 集解析不到
+// 这个文件时（换了舞步集、或旧服务端），标记仍要画在 plan 给的位点上，而不
+// 是什么都不画。
+test('the marker uses the plan site point when the show set cannot resolve it',
     async () => {
         global.window = global.window || {};
         const { drawPlacementLayer, setFieldOrientation, _view } = await load();
         const { actions } = await import('../renderer/core/state.js');
         const v = _view();
         v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
-        setFieldOrientation(0);                    // 表盘 0°，plan 90°
-        actions.setShowlib({ name: 'legacy',
-            files: [{ name: 'a.show', designed: { x: 0, y: 100 } }] });
+        setFieldOrientation(90);                   // 与 plan 的 θ 一致
+        actions.setShowlib({ name: 'other',
+            files: [{ name: 'b.show', designed: { x: 0, y: 100 } }] });
         actions.setVehicles([{ sysid: 1, x: 100, y: 0 }]);
         try {
             const ctx = fakeCtx();
             drawPlacementLayer(ctx, 800, 600, { on: true,
-                plan: { orientation: 90,
-                        match: [{ file: 'a.show', sysid: 1, dev: 0.3 }],
+                plan: { orientation: 90, devThreshold: 1.0,
+                        match: [{ file: 'a.show', sysid: 1, dev: 0.3,
+                                  siteEast: 100, siteNorth: 0 }],
                         overDev: [], missingFiles: [], conflicts: [] } });
             const marker = ctx.arcs.find((a) => a.r === 5);
             // θ=90：设计正北 100 m -> 场地东 100 m -> 屏 (500,300)
+            assert.ok(marker, 'marker drawn');
+            assert.ok(Math.abs(marker.x - 500) < 1e-9
+                && Math.abs(marker.y - 300) < 1e-9, JSON.stringify(marker));
+        } finally {
+            actions.setShowlib(null);
+            actions.setVehicles([]);
+            setFieldOrientation(0);
+        }
+    });
+
+// 表盘与 plan 的 θ 不一致（陈旧）**且**本地 show 集也解析不到该文件时，用
+// plan 的位点而不是丢弃：它至多偏一个 θ，而刷新（≤200–500 ms）就会把它换成
+// 正确位点；丢弃则会让这一条在窗口期内彻底消失。这个取舍是刻意的。
+test('a stale plan site point is still drawn when the show set cannot resolve it',
+    async () => {
+        global.window = global.window || {};
+        const { drawPlacementLayer, setFieldOrientation, _view } = await load();
+        const { actions } = await import('../renderer/core/state.js');
+        const v = _view();
+        v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+        setFieldOrientation(0);                    // 表盘 0°，plan 90°（陈旧）
+        actions.setShowlib({ name: 'other',
+            files: [{ name: 'b.show', designed: { x: 0, y: 100 } }] });
+        actions.setVehicles([{ sysid: 1, x: 100, y: 0 }]);
+        try {
+            const ctx = fakeCtx();
+            drawPlacementLayer(ctx, 800, 600, { on: true,
+                plan: { orientation: 90, devThreshold: 1.0,
+                        match: [{ file: 'a.show', sysid: 1, dev: 0.3,
+                                  siteEast: 100, siteNorth: 0 }],
+                        overDev: [], missingFiles: [], conflicts: [] } });
+            const marker = ctx.arcs.find((a) => a.r === 5);
             assert.ok(marker, 'marker drawn');
             assert.ok(Math.abs(marker.x - 500) < 1e-9
                 && Math.abs(marker.y - 300) < 1e-9, JSON.stringify(marker));

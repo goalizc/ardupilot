@@ -9,7 +9,18 @@ import { alertColor } from './points.js';
 // --- viewport state ----------------------------------------------- //
 const view = { s: 1, phi: 0, panx: 0, pany: 0 };   // scale, rot deg, pan px
 const LABEL_GAP = 5;           // px gap between a marker's right edge and its name
-let fieldOrientation = 0;      // deg, CW rotation of the design (dance) frame
+// deg, CW rotation of the design (dance) frame = firmware SHOW_ORIENTATION.
+// This is the ONE θ every overlay draws with: the dance diamonds, the
+// placement markers and the match lines all read it.  It is deliberately NOT
+// taken from the plan the layer was computed with - that plan carries the θ
+// the SERVER had one round trip ago (300 ms dial debounce + <=200 ms snapshot
+// + 200 ms refresh debounce), and drawing with it made a dial move look like
+// nothing had happened ("open the placement layer, rotate the dance angle,
+// nothing redraws").  The dial is seeded from the server origin on the first
+// snapshot and moved by the dial / auto-align, so it is the freshest θ we
+// have; the plan's own θ still decides whether its site points are stale
+// (see matchSitePoint).
+let fieldOrientation = 0;
 
 export function resetView() {
     view.s = 1; view.phi = 0; view.panx = 0; view.pany = 0;
@@ -183,7 +194,7 @@ export function fitView() {
     if (lib && lib.files) {
         for (const f of lib.files) {
             const dp = (f.designed && f.designed.x !== undefined) ? f.designed : null;
-            if (dp) pts.push(fieldRotate(dp.x, dp.y, danceTheta()));   // C_g east/north
+            if (dp) pts.push(fieldRotate(dp.x, dp.y, fieldOrientation));   // C_g east/north
         }
     }
     const w = cv().clientWidth || 300;
@@ -224,25 +235,12 @@ function project(w, h, wx, wy) {
     return { x: cx + dx * view.s + view.panx,
              y: cy + dy * view.s + view.pany };
 }
-// danceTheta - the θ the dance design positions are drawn with.  While the
-// placement layer is ON its circles/lines come from the plan, and the plan
-// carries the SERVER's θ; drawing the diamonds with the local dial value
-// made the two overlays visibly disagree right after a dial move.  With the
-// layer off the local dial value is all we have.
-function danceTheta() {
-    const l = state.showPlacementLayer;
-    if (l && l.on && l.plan && typeof l.plan.orientation === 'number') {
-        return l.plan.orientation;
-    }
-    return fieldOrientation;
-}
-
 // projectDance - a dance design position (C_g x=east, y=north) to screen.
-// The dance is rotated about the origin by the dance θ (the firmware
+// The dance is rotated about the origin by fieldOrientation (the firmware
 // ORIENTATION), then the view rotation (view.phi) is applied like the scene.
 // The rotation math lives in exactly one place: fieldRotate.
 function projectDance(w, h, xe, yn) {
-    const r = fieldRotate(xe, yn, danceTheta());
+    const r = fieldRotate(xe, yn, fieldOrientation);
     return project(w, h, r.y, r.x);   // C_g (east,north) -> project(north,east)
 }
 function unproject(w, h, px, py) {
@@ -378,23 +376,50 @@ export function scaleLabel() {
 // equivalence with the server's designToSite is pinned by a test); null when
 // neither is available, so the caller reports it instead of drawing nothing.
 let _warnedNoSite = false;
-function matchSitePoint(m, theta) {
+// localSitePoint - the design point re-derived from the loaded show set with
+// the θ we are drawing with, or null when the show set cannot resolve it.
+function localSitePoint(file, theta) {
+    const lib = state.showlib;
+    const f = lib && lib.files
+        && lib.files.find((x) => x.name === file);
+    const d = f && f.designed;
+    if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return null;
+    const r = fieldRotate(d.x, d.y, theta);
+    return { east: r.x, north: r.y };
+}
+
+// matchSitePoint - the designed (site-frame) point a match is drawn at.
+// `theta` is the θ we draw with, `planTheta` the θ the plan's siteEast/
+// siteNorth were computed with.  While the two differ the plan's points belong
+// to a rotation we are no longer showing, so they must be re-derived from the
+// loaded show set with the CURRENT θ - otherwise a dial move rotates the
+// diamonds while the markers and lines stay behind.  The plan's own point is
+// the fallback when the show set cannot resolve the file (a browser-mode
+// server started before 2026-09-10 20:16 never carried siteEast/siteNorth, and
+// a show set swapped after the plan was computed has no matching file name):
+// Canvas silently drops non-finite path coordinates, so a marker that cannot
+// be placed has to be reported rather than drawn as nothing - hence the null
+// return and the caller's unplotted counter.
+function matchSitePoint(m, theta, planTheta) {
+    const planIsFresh = Number.isFinite(planTheta) && planTheta === theta;
+    if (planIsFresh && Number.isFinite(m.siteEast)
+        && Number.isFinite(m.siteNorth)) {
+        return { east: m.siteEast, north: m.siteNorth };
+    }
+    const local = localSitePoint(m.file, theta);
+    if (local) {
+        if (!Number.isFinite(m.siteEast) && !_warnedNoSite) {
+            _warnedNoSite = true;
+            console.warn('placement: plan has no siteEast/siteNorth (stale '
+                + 'gcs_server?) - falling back to the local show set\'s design '
+                + 'positions');
+        }
+        return local;
+    }
     if (Number.isFinite(m.siteEast) && Number.isFinite(m.siteNorth)) {
         return { east: m.siteEast, north: m.siteNorth };
     }
-    const lib = state.showlib;
-    const f = lib && lib.files
-        && lib.files.find((x) => x.name === m.file);
-    const d = f && f.designed;
-    if (!d || !Number.isFinite(d.x) || !Number.isFinite(d.y)) return null;
-    if (!_warnedNoSite) {
-        _warnedNoSite = true;
-        console.warn('placement: plan has no siteEast/siteNorth (stale '
-            + 'gcs_server?) - falling back to the local show set\'s design '
-            + 'positions');
-    }
-    const r = fieldRotate(d.x, d.y, theta);
-    return { east: r.x, north: r.y };
+    return null;
 }
 
 // drawPlacementLayer - overlay the placement plan on the 2D view: each
@@ -410,16 +435,18 @@ export function drawPlacementLayer(ctx, w, h, layer) {
     ctx.lineWidth = 1.5;
     const colFor = (dev) => (dev > 2 * thr ? 'danger'
         : (dev > thr ? 'warn' : 'ok'));
-    // the θ the plan was computed with; falls back to the dial when the
-    // (stale) server did not carry it, matching danceTheta()'s diamonds.
-    const theta = (typeof plan.orientation === 'number')
-        ? plan.orientation : danceTheta();
+    // draw with the SAME θ the diamonds use (fieldOrientation, the freshest
+    // one), and tell matchSitePoint which θ the plan's site points belong to
+    // so it can re-derive them while the plan still lags a dial move.
+    const theta = fieldOrientation;
+    const planTheta = (typeof plan.orientation === 'number')
+        ? plan.orientation : null;
     // matched entries: fixed designed point <-> vehicle, coloured by dev
     let unplotted = 0;
     for (const m of plan.match || []) {
         const v = veh.get(m.sysid);
         if (!v) continue;
-        const site = matchSitePoint(m, theta);
+        const site = matchSitePoint(m, theta, planTheta);
         if (!site) { unplotted++; continue; }
         // project takes (north, east); C_g is (east, north).
         const pd = project(w, h, site.north, site.east);
