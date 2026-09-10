@@ -400,11 +400,19 @@ async function autoAlignPlacement() {
     // apply the computed origin + dance rotation to the GCS
     const setRes = await ipc.planeOriginSet({
         lat: r.origin.lat, lng: r.origin.lng,
-        orientation: Math.round(r.rotationDeg) });
+        orientation: Math.round(r.rotationDeg) }).catch(() => null);
+    // A failed save must be visible.  Applying the local θ and toasting
+    // 自动对齐完成 while the write did not land would claim a rotation the
+    // server has not persisted (the dial would show a value that is not on
+    // disk), so report the failure and apply nothing.
+    if (!setRes || !setRes.ok) {
+        toast.show('原点保存失败，自动对齐未应用；请重试或手动设置原点');
+        return;
+    }
     // 立刻把服务端返回的 origin 落到本地 state（同快照处理）。否则下一次
     // 表盘写入会带旧 lat/lng 回写，把刚自动对齐的原点又转回去——快照 5 Hz，
     // 可能还没到。
-    if (setRes && setRes.planeOrigin) state.planeOrigin = setRes.planeOrigin;
+    if (setRes.planeOrigin) state.planeOrigin = setRes.planeOrigin;
     plane2d.setFieldOrientation(r.rotationDeg);
     toast.show(`自动对齐完成：偏离 ${r.totalDev.toFixed(2)} m，` +
         `${r.matched.length} 架匹配`);
