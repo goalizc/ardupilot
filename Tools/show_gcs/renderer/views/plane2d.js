@@ -401,6 +401,10 @@ function drawPlacementLegend(ctx, w, h, plan) {
     const pad = 8, lh = 14, boxW = 128;
     const boxH = rows.length * lh + pad * 2;
     const x = w - boxW - 12, y = h - boxH - 12;
+    // the legend changes the text state (font/baseline) and the caller keeps
+    // drawing text in the same frame; save/restore so it cannot leak out
+    // (textBaseline='middle' used to shift every later label by half a line).
+    ctx.save();
     ctx.globalAlpha = 0.9;
     ctx.fillStyle = color('bg-panel');
     ctx.fillRect(x, y, boxW, boxH);
@@ -430,6 +434,7 @@ function drawPlacementLegend(ctx, w, h, plan) {
         ctx.textBaseline = 'alphabetic';
         ctx.fillText('无可用机位可对位', x, y - 8);
     }
+    ctx.restore();
 }
 
 // drawDanceDesignPositions - show-library design positions (each show
@@ -541,8 +546,11 @@ export function draw(ctx, live) {
     ctx.fillText('原点', o.x + 10, o.y + 14);
 
     // placement layer: designed positions, vehicle positions and match
-    // lines, drawn under the vehicles.  Toggled via the toolbar.
-    drawPlacementLayer(ctx, w, h, state.showPlacementLayer);
+    // lines.  Drawn AFTER the vehicles on purpose: the designed marker is a
+    // 5 px circle and the dart is a filled 26 px symbol, so wherever the
+    // fleet is well placed (dev well under threshold - the layer's whole
+    // point) a marker drawn underneath is completely hidden and the operator
+    // sees no hollow circles at all.  Toggled via the toolbar.
 
     // dance design positions (show-init.json x/y) drawn with the fleet.
     drawDanceDesignPositions(ctx, w, h);
@@ -609,6 +617,12 @@ export function draw(ctx, live) {
         ctx.fillText(label, p.x + size * 0.6111 + LABEL_GAP, p.y + 4);
         ctx.textAlign = 'left';
     }
+
+    // placement layer: designed positions, vehicle positions and match
+    // lines, drawn AFTER the vehicles so a marker that coincides with its
+    // aircraft is still visible (see the note higher up).  Toggled via the
+    // toolbar.
+    drawPlacementLayer(ctx, w, h, state.showPlacementLayer);
 
     // status text / empty states
     if (list.length === 0) {

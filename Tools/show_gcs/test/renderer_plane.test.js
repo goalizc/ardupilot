@@ -542,15 +542,49 @@ test('designToSite off-axis absolute anchor', async () => {
 function fakeCtx() {
     const arcs = [];
     const fills = [];
+    const stack = [];
     return { arcs, fills,
         globalAlpha: 1, lineWidth: 1, strokeStyle: '', fillStyle: '',
         font: '', textAlign: 'left', textBaseline: 'alphabetic',
+        save() {
+            stack.push({ globalAlpha: this.globalAlpha, lineWidth: this.lineWidth,
+                strokeStyle: this.strokeStyle, fillStyle: this.fillStyle,
+                font: this.font, textAlign: this.textAlign,
+                textBaseline: this.textBaseline });
+        },
+        restore() {
+            const s = stack.pop();
+            if (s) Object.assign(this, s);
+        },
         beginPath() {}, closePath() {}, moveTo() {}, lineTo() {},
         stroke() {}, fill() {}, strokeRect() {},
         fillRect(x, y, w, h) { fills.push({ x, y, w, h }); },
         fillText() {},
         arc(x, y, r) { arcs.push({ x, y, r }); } };
 }
+
+// 图例在同一帧里改 textBaseline/font，调用方之后还要画文字（机位名、比例尺）
+// ——不清干净会把后面所有文字整体偏移半行（控制器的 V1 线索；实测确认该
+// 泄漏真实存在，但 V1 的截断另有根因，见报告）。
+test('the placement legend restores the context text state', async () => {
+    global.window = global.window || {};
+    const { drawPlacementLayer, _view } = await load();
+    const { actions } = await import('../renderer/core/state.js');
+    const v = _view();
+    v.s = 1; v.phi = 0; v.panx = 0; v.pany = 0;
+    actions.setVehicles([{ sysid: 1, x: 0, y: -100 }]);
+    const ctx = fakeCtx();
+    const font0 = ctx.font, base0 = ctx.textBaseline;
+    drawPlacementLayer(ctx, 800, 600, { on: true,
+        plan: { orientation: 0, devThreshold: 1.0,
+                match: [{ file: 'a', sysid: 1, dev: 0,
+                          siteEast: 0, siteNorth: -100 }],
+                overDev: [], missingFiles: [], conflicts: [] } });
+    assert.strictEqual(ctx.textBaseline, base0,
+        'legend leaked textBaseline: ' + ctx.textBaseline);
+    assert.strictEqual(ctx.font, font0, 'legend leaked font: ' + ctx.font);
+    actions.setVehicles([]);
+});
 
 test('drawPlacementLayer pins the designed marker to the plan site point',
     async () => {
