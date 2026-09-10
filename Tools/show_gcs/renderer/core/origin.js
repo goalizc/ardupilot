@@ -5,6 +5,7 @@
 import * as ipc from './ipc.js';
 import * as plane2d from '../views/plane2d.js';
 import * as toast from '../widgets/toast.js';
+import { state } from './state.js';
 
 // applyOrigin - anchor the view to the current fleet, then save the origin
 // and report.  Called with an origin {lat, lng, orientation}; the aircraft
@@ -23,4 +24,21 @@ export async function applyOrigin(origin) {
 // applyOrigin so anchoring + save happen once.
 export async function screenToOrigin(x, y) {
     return ipc.screenToOrigin({ x, y });
+}
+
+// applyOrientation - persist the dance rotation (舞步绕原点旋转) to the
+// server.  It is the show's ORIENTATION, not a view-only setting, so it
+// must live server-side; the view rotation (view.phi) is deliberately
+// never persisted.  Needs an origin: without lat/lng there is nothing to
+// attach the orientation to.
+export async function applyOrientation(deg) {
+    const cur = state.planeOrigin;
+    if (!cur || typeof cur.lat !== 'number' || typeof cur.lng !== 'number') {
+        toast.show('请先设置舞步原点');
+        return false;
+    }
+    const d = ((Number(deg) || 0) % 360 + 360) % 360;
+    const r = await ipc.planeOriginSet({ lat: cur.lat, lng: cur.lng,
+                                         orientation: d });
+    return !!(r && r.ok);
 }

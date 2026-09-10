@@ -56,7 +56,7 @@ function snapshot(fleet, origin) {
         }
         vehicles.push(item);
     }
-    return { ts: Date.now(), vehicles };
+    return { ts: Date.now(), vehicles, planeOrigin: useOrigin };
 }
 
 // vehicleDetail - full per-vehicle record for the detail panel.

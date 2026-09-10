@@ -408,7 +408,7 @@ function buildViewBar() {
     const viewdegInput = bar.querySelector('[data-viewdeg]');
     const fieldDial = bar.querySelector('[data-dial]');
     const viewDial = bar.querySelector('[data-viewdial]');
-    const bindAngleInput = (input, set) => {
+    const bindAngleInput = (input, set, flush) => {
         if (!input) return;
         const commit = () => {
             const deg = Number(input.value);
@@ -422,6 +422,10 @@ function buildViewBar() {
                 input.value = '0';
                 set(0);
             }
+            // the dance dial must land on the server as soon as the edit
+            // commits (change / Enter / blur), not only after the drag
+            // debounce; the view dial passes no flush.
+            if (flush) flush();
             input.blur();
         };
         input.addEventListener('change', commit);
@@ -432,12 +436,29 @@ function buildViewBar() {
         // 聚焦时全选 (defer so the click's caret placement doesn't fight it).
         input.addEventListener('focus', () => setTimeout(() => input.select(), 0));
     };
-    const refreshDials = () => {
+    // 舞步旋转（= 固件 ORIENTATION，影响实际表演）：本地即时预览，
+    // 服务端防抖落盘——拖动 mousemove 是高频的，不能每次 settings.save。
+    const FIELD_WRITE_MS = 300;
+    let fieldWriteTimer = null;
+    const setFieldRotation = (deg) => {
+        plane2d.setFieldOrientation(deg);          // 本地即时预览
+        if (fieldWriteTimer) clearTimeout(fieldWriteTimer);
+        fieldWriteTimer = setTimeout(() => {
+            fieldWriteTimer = null;
+            origin.applyOrientation(plane2d.getFieldOrientation());
+        }, FIELD_WRITE_MS);
+    };
+    const flushFieldRotation = () => {
+        if (fieldWriteTimer) clearTimeout(fieldWriteTimer);
+        fieldWriteTimer = null;
+        origin.applyOrientation(plane2d.getFieldOrientation());
+    };
+    refreshDials = () => {
         if (viewdegInput) viewdegInput.value = `${Math.round(plane2d.viewRot())}`;
         if (fielddegInput) fielddegInput.value = `${Math.round(plane2d.getFieldOrientation())}`;
     };
     bindAngleInput(viewdegInput, plane2d.setViewRotation);
-    bindAngleInput(fielddegInput, plane2d.setFieldOrientation);
+    bindAngleInput(fielddegInput, setFieldRotation, flushFieldRotation);
     refreshDials();
     // shared pointer-drag helper: x-delta maps to degrees (10 px = 1 deg).
     const makeDrag = (get, set, input) => {
@@ -459,7 +480,9 @@ function buildViewBar() {
         return attach;
     };
     (makeDrag(() => plane2d.viewRot(), plane2d.setViewRotation, viewdegInput))(viewDial);
-    (makeDrag(() => plane2d.getFieldOrientation(), plane2d.setFieldOrientation, fielddegInput))(fieldDial);
+    // 舞步表盘：本地即时预览 + 防抖落盘（视口表盘只改 view.phi，绝不回写服务端）
+    (makeDrag(() => plane2d.getFieldOrientation(), setFieldRotation,
+        fielddegInput))(fieldDial);
 
     const stage = document.getElementById('stage');
     stage.appendChild(bar);
@@ -512,7 +535,21 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ---- stream in ---------------------------------------------------- //
-ipc.onSnapshot((snap) => actions.setVehicles(snap.vehicles));
+let _thetaSeeded = false;               // 只从服务端快照播种一次 θ
+let refreshDials = () => {};            // buildViewBar() 装配后覆盖
+ipc.onSnapshot((snap) => {
+    actions.setVehicles(snap.vehicles);
+    // 快照带来服务端权威 origin：据此初始化舞步旋转角，避免表盘显示 0
+    // 而服务端是 30 的不一致。
+    if (snap.planeOrigin) {
+        state.planeOrigin = snap.planeOrigin;
+        if (!_thetaSeeded) {
+            _thetaSeeded = true;
+            plane2d.setFieldOrientation(snap.planeOrigin.orientation || 0);
+            refreshDials();
+        }
+    }
+});
 
 // ---- assembly ------------------------------------------------------ //
 // Load the persisted config BEFORE the app initialises so the theme and

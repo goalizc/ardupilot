@@ -37,3 +37,28 @@ test('no gps still leaves the plane fields out', () => {
     assert.strictEqual(snapshot(fm, ORIGIN).vehicles[0].x, undefined);
     assert.strictEqual(snapshot(fm, null).vehicles[0].x, undefined);
 });
+
+test('snapshot carries the planeOrigin so the renderer can seed theta', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 's1');
+    fm.onTelemetry(1, { lat: 0, lon: 0.0008983 }, 1000);
+    const snap = snapshot(fm, { lat: 0, lng: 0, orientation: 45 });
+    assert.deepStrictEqual(snap.planeOrigin,
+        { lat: 0, lng: 0, orientation: 45 });
+});
+
+test('snapshot falls back to the auto origin with orientation 0', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 's1');
+    fm.onTelemetry(1, { lat: 10, lon: 20 }, 1000);
+    const snap = snapshot(fm, null);
+    assert.ok(snap.planeOrigin, 'auto origin present');
+    assert.strictEqual(snap.planeOrigin.orientation, 0);
+});
+
+test('snapshot planeOrigin is null with no origin and no GPS', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 's1');
+    const snap = snapshot(fm, null);
+    assert.strictEqual(snap.planeOrigin, null);
+});
