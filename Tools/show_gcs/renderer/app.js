@@ -284,7 +284,7 @@ function loadShowlibToState() {
 }
 
 // togglePlacementLayer - compute a placement plan from the last loaded
-// showset + current vehicle site positions, then flip the overlay.  The
+// showset + current vehicle site positions, then flip the overlay.  A
 // cached plan is only reused while the dance rotation, the show origin and
 // the vehicle positions it was computed from are unchanged; a stale plan
 // would silently show the wrong match lines - and, worse, the wrong
@@ -292,40 +292,79 @@ function loadShowlibToState() {
 // time from the vehicle positions.
 let _placementLayer = null;
 let _placementKey = null;
+let _placementTimer = null;
 
-function placementKey() {
-    const o = state.planeOrigin || {};
-    const vs = state.vehicles
-        .filter((v) => typeof v.x === 'number')
-        .map((v) => `${v.sysid}:${v.x},${v.y}`).join(';');
-    return `${plane2d.getFieldOrientation()}|${o.lat}|${o.lng}|${vs}`;
-}
-
-function togglePlacementLayer() {
-    const cur = state.showPlacementLayer;
-    if (cur && cur.on) { plane2d.togglePlacementLayer(null); return; }
-    const key = placementKey();
-    if (_placementLayer && _placementLayer.plan && _placementKey === key) {
-        plane2d.togglePlacementLayer(_placementLayer);
-        return;
-    }
-    // no usable cached plan: fetch the last showset + vehicle positions
-    ipc.showlibList()
+// computePlacement - ask the server for a plan for the current state.
+// Resolves to {plan, key} (key captured with the REQUEST, so a fleet that
+// moved during the round trip leaves the cache stale and triggers another
+// pass) or null.  Never rejects: a transport error must not become an
+// unhandled rejection.
+function computePlacement() {
+    const key = plane2d.placementKey(state.planeOrigin, state.vehicles);
+    return ipc.showlibList()
         .then((libRes) => {
             const showlibs = (libRes && libRes.showlibs) || [];
             const showset = showlibs[showlibs.length - 1];
-            if (!showset) { toast.show('请先加载舞步集'); return; }
+            if (!showset) { toast.show('请先加载舞步集'); return null; }
             const veh = state.vehicles.filter((v) => typeof v.x === 'number')
                 .map((v) => ({ sysid: v.sysid, rx: v.x, ry: v.y }));
             return ipc.placementCompute({ showset, vehicles: veh });
         })
         .then((r) => {
-            if (r && r.ok) {
-                _placementLayer = { on: true, plan: r.plan };
-                _placementKey = key;
-                plane2d.togglePlacementLayer(_placementLayer);
-            } else if (r && r.reason) toast.show(r.reason);
-        }).catch(() => {});
+            if (r && r.ok) return { plan: r.plan, key };
+            if (r && r.reason) toast.show(r.reason);
+            return null;
+        })
+        .catch(() => null);
+}
+
+function togglePlacementLayer() {
+    const cur = state.showPlacementLayer;
+    if (cur && cur.on) {
+        plane2d.togglePlacementLayer(null);
+        _placementKey = null;
+        return;
+    }
+    const key = plane2d.placementKey(state.planeOrigin, state.vehicles);
+    if (_placementLayer && _placementLayer.plan && _placementKey === key) {
+        plane2d.togglePlacementLayer(_placementLayer);
+        return;
+    }
+    computePlacement().then((out) => {
+        if (!out) return;
+        _placementLayer = { on: true, plan: out.plan };
+        _placementKey = out.key;
+        plane2d.togglePlacementLayer(_placementLayer);
+    });
+}
+
+// schedulePlacementRefresh - while the layer is OPEN it must never keep a
+// stale classification on screen: a frozen plan colours the line green from
+// match/overDev membership decided at compute time while the vehicle
+// endpoint is live, so a fleet that drifted past the threshold still shows
+// green.  Recompute whenever the key changes.  Debounced because the key
+// carries raw vehicle x/y (jitter at the snapshot rate) and every recompute
+// is a server round trip.  Chosen over hiding the overlay until it is fresh:
+// hiding would blank the layer on every jitter, making it useless exactly
+// while the operator is positioning the fleet.
+const PLACEMENT_REFRESH_MS = 200;
+function schedulePlacementRefresh() {
+    const cur = state.showPlacementLayer;
+    if (!cur || !cur.on) return;
+    if (_placementKey
+        === plane2d.placementKey(state.planeOrigin, state.vehicles)) return;
+    if (_placementTimer) clearTimeout(_placementTimer);
+    _placementTimer = setTimeout(() => {
+        _placementTimer = null;
+        const live = state.showPlacementLayer;
+        if (!live || !live.on) return;
+        computePlacement().then((out) => {
+            if (!out) return;
+            _placementLayer = { on: true, plan: out.plan };
+            _placementKey = out.key;
+            actions.setShowPlacementLayer(_placementLayer);
+        });
+    }, PLACEMENT_REFRESH_MS);
 }
 
 // autoAlignPlacement - smart placement: fit the show template onto the
@@ -577,6 +616,9 @@ ipc.onSnapshot((snap) => {
             refreshDials();
         }
     }
+    // 图层开着时，机位/θ/原点任一变化都必须让冻结的 plan 失效（见
+    // schedulePlacementRefresh）。
+    schedulePlacementRefresh();
 });
 
 // ---- assembly ------------------------------------------------------ //

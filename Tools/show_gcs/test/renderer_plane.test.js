@@ -481,6 +481,27 @@ test('projectDance follows the plan theta while the layer is open',
         }
     });
 
+// CF-3：图层开启期间必须随状态失效。失效判据是纯函数（app.js 只负责
+// 防抖重算），所以在这里锁：key 由**服务端 θ**、原点与机位构成。
+test('placementKey tracks the server theta and the live site positions',
+    async () => {
+        const { placementKey } = await load();
+        const o = { lat: 1, lng: 2, orientation: 0 };
+        const v = [{ sysid: 1, x: 0, y: 0 }];
+        const base = placementKey(o, v);
+        assert.strictEqual(base, placementKey({ ...o }, [{ sysid: 1, x: 0, y: 0 }]),
+            'stable for equal inputs');
+        assert.notStrictEqual(base,
+            placementKey({ ...o, orientation: 30 }, v), 'θ change');
+        assert.notStrictEqual(base,
+            placementKey({ ...o, lat: 1.5 }, v), 'origin change');
+        assert.notStrictEqual(base,
+            placementKey(o, [{ sysid: 1, x: 5, y: 0 }]), 'vehicle move');
+        // a vehicle with no show-frame position cannot change a plan
+        assert.strictEqual(base,
+            placementKey(o, [{ sysid: 1, x: 0, y: 0 }, { sysid: 2 }]));
+    });
+
 // 固件锚点：期望值逐字抄自固件自己的单测
 // libraries/AC_ShowManager/tests/test_show_player.cpp:119-142。
 // 固件公式若漂移，在这里留下可追溯的对照点（见 spec Ruling 4）。

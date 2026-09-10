@@ -32,6 +32,22 @@ export function togglePlacementLayer(layer) {
     actions.setShowPlacementLayer({ on, plan: layer.plan || cur.plan });
 }
 
+// placementKey - the identity of the inputs a placement plan is computed
+// from: the show origin, the vehicles' site positions, and the SERVER's
+// dance θ (the plan carries it as `orientation`, and the server computes it
+// from the stored origin).  A cached plan is stale as soon as this changes.
+// Deliberately NOT the local dial value: the plan is computed server-side
+// from the stored orientation, so keying on the dial would cache a plan
+// under a θ the server never used and the refresh could never settle.
+export function placementKey(origin, vehicles) {
+    const o = origin || {};
+    const theta = Number(o.orientation) || 0;
+    const vs = (vehicles || [])
+        .filter((v) => typeof v.x === 'number')
+        .map((v) => `${v.sysid}:${v.x},${v.y}`).join(';');
+    return `${theta}|${o.lat}|${o.lng}|${vs}`;
+}
+
 let gesture = null;                                  // {sx,sy, pan, moved}
 let suppressClick = false;
 
