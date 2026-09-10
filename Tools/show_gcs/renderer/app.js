@@ -440,18 +440,24 @@ function buildViewBar() {
     // 服务端防抖落盘——拖动 mousemove 是高频的，不能每次 settings.save。
     const FIELD_WRITE_MS = 300;
     let fieldWriteTimer = null;
+    // 落盘是 fire-and-forget（防抖 tick 与 commit 都不等结果）：失败要在同一处
+    // 提示，并且不能把 rejection 丢给 renderer 变成 unhandled rejection。
+    const writeFieldRotation = () => {
+        origin.applyOrientation(plane2d.getFieldOrientation())
+            .catch(() => origin.warnOrientationWriteFailed());
+    };
     const setFieldRotation = (deg) => {
         plane2d.setFieldOrientation(deg);          // 本地即时预览
         if (fieldWriteTimer) clearTimeout(fieldWriteTimer);
         fieldWriteTimer = setTimeout(() => {
             fieldWriteTimer = null;
-            origin.applyOrientation(plane2d.getFieldOrientation());
+            writeFieldRotation();
         }, FIELD_WRITE_MS);
     };
     const flushFieldRotation = () => {
         if (fieldWriteTimer) clearTimeout(fieldWriteTimer);
         fieldWriteTimer = null;
-        origin.applyOrientation(plane2d.getFieldOrientation());
+        writeFieldRotation();
     };
     refreshDials = () => {
         if (viewdegInput) viewdegInput.value = `${Math.round(plane2d.viewRot())}`;
