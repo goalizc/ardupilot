@@ -39,6 +39,24 @@ test('placementCompute uses the stored orientation as theta', () => {
     assert.strictEqual(r.plan.devThreshold, 1.0);
 });
 
+// T4★ 守卫：θ 与阈值只能来自服务端。客户端即使试着透传
+// {orientation, devThreshold}，plan 也必须回服务端自己的值——否则
+// placementCompute 里一旦有人重新加回 `...args` 透传，上面 3 条用例
+// 仍会全绿，而渲染层就能单方面改掉「单一事实来源」。
+test('placementCompute ignores client-supplied orientation and threshold',
+    () => {
+        const { A } = appWithOrigin(90);
+        const showset = { files: [{ name: 'a', designed: { x: 100, y: 0 } }] };
+        const r = A.placementCompute({ showset,
+            vehicles: [{ sysid: 1, rx: 0, ry: -100 }],
+            orientation: 0, devThreshold: 99 });
+        assert.ok(r.ok);
+        assert.strictEqual(r.plan.orientation, 90,
+            'client overrode theta: ' + r.plan.orientation);
+        assert.strictEqual(r.plan.devThreshold, 1.0,
+            'client overrode the threshold: ' + r.plan.devThreshold);
+    });
+
 test('placementCompute defaults to theta=0 with no origin', () => {
     const app = new ShowGcsApp({ ports: [], tcpAddrs: [] });
     app.planeOrigin = null;
