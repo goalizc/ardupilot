@@ -1765,10 +1765,13 @@ module.exports = { buildShow };
 
 ```js
     let altM = 0;                                   // design height, up positive
-    if ('--alt-m' in args) {
-        altM = Float64(args[args.indexOf('--alt-m') + 1]);
+    if (args.includes('--alt-m')) {
+        altM = Number(args[args.indexOf('--alt-m') + 1]);
     }
 ```
+
+（用该文件已有的 `args.includes(...)` + `Number(...)` 惯用法；`'--alt-m' in args` 对数组恒为 false，
+`Float64` 也不是 JS 全局——初稿这两处都是错的。）
 
 并把文件生成循环里的调用改为：
 
