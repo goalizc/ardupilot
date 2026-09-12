@@ -151,6 +151,12 @@ const ROOT = path.join(__dirname, '..');
 const TMP = path.join(ROOT, '.vendor_tmp');
 const OUT = path.join(ROOT, 'renderer', 'vendor', 'three');
 const KEEP = ['three.module.js', 'three.core.js', 'LICENSE'];
+// the package keeps LICENSE at its root; only the builds live in build/.
+const KEEP_SRC = {
+    'three.module.js': 'build/three.module.js',
+    'three.core.js': 'build/three.core.js',
+    'LICENSE': 'LICENSE',
+};
 const ADDONS = [
     ['controls/OrbitControls.js', 'addons/OrbitControls.js'],
     ['renderers/CSS2DRenderer.js', 'addons/CSS2DRenderer.js'],
@@ -168,7 +174,7 @@ function main() {
 
     fs.mkdirSync(path.join(OUT, 'addons'), { recursive: true });
     for (const f of KEEP) {
-        fs.copyFileSync(path.join(pkg, 'build', f), path.join(OUT, f));
+        fs.copyFileSync(path.join(pkg, KEEP_SRC[f]), path.join(OUT, f));
     }
     // three.module.js imports ./three.core.js and three.core.js imports
     // nothing: verify that assumption instead of trusting it.
