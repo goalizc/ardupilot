@@ -146,3 +146,83 @@ test('impliedSiteAmsl drops unusable samples and refuses to guess', async () => 
         { alt: 620, relAlt: 0 }]);
     assert.deepStrictEqual(r, { amsl: 610, count: 2 });
 });
+
+test('datumFromVehicle takes alt - relAlt and refuses a missing relAlt',
+    async () => {
+        const { datumFromVehicle } = await load();
+        assert.strictEqual(datumFromVehicle({ alt: 620, relAlt: 5 }), 615);
+        assert.strictEqual(datumFromVehicle({ alt: 600, relAlt: 0 }), 600);
+        // 缺 relAlt 就是没有地面高程：不能拿 0 顶替（0 是真实高度）
+        assert.strictEqual(datumFromVehicle({ alt: 612 }), null);
+        assert.strictEqual(datumFromVehicle({ relAlt: 0 }), null);
+        assert.strictEqual(datumFromVehicle({ alt: 600, relAlt: NaN }), null);
+        // AMSL 0 = 固件的「未设置」，不能当基准面
+        assert.strictEqual(datumFromVehicle({ alt: 0, relAlt: 0 }), null);
+        assert.strictEqual(datumFromVehicle(null), null);
+    });
+
+test('resolveDatum prefers a consistent firmware datum and flags a manual ' +
+    'one that disagrees', async () => {
+    const { resolveDatum, DATUM_MISMATCH_M } = await load();
+    assert.strictEqual(DATUM_MISMATCH_M, 3);
+    const r = resolveDatum({ firmware: { amsl: 608, consistent: true },
+        manual: 615, derived: 600 });
+    assert.strictEqual(r.state, 'known');
+    assert.strictEqual(r.amsl, 608);
+    assert.strictEqual(r.mismatchM, 7);
+    assert.strictEqual(r.warn, 'manual-differs');
+    // 边界：正好 3.0 m 不算不一致（同一场地的两次测量），3.5 m 才算
+    const edge = resolveDatum({ firmware: { amsl: 600, consistent: true },
+        manual: 603, derived: null });
+    assert.strictEqual(edge.state, 'known');
+    assert.strictEqual(edge.mismatchM, 3);
+    assert.strictEqual(edge.warn, null);
+    const over = resolveDatum({ firmware: { amsl: 600, consistent: true },
+        manual: 603.5, derived: null });
+    assert.strictEqual(over.warn, 'manual-differs');
+});
+
+test('resolveDatum uses the operator datum when the firmware has none or ' +
+    'the fleet disagrees', async () => {
+    const { resolveDatum } = await load();
+    const a = resolveDatum({ firmware: null, manual: 615, derived: 600 });
+    assert.deepStrictEqual(a,
+        { state: 'manual', amsl: 615, mismatchM: null, warn: null });
+    // 固件值各机不一致 + 有手动值：用手动值，并说明机上不一致
+    const b = resolveDatum({ firmware: { amsl: 600, consistent: false },
+        manual: 615, derived: 600 });
+    assert.strictEqual(b.state, 'manual');
+    assert.strictEqual(b.amsl, 615);
+    assert.strictEqual(b.warn, 'firmware-inconsistent');
+    // 无固件值、无手动值、机队可推算
+    assert.deepStrictEqual(
+        resolveDatum({ firmware: null, manual: null, derived: 600 }),
+        { state: 'derived', amsl: 600, mismatchM: null, warn: null });
+});
+
+test('resolveDatum keeps an inconsistent fleet visibly unresolved',
+    async () => {
+        const { resolveDatum } = await load();
+        // 固件值存在但各机不一致、且没有手动值：不画高度（S1 语义），也不能
+        // 退到推算值去替操作员掩盖「某台机参数写错」这一事实
+        assert.deepStrictEqual(
+            resolveDatum({ firmware: { amsl: 600, consistent: false },
+                manual: null, derived: 600 }),
+            { state: 'inconsistent', amsl: null, mismatchM: null, warn: null });
+        assert.deepStrictEqual(resolveDatum({}),
+            { state: 'unknown', amsl: null, mismatchM: null, warn: null });
+        // 退化输入：0 / 非有限 / 缺字段都不算基准
+        assert.strictEqual(resolveDatum({
+            firmware: { amsl: 0, consistent: true },
+            manual: NaN, derived: Infinity }).state, 'unknown');
+    });
+
+test('manualAmslOf reads the operator datum off the origin record',
+    async () => {
+        const { manualAmslOf } = await load();
+        assert.strictEqual(manualAmslOf({ amsl: 615 }), 615);
+        assert.strictEqual(manualAmslOf({ amsl: -7 }), -7);   // 海平面以下
+        assert.strictEqual(manualAmslOf({ amsl: 0 }), null);
+        assert.strictEqual(manualAmslOf({}), null);
+        assert.strictEqual(manualAmslOf(null), null);
+    });

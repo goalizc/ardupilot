@@ -150,3 +150,69 @@ export function altScaleText(stepM) {
     return stepM >= 1000 ? `${(stepM / 1000).toFixed(1)} km`
         : `${Math.round(stepM)} m`;
 }
+
+// datumFromVehicle - 一架飞机脚下地面的海拔，取自它自己的两个读数：本机
+// AMSL 高度减去它相对自己 home 的高度。两者出自同一条报文
+// (GLOBAL_POSITION_INT)，差值还抵消了接收机的共同高度偏置。在地面时 relAlt
+// ≈ 0，与直接取 alt 等价；一旦升空，只取 alt 会把整个基准面抬到空中，令全队
+// 高度分层整体偏低。缺 relAlt（非有限）返回 null —— 不用 0 顶替：0 是一个
+// 真实高度，会静默宣称场地就在那架已经飞起 30 m 的飞机的起飞点。
+export function datumFromVehicle(v) {
+    const alt = v && v.alt;
+    const rel = v && v.relAlt;
+    if (!Number.isFinite(alt) || !Number.isFinite(rel)) return null;
+    return originAmslKnown(alt - rel) ? alt - rel : null;
+}
+
+// manualAmslOf - 操作员指定的基准面，搭在舞步原点记录上
+// (settings.display.planeOrigin.amsl，见 fleet/gcs_core.planeOriginSet)。
+export function manualAmslOf(planeOrigin) {
+    const a = planeOrigin && planeOrigin.amsl;
+    return originAmslKnown(a) ? a : null;
+}
+
+// 手动值与机上值相差多少米才需要提示"你看到的基准与机上不一致"。不是可调
+// 参数：在这个阈值以下，两个数就是同一个场地的两次测量。
+export const DATUM_MISMATCH_M = 3;
+
+// resolveDatum - 三维视图"到底拿哪个垂直基准画"的唯一定夺，来自三个互相
+// 独立的来源：
+//   firmware - 机上读数 {amsl, consistent}（SHOW_ORIGIN_AMSL）
+//   manual   - 操作员右键指定（只存在 GCS 设置里）
+//   derived  - 机队推算 median(alt - relAlt)（impliedSiteAmsl）
+// 返回 {state, amsl, mismatchM, warn}：
+//   known        固件值有效且各机一致        -> amsl = 固件值
+//   manual       固件值没有/各机不一致，有手动值 -> amsl = 手动值
+//   inconsistent 固件值存在但各机不一致且无手动值 -> amsl = null：那是操作员
+//                有一个参数要修，用算出来的值盖住只会把它藏起来
+//   derived      什么都没配，机队自身推得出 -> amsl = 推算值
+//   unknown      什么都没有                  -> amsl = null，不比较高度
+//   warn 'manual-differs'        机上基准有效，但手动值与它相差 > 3 m：飞机
+//                                是按固件值飞的，操作员必须知道两者不同
+//   warn 'firmware-inconsistent' 正在用手动值，而机上各机不一致
+export function resolveDatum({ firmware, manual, derived } = {}) {
+    const fw = firmware && originAmslKnown(firmware.amsl) ? firmware.amsl
+        : null;
+    const fwDisagrees = fw !== null && firmware.consistent === false;
+    const man = originAmslKnown(manual) ? manual : null;
+    const der = originAmslKnown(derived) ? derived : null;
+    const mismatchM = (fw !== null && man !== null) ? Math.abs(man - fw)
+        : null;
+    if (fw !== null && !fwDisagrees) {
+        return { state: 'known', amsl: fw, mismatchM,
+            warn: mismatchM !== null && mismatchM > DATUM_MISMATCH_M
+                ? 'manual-differs' : null };
+    }
+    if (man !== null) {
+        return { state: 'manual', amsl: man, mismatchM,
+            warn: fwDisagrees ? 'firmware-inconsistent' : null };
+    }
+    if (fwDisagrees) {
+        return { state: 'inconsistent', amsl: null, mismatchM: null,
+            warn: null };
+    }
+    if (der !== null) {
+        return { state: 'derived', amsl: der, mismatchM: null, warn: null };
+    }
+    return { state: 'unknown', amsl: null, mismatchM: null, warn: null };
+}
