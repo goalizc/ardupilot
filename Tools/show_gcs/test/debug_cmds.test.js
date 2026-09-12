@@ -76,6 +76,13 @@ test('telemetryIntervals builds start ops for every message', () => {
     assert.ok(ops.every((o) => o.params[0] > 0 && o.params[1] === 400000));
 });
 
+test('the telemetry subscription includes the altitude source', () => {
+    const M = mavlink20;
+    assert.ok(TELEMETRY_MSGS.some(
+        (m) => m.msgid === M.MAVLINK_MSG_ID_GLOBAL_POSITION_INT),
+    'GLOBAL_POSITION_INT must be subscribed for altM/relAltM to arrive');
+});
+
 test('actionToOps maps semantic actions to wire ops', () => {
     const { actionToOps } = require('../link/debug_cmds.js');
     assert.strictEqual(actionToOps('calibrate', { kind: 'gyro' })[0].params[0], 1);

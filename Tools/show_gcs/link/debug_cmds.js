@@ -69,6 +69,7 @@ const TELEMETRY_MSGS = [
     { msgid: M.MAVLINK_MSG_ID_ATTITUDE, key: 'att' },
     { msgid: M.MAVLINK_MSG_ID_BATTERY_STATUS, key: 'batt' },
     { msgid: M.MAVLINK_MSG_ID_GPS_RAW_INT, key: 'gps' },
+    { msgid: M.MAVLINK_MSG_ID_GLOBAL_POSITION_INT, key: 'gpos' },
     { msgid: M.MAVLINK_MSG_ID_RADIO_STATUS, key: 'rssi' },
     { msgid: M.MAVLINK_MSG_ID_SYS_STATUS, key: 'sys' },
     { msgid: M.MAVLINK_MSG_ID_EKF_STATUS_REPORT, key: 'ekf' },

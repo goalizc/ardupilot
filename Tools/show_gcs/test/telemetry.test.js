@@ -63,18 +63,22 @@ test('unknown messages translate to null', () => {
     assert.strictEqual(fromMessage({ name: 'HEARTBEAT' }), null);
 });
 
-test('GPS_RAW_INT carries AMSL and relative altitude in metres', () => {
-    const t = fromMessage({ name: 'GPS_RAW_INT', fix_type: 6,
-        satellites_visible: 18, lat: -353532610, lon: 1491752300,
-        cog: 12345, alt: 612345, relative_alt: 12345 });
+test('GLOBAL_POSITION_INT supplies AMSL and relative altitude in metres', () => {
+    const t = fromMessage({ name: 'GLOBAL_POSITION_INT', lat: -353532610,
+        lon: 1491752300, alt: 612345, relative_alt: 12345, hdg: 9000 });
     assert.strictEqual(t.altM, 612.345);
     assert.strictEqual(t.relAltM, 12.345);
-    assert.strictEqual(t.lat, -35.353261);
+    assert.strictEqual(t.lat, undefined);   // position still comes from GPS_RAW_INT
 });
 
-test('GPS_RAW_INT without alt leaves the fields undefined', () => {
-    const t = fromMessage({ name: 'GPS_RAW_INT', fix_type: 3,
-        satellites_visible: 9, lat: 1, lon: 2 });
+test('GPS_RAW_INT no longer reports a height (single altitude source)', () => {
+    // pins the decision: GPS_RAW_INT has no relative-altitude field at all, and
+    // two sources for one datum would silently disagree
+    const t = fromMessage({ name: 'GPS_RAW_INT', fix_type: 6,
+        satellites_visible: 18, lat: -353532610, lon: 1491752300,
+        cog: 12345, alt: 612345 });
+    assert.strictEqual(t.lat, -35.353261);
+    assert.strictEqual(t.cog, 123.45);
     assert.strictEqual(t.altM, undefined);
     assert.strictEqual(t.relAltM, undefined);
 });

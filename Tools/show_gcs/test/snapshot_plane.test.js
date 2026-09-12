@@ -83,3 +83,28 @@ test('originAmsl is null while no vehicle reported the parameter', () => {
     assert.strictEqual(snap.originAmsl, null);
     assert.strictEqual(snap.originAmslConsistent, false);
 });
+
+test('originAmsl treats the firmware default 0 as no datum', () => {
+    // SHOW_ORIGIN_AMSL defaults to 0 = unset; reporting it as a sea-level datum
+    // would make every height comparison nonsense
+    const M = new FleetManager();
+    M.addVehicle(1, 'U1');
+    M.onHeartbeat(1, false, 0, Date.now());
+    M.onParamValue(1, 'SHOW_ORIGIN_AMSL', 0, Date.now());
+    const snap = snapshot(M, { lat: -35.35, lng: 149.17, orientation: 0 });
+    assert.strictEqual(snap.originAmsl, null);
+    assert.strictEqual(snap.originAmslConsistent, false);
+});
+
+test('originAmslConsistent is false when the fleet disagrees', () => {
+    const M = new FleetManager();
+    for (const s of [1, 2]) {
+        M.addVehicle(s, `U${s}`);
+        M.onHeartbeat(s, false, 0, Date.now());
+    }
+    M.onParamValue(1, 'SHOW_ORIGIN_AMSL', 600000, Date.now());
+    M.onParamValue(2, 'SHOW_ORIGIN_AMSL', 640000, Date.now());   // 40 m apart
+    const snap = snapshot(M, { lat: -35.35, lng: 149.17, orientation: 0 });
+    assert.strictEqual(snap.originAmsl, 600);
+    assert.strictEqual(snap.originAmslConsistent, false);
+});

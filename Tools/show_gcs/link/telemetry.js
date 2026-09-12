@@ -53,9 +53,19 @@ function fromMessage(m) {
             t.lon = m.lon / 1e7;
         }
         if (typeof m.cog === 'number') t.cog = m.cog / 100;
-        // mm -> m.  altM is AMSL (the show datum SHOW_ORIGIN_AMSL is AMSL);
-        // relAltM is above home and is kept for the degradation path where the
-        // datum is unknown and only a relative picture is honest.
+        // NOTE: no altitude here.  MAVLink's GPS_RAW_INT has no relative-altitude
+        // field, and a second source for the same datum could silently disagree
+        // with GLOBAL_POSITION_INT - see that case below.
+        return t;
+    }
+    case 'GLOBAL_POSITION_INT': {
+        // The ONE altitude source: the EKF-fused position, where alt is AMSL
+        // (the same datum as SHOW_ORIGIN_AMSL) and relative_alt is above home,
+        // both millimetres.  GPS_RAW_INT cannot supply relative altitude at all
+        // (its field list has only `alt`), and MAV_DATA_STREAM_POSITION - which
+        // this link already requests via MAV_DATA_STREAM_ALL - is documented as
+        // "Enable LOCAL_POSITION, GLOBAL_POSITION_INT messages".
+        const t = {};
         if (typeof m.alt === 'number') t.altM = m.alt / 1000;
         if (typeof m.relative_alt === 'number') t.relAltM = m.relative_alt / 1000;
         return t;
