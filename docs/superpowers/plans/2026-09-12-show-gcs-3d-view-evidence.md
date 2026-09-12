@@ -1,0 +1,292 @@
+# ShowGCS 三维视图 S1 证据（截图 + 回归门 + 数据通路缺陷）
+
+> 日期：2026-09-12 ｜ 计划：`2026-09-12-show-gcs-3d-view.md`（Task 10）｜ spec：
+> `docs/superpowers/specs/2026-09-12-show-gcs-3d-view-design.md`（§3 设计、§4 验证）
+> 分支：show-mode ｜ 基线提交：`01605554e3`
+> 环境：WSL2（内核 `6.6.87.2-microsoft-standard-WSL2`）、系统 Electron `v43.6.0`、
+> Node `v26.8.1`、**无 GPU**（`drmGetDevices2() has not found any devices`）
+
+本文记录本次实际观测到的输出：两条回归门的原文、五张截图的产生方式与被捕获时的
+真实场景数字、本子项目查出并修掉的四个既有缺陷，以及本机限制与尚未测量的浏览器基准。
+文中没有任何未运行的命令或推算出来的数字；所有数字都来自下面的命令输出与探针 stdout。
+
+## 1. 回归门（本次实测）
+
+### 1.1 纯逻辑单测
+
+```bash
+cd Tools/show_gcs && node --test test/
+```
+
+```text
+ℹ tests 220
+ℹ suites 0
+ℹ pass 220
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 15613.470601
+```
+
+退出码 0。**220 pass / 0 fail**（Task 9 冻结时的同名命令也是 220；本次为新一次运行）。
+
+### 1.2 UI 驱动回归（带 `--enable-unsafe-swiftshader`）
+
+```bash
+cd Tools/show_gcs && WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js \
+  --no-sandbox --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland \
+  --enable-unsafe-swiftshader
+```
+
+三维块原文（GL 的 `GPU stall due to ReadPixels` 性能提示在原始 stderr 里与
+这些行交错出现，与判定无关，此处按 PASS/FAIL 行照抄）：
+
+```text
+PASS  三维 view switcher appears and activates
+PASS  the 3D canvas replaces the point canvas
+PASS  the 3D view reports a usable WebGL context  -- ok
+PASS  the 3D view either renders or explains the missing WebGL
+PASS  the 3D scene holds the fleet and the design points  -- {"azDeg":-45.00000000000001,"elDeg":44.999999999999986,"distM":28.124999999999993,"target":{"x":5,"y":5,"z":7.5},"counts":{"fleet":3,"design":3,"lines":0},"truncated":false,"datum":"known"}
+PASS  a 3D camera preset moves the camera  -- el 44.999999999999986 -> 89.8999999999998
+PASS  the 3D view projects a vehicle to a screen point  -- {"x":493.2838277919275,"y":171.7488926122754}
+PASS  clicking a 3D marker opens the vehicle modal
+PASS  an unset datum is reported, not silently treated as 0
+PASS  the degradation note is visible while the datum is unset
+PASS  the degradation note clears once the fleet agrees on a datum
+PASS  a datum the fleet disagrees on is reported as inconsistent
+PASS  the note names the disagreement, not a generic failure
+PASS  the placement layer drives 3D lines too
+PASS  the HUD reports the horizontal and vertical deviations apart  -- 平面偏差 0.00 m · 高度偏差 +0.00 m
+PASS  clearing the placement layer clears the 3D lines
+PASS  the 3D viewbar is removed once 3D is left
+PASS  the 3D readouts are hidden once 3D is left
+
+ui_drive: 74/74 passed
+```
+
+退出码 0；`grep -c '^PASS'` = 74、`grep -c '^FAIL'` = 0。**74/74**（56 条既有 + 18 条
+三维新增）。
+
+### 1.3 同一驱动**不带**该参数（降级路径，按设计失败）
+
+```bash
+cd Tools/show_gcs && WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js \
+  --no-sandbox --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland
+```
+
+三维块原文（行号即原始日志行号）：
+
+```text
+152:PASS  Esc closes the readiness modal
+153:PASS  三维 view switcher appears and activates
+154:PASS  the 3D canvas replaces the point canvas
+155:FAIL  the 3D view reports a usable WebGL context  -- no-webgl
+156:PASS  the 3D view either renders or explains the missing WebGL
+157:FAIL  the 3D scene holds the fleet and the design points  -- {"azDeg":0,"elDeg":0,"distM":0,"target":{"x":0,"y":0,"z":0},"counts":{"fleet":0,"design":0,"lines":0},"truncated":false,"datum":"unknown"}
+158:FAIL  a 3D camera preset moves the camera  -- el 0 -> 0
+159:FAIL  the 3D view projects a vehicle to a screen point  -- null
+160:FAIL  clicking a 3D marker opens the vehicle modal
+161:PASS  an unset datum is reported, not silently treated as 0
+162:FAIL  the degradation note is visible while the datum is unset
+163:FAIL  the degradation note clears once the fleet agrees on a datum
+164:PASS  a datum the fleet disagrees on is reported as inconsistent
+165:FAIL  the note names the disagreement, not a generic failure
+166:FAIL  the placement layer drives 3D lines too
+167:FAIL  the HUD reports the horizontal and vertical deviations apart  -- 当前环境不支持 WebGL，三维视图不可用；请用带硬件加速的浏览器，或给 Electron 加 --enable-unsafe-swiftshader
+168:PASS  clearing the placement layer clears the 3D lines
+169:PASS  the 3D viewbar is removed once 3D is left
+170:PASS  the 3D readouts are hidden once 3D is left
+
+ui_drive: 64/74 passed
+```
+
+`grep -c '^PASS'` = 64、`grep -c '^FAIL'` = 10、`grep -c 'ui_drive ERROR'` = **0**：
+**这一轮没有中断**，照常打印汇总（旧版本会在第 2 个 FAIL 处抛异常终止；Task 9 加的守卫
+让它走完全程）。退出码 1（`failed.length` 非零，符合驱动约定）。
+
+按设计失败的 10 条（全部依赖真实 WebGL2 上下文）：WebGL 上下文可用、场景持有
+机队与设计点、相机预设改变相机、机位投影到屏幕点、点选 3D 标记开详情、基准未设置
+提示可见、基准恢复后提示消失、基准不一致文案、对位图层驱动 3D 连线、HUD 分开报两个偏差。
+
+其余 64 条 = 56 条既有断言 + 8 条与环境无关的三维断言。后 8 条在无 WebGL 时也必须通过，
+它们证明的正是降级路径本身：视图切换按钮出现并激活、`#three` 换下 `#points`、
+"要么渲染要么说明 WebGL 缺失"、基准未设置/不一致仍被如实上报、收起对位图层后连线为 0、
+离开三维后 viewbar 移除、读数隐藏。
+
+## 2. 截图（人工证据）
+
+### 2.1 产生方式
+
+截图来自**真实应用**（不是示意图）：一次性探针
+`Tools/show_gcs/.probe_tmp/shots3d.js`（**取证后已删除**，不入仓），在隐藏的 offscreen
+Electron 窗口里跑 `ShowGcsApp`，用与 `ui_drive` 相同的启动参数（本机 WebGL2 只存在于
+SwiftShader 下）。既有截图工具 `tools/shots.js` 只驱动点阵/详情/设置/主题，不驱动三维
+视图，故本任务另写一次性探针：
+
+```bash
+cd Tools/show_gcs && \
+  UI_SHOTS_DIR=/home/goalizc/ardupilot/docs/superpowers/plans/2026-09-12-show-gcs-3d-view-evidence \
+  WAYLAND_DISPLAY=wayland-0 /usr/bin/electron .probe_tmp/shots3d.js \
+  --no-sandbox --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland \
+  --enable-unsafe-swiftshader
+```
+
+场景数据（探针 stdout 可核）：
+
+- 舞步集由**真实生成器 CLI** 产生，再由**真实解析器**读入：
+  `node tools/make_showset.js --out build/showset-3d-evidence --n 5 --layout l --alt-m 8`，
+  输出 `show-01..05.show` + `show-init.json`；随后经 `fleet/showlib.js` 的
+  `loadShowset` 解析，得到
+  `[{"name":"show-01.show","designed":{"x":0,"y":0,"z":8}}, … {"designed":{"x":24,"y":0,"z":8}}]`
+  （x/y 取 init 元数据，**z=8 来自文件本身**）。该目录在 `build/` 下，git 忽略。
+- 原点是 `lat -35.353261, lng 149.175230, orientation 0`；5 架机位 = 各自设计点 +
+  (0.4,0.3)/(0.6,-0.5)/(2.2,1.5)/(-0.5,0.6)/(1.8,-1.2) m 的场地偏移，
+  高度 `altM` = 6/12/18/24/30 m，`SHOW_ORIGIN_AMSL` 5 架都报 `8000` mm（基准 8 m）。
+  于是设计点画在 `8 + 8 = 16 m`，机队分布在 6–30 m，侧视下分层可见。
+- 第④张的对位计划由**主进程真实摆位引擎**经同一 IPC 算出（探针 stdout：
+  `placement plan: {"match":3,"overDev":2,"selected":1}`），HUD 文本
+  `平面偏差 0.50 m · 高度偏差 +10.00 m` 为应用自己渲染的文本。
+- 每张图都在 `m.draw()` 强制渲染后 `webContents.capturePage()` 落盘。
+
+### 2.2 五张图
+
+| 文件 | 内容（一行说明） | 捕获时 `debugState()` |
+|---|---|---|
+| `1-iso45-fleet-design.png` | 斜 45°（三维默认取景，`fit` 后即 iso45）：5 架机（绿=正常、红=异常）+ 悬浮在 16 m 的 5 个青色设计点 | `az -45 / el 45 / dist 82.89 / target (12.9, 12.15, 18.0) / counts fleet 5 design 5 lines 0 / datum known` |
+| `2-top.png` | 俯视：同一场景的正上方视角，可见机位相对设计点的平面偏移（含红色异常机与"红方格"形状标记） | `az 0 / el 89.9 / dist 71.84 / counts 5/5/0 / datum known` |
+| `3-side.png` | 侧视（仰角 8°）：高度分层最清楚的一张——6/12/18/24/30 m 的机队与 16 m 的设计点分布在不同高度带上 | `az 0 / el 8 / dist 88.42 / counts 5/5/0 / datum known` |
+| `4-placement-layer.png` | 对位图层打开：3 条绿线（阈值内）+ 2 条红线（超差）从机位连到设计点，底部 HUD 同时给出 `平面偏差 0.50 m · 高度偏差 +10.00 m` | `az -45 / el 45 / counts fleet 5 design 5 lines 5 / datum known` |
+| `5-datum-unset.png` | 基准未设置（`SHOW_ORIGIN_AMSL=0`）的降级态：读数为 0，底部提示 `未取到高度基准（SHOW_ORIGIN_AMSL），未比较高度`，不画高度比较 | `az -45 / el 45 / counts 5/5/0 / datum unknown` |
+
+图像为 1280×800 PNG，由 `capturePage()` 直接落盘，未经任何后处理或美化。
+
+## 3. 本子项目查出并修掉的四个既有缺陷
+
+四个缺陷都发生在 S1 要新建的高度/舞步数据通路上，都是**先于本子项目存在**的代码。
+
+### 3.1 舞步文件版本字节：GCS 写 v1，固件要求 v2
+
+- 现象：固件加载器要求版本 2——`libraries/AC_ShowManager/ShowFileParser.cpp:104`
+  `if (version != ShowFile::FORMAT_VERSION)`，`ShowFile.h:42`
+  `FORMAT_VERSION = 2`；而 GCS 生成器写 1，解析器又只认 1（`if (version !== 1) return
+  { ok:false, reason:'UNSUPPORTED_VERSION' }`）。
+  后果是**双向都不通**：GCS 自产舞步集上传给固件被拒（上传路径见
+  `fleet/gcs_core.js:387` 的 `/show/show.bin`、`fleet/uploader.js:11`），真机在用的
+  v2 文件 GCS 也解不了。
+- 修复：`fleet/showlib.js:18-22` 接受 1 与 2、继续拒绝其它；
+  `tools/make_showset.js:26` 默认写 `version = 2`。提交
+  `8b4f5f2daf Tools: show_gcs read version 2 show files and their design height`。
+- 证据/回归：`test/showlib.test.js` 的兼容矩阵——v2 解析通过并保住 z
+  （`:70`）、v1 仍可读（`:95`）、未知版本仍被拒（`:102`）；本次 `node --test` 220/0 覆盖。
+
+### 3.2 舞步文件 FRAME：GCS 生成端与解析端"两个错误互相抵消"
+
+- 现象：固件契约是 **x=东、y=北、z=上正**，三处源码一致——
+  `ShowFile.h:60-62` 的字段注释、`AC_ShowManager.cpp:563`
+  `show_xy_to_north_east(…, kf.pos_x_mm, kf.pos_y_mm, …)`、`:572`
+  `alt_m = kf.pos_z_mm * 0.001f; // up-positive`。而 GCS 生成端三个轴全反
+  （`pos_x` 写北、`pos_y` 写东、`pos_z` 写下正），解析端又把 `pos_x` 当北读再经
+  `nedToDesign()` 换轴——两侧错误抵消，于是**GCS 自洽、与固件互为镜像**。
+  安全含义：`fleet/gcs_core.js` 的 `showlibUpload` 会把 `.show` 字节写到机上
+  `/show/show.bin`；今天固件因版本号拒收（静默的运气），只修版本号不修轴向，
+  固件就会**接受并飞一套镜像编排**，所以两者必须同批修。
+- 修复：`tools/make_showset.js:39-45` 直写 `xe→pos_x`、`yn→pos_y`、`zM→pos_z`；
+  `fleet/showlib.js:37-48` 直读三轴（不换轴、不取负），并删掉不再使用的
+  `nedToDesign` 导入。提交
+  `210d1aa074 Tools: show_gcs read and write show files in the firmware frame`。
+- 证据/回归：`test/showlib.test.js:90-91` 独立于生成器与解析器，直接断言原始
+  int32——`buf.readInt32LE(off + 5) === 12000`（east）、`-7000`（north），
+  两个错误不可能再互相抵消；`:36-39` 直读断言、`:117-119` 断言 init 管 x/y、
+  文件管 z。
+
+### 3.3 全链路没有高度：GPS_RAW_INT 根本没有相对高度字段
+
+- 现象：`link/telemetry.js` 曾在 `GPS_RAW_INT` 上取 `m.relative_alt`，但那条报文
+  **没有这个字段**——vendored 解码器的字段表
+  `mavlink.js:6860` 是
+  `['time_usec','fix_type','lat','lon','alt','eph','epv','vel','cog','satellites_visible','alt_ellipsoid','h_acc','v_acc','vel_acc','hdg_acc','yaw']`。
+  于是 `relAltM` 恒为 undefined，覆盖它的测试描述的是"线上不可能出现的报文"。
+  高度其实在 `GLOBAL_POSITION_INT` 上（`mavlink.js:14163`：
+  `alt`=AMSL、`relative_alt`=相对 home，均 mm），而 `fromMessage` 的 default
+  分支把它整个丢掉了。
+- 修复：高度改由 `GLOBAL_POSITION_INT` 作为**唯一来源**
+  （`link/telemetry.js:61-70`，mm→m 写入 `altM`/`relAltM`）；`GPS_RAW_INT` 去掉高度、
+  继续供 lat/lon/fix/cog（`:45-59` 注释写明原因）；`link/debug_cmds.js` 的订阅表
+  显式加上该报文；`main_snapshot.js:57` 把 `alt` 带进快照。提交
+  `d7bd96c66b Tools: show_gcs source altitude from GLOBAL_POSITION_INT`
+  （快照/基准部分随后由 `f87f00d97d`、`ee22731cf6` 收口）。
+- 证据/回归：`test/telemetry.test.js:66` GLOBAL_POSITION_INT → `altM = 612.345`、
+  `relAltM` 换算；`:74` 钉住"GPS_RAW_INT 不再报高度"（单一来源）；
+  `test/debug_cmds.test.js` 断言订阅表含该报文；`test/snapshot_plane.test.js` 钉住
+  快照基准（`0`=未设置、各机不一致）。本次 220/0 覆盖。
+
+### 3.4 三维点选是死的：raycaster 缓存了全泊位时的包围球
+
+- 现象：three 的 `Points.raycast` 只在 `geometry.boundingSphere === null` 时计算一次，
+  之后一直用缓存值——`renderer/vendor/three/three.core.js:28782`
+  `if (geometry.boundingSphere === null) geometry.computeBoundingSphere();`、
+  `:28784` `_sphere.copy(geometry.boundingSphere);`，随后
+  `raycaster.ray.intersectsSphere(_sphere) === false` 就直接返回。而
+  `three3d.js` 的 `buildScene()` 把全部 `MAX_FLEET` 槽位初始化到 1e6 m 外
+  （`three3d.js:250`），真实机位要到第一次 `draw()` 才写入；只要**第一次** raycast
+  落在那之前，缓存下来的就是"全部泊位"的球（半径 0，球心在 `[0,1e6,0]`），
+  此后每次点选都在球测试处被拒，一个点也不会测——三维单击选机从未生效。
+- 修复：`renderer/views/three3d.js:408-413` 在写入后用
+  `fleetPoints.geometry.computeBoundingSphere()` 让包围球与缓冲同步（注释记录了机制）。
+  提交 `9028a3a3b9 Tools: show_gcs cover the 3D view in the UI regression gate`
+  （该提交同时把三维接进 UI 回归门）。
+- 证据/回归：`tools/ui_drive.js:798-818` 先用 `screenPointForSysid(1)` 算出真实屏幕点，
+  再在该点派发 mousedown/click，断言单机详情打开；带 swiftshader 的 74/74 中
+  `PASS clicking a 3D marker opens the vehicle modal`。这条断言在修掉包围球之前
+  不可能通过。
+
+## 4. 限制
+
+- **本机没有 GPU。** 本文件里所有三维画面都是 **SwiftShader 软件渲染**的产物
+  （WSL2 下 `drmGetDevices2() has not found any devices`；Electron 只有加
+  `--enable-unsafe-swiftshader` 才有 WebGL2）。因此本文件的任何三维画面都
+  **不代表真实硬件渲染下的性能**；本机帧率数字一律不作数，本文件也不给帧率断言
+  （spec §0/D11、§4.3）。
+- 隐藏窗口不参与合成，软件 GL 未真正光栅化，即使 `gl.finish()` 量出的
+  10 万 fps 级数字也不可信（spec §2.1），故本文件不报告任何本机 fps。
+- 探针取证期间观察到一处**本次未修**的既有问题：CSS2D 标签层 `#three-labels`
+  在 `renderer/index.html:62` 带 `class="hidden"`，而渲染层没有任何代码移除该类
+  （`three3d.js` 只把它交给 `CSS2DRenderer`），因此五张图里都没有标签文字。
+  探针实测每次捕获时 `labels={"cls":"hidden","kids":1,"display":"none"}`，
+  CSS2D 对象已创建并挂在场景里，只是父节点 `display:none`。
+  这需要产品代码的一行修改，不在 Task 10 范围内，交 whole-branch review 处置。
+- 第⑤张图里机队高度仍是 AMSL 值而设计点是相对高度（基准未设置时视图不再比较二者），
+  这正是该降级态的语义；图中读数为 `datum unknown`、提示文案可见。
+
+## 5. 浏览器基准（真实硬件，**尚未测量**）
+
+> **NOT YET MEASURED — 需要用户在自己的浏览器里跑。** 本机无 GPU，任何本机数字都不作数，
+> 所以这里**不填任何帧率**。
+
+请在有硬件 WebGL2 的机器上按以下步骤测量，并把机器/浏览器/数字补回本节：
+
+1. 起服务端（GCS 内建 HTTP 模式）：
+
+   ```bash
+   node Tools/show_gcs/tools/gcs_server.js --ports 14650 --http 8787
+   ```
+
+2. 用带硬件加速的浏览器打开 `http://127.0.0.1:8787`，切到**三维**视图。
+3. 造千架负载：`node Tools/show_gcs/tools/bench.js --count 1000 --seconds 30` 量的是
+   **主进程消息管线**的吞吐（不是 GL 帧率）。要让三维场景里真有 1000 个机位标记，需让
+   `gcs_server.js` 实际收进 1000 架机的遥测（真机 / SITL / 自建合成注入器均可）；
+   本节要记的是**该场景下浏览器的帧率**。
+4. 在浏览器控制台量平均帧率：连续数 `requestAnimationFrame` 5 秒的次数再除以 5
+   （例如 `let n=0,t0=performance.now(); const f=()=>{n++; if(performance.now()-t0<5000)
+   requestAnimationFrame(f); else console.log(n/5)}; requestAnimationFrame(f)`）。
+5. 记录：机器的 CPU/GPU、浏览器与版本、`chrome://gpu` 里的 WebGL 渲染器字符串、
+   1000 架时的平均帧率、以及是否有掉帧（长任务）。
+6. 把上面结果写进本节，替换掉 "尚未测量" 标记；**不要**把 SwiftShader 下的数字混进来。
+
+## 6. 提交
+
+- 本文档与截图按项目约定用 `docs:` 前缀提交（`Tools/scripts/allowed_subsystems.py`
+  把 `docs/**` 归给子系统 `docs`，CI 会拒绝 `Tools:` 前缀）。
+- 提交信息：`docs: add the 3D view S1 evidence`。
+- 截图目录：`docs/superpowers/plans/2026-09-12-show-gcs-3d-view-evidence/`（5 张）。
