@@ -127,6 +127,14 @@ test('impliedSiteAmsl is the median of alt - relAlt', async () => {
         { amsl: 600, count: 2 });
 });
 
+test('impliedSiteAmsl uses the median, not the mean', async () => {
+    const { impliedSiteAmsl } = await load();
+    // the airborne outlier must not drag the site elevation
+    assert.deepStrictEqual(impliedSiteAmsl([
+        { alt: 600, relAlt: 0 }, { alt: 612, relAlt: 12 },
+        { alt: 900, relAlt: 5 }]), { amsl: 600, count: 3 });
+});
+
 test('impliedSiteAmsl drops unusable samples and refuses to guess', async () => {
     const { impliedSiteAmsl } = await load();
     assert.strictEqual(impliedSiteAmsl([]), null);

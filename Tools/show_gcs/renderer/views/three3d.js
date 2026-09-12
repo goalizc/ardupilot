@@ -390,16 +390,18 @@ function derivedSiteAmsl() {
     return out ? out.amsl : null;
 }
 
-// fleetOriginAmsl - the fleet-wide datum.  The firmware's SHOW_ORIGIN_AMSL
-// wins while it is set and the fleet agrees on it; with no datum at all the
-// fleet is asked what ground it is standing on (derivedSiteAmsl).  A datum the
+// fleetOriginAmsl - the firmware's fleet-wide datum, and nothing else: non-null
+// only while SHOW_ORIGIN_AMSL is set AND the fleet agrees on it.  A datum the
 // vehicles disagree on is deliberately NOT replaced by the derivation: an
 // operator has a parameter to fix there, and covering it with a computed value
-// would hide that from them (see datumState).
+// would hide that from them (see datumState).  Deciding what stands in for a
+// missing datum is datumForScene()'s job alone, so this helper carries no
+// fallback of its own and returns null for every state without a usable
+// firmware datum.
 function fleetOriginAmsl() {
     const d = state.showDatum;
     if (d && originAmslKnown(d.amsl) && d.consistent !== false) return d.amsl;
-    return derivedSiteAmsl();
+    return null;
 }
 
 function datumState() {
@@ -436,8 +438,13 @@ function fleetMedianAlt() {
 // fleet's own median altitude, so the 3D picture can never show the two ends
 // hundreds of metres apart on two different references.
 function datumForScene() {
-    if (heightsComparable()) return fleetOriginAmsl();
-    return fleetMedianAlt();
+    if (!heightsComparable()) return fleetMedianAlt();
+    // The one place the fallback is chosen: the firmware datum when the fleet
+    // has one (known), otherwise the fleet's own derivation (derived).
+    // fleetOriginAmsl() returns null for every state without a usable firmware
+    // datum, `inconsistent` included.
+    const firmware = fleetOriginAmsl();
+    return firmware !== null ? firmware : derivedSiteAmsl();
 }
 
 function scenePoints() {
@@ -695,11 +702,13 @@ function updateHud() {
         // Same two numbers: derived means the two ends really do share one
         // reference, so the difference is a measurement, not a guess.  The
         // provenance is stated because the operator has to know the datum was
-        // computed here and not configured on the aircraft.
+        // computed here and not configured on the aircraft.  The reference is
+        // the derivation itself: datumState() has already said there is no
+        // usable firmware datum (fleetOriginAmsl is null here).
         const dh = horizontalDeviationM(sel,
             { x: entry.siteEast, y: entry.siteNorth });
         const dv = verticalDeviationM({ z: designZFor(entry.file) },
-            fleetOriginAmsl(), sel.alt);
+            derivedSiteAmsl(), sel.alt);
         text = `平面偏差 ${dh.toFixed(2)} m · 高度偏差 `
             + (dv === null ? '未知' : `${dv >= 0 ? '+' : ''}${dv.toFixed(2)} m`)
             + '（基准由机队推算）';
