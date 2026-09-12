@@ -98,7 +98,12 @@ Electron `v43.6.0`、Node `v26.8.1`、内核 `6.6.87.2-microsoft-standard-WSL2`�
 
 **(b) 全链路没有高度。**
 
-- `link/telemetry.js` 的 `GPS_RAW_INT` case 只取 `fix_type/satellites_visible/lat/lon/cog`，**丢弃 `alt`/`relative_alt`**。
+- `link/telemetry.js` 只解码 6 类报文，**没有任何一处处理 `GLOBAL_POSITION_INT`**——而高度就在那条
+  报文上（`alt`=AMSL、`relative_alt`=相对 home，均 mm）。MAVLink 的 `GPS_RAW_INT` 只有 `alt`，
+  **没有相对高度字段**（vendor 解码器 fieldnames 可核）；本 GCS 一直在发
+  `request_data_stream(..., MAV_DATA_STREAM_ALL, 10, ...)`，而 `MAV_DATA_STREAM_POSITION = 6`
+  的注释写明 "Enable LOCAL_POSITION, GLOBAL_POSITION_INT messages"，即飞机很可能早就在发，
+  只是被 `fromMessage` 的 default 分支丢掉了。
 - `main_snapshot.js` 的车辆项字段为 `sysid/label/armed/mode/linkAgeMs/alert/stage/durationMs/x/y/lat/lng/heading`，**无高度**。
 
 **(c) 垂直基准没有来源。**
@@ -201,9 +206,13 @@ OrbitControls 的阻尼/平移/触屏手感不是 120 行能补齐的；而 vend
 
 **(b) 机队实测高度（`link/telemetry.js` → `main_snapshot.js`）**
 
-- `GPS_RAW_INT` case 增加 `altM`（mm → m，AMSL）与 `relAltM`；快照车辆项增加 `alt`。
+- 新增 `GLOBAL_POSITION_INT` case 作为**唯一**高度源：`altM`（mm → m，AMSL）与 `relAltM`（相对
+  home）；`GPS_RAW_INT` 去掉高度、继续供 lat/lon/fix/cog（一个基准一个来源，二者不可能互相矛盾）。
+  快照车辆项增加 `alt`；`relAltM` 在 S1 不被消费，留给 S2/S3。
 - `fleet/filters.js` 的 `TELEMETRY_ALIAS` 同步加 `alt`（遵守"加字段必同步"的既有注释约定）。
-- 不需要新增订阅（`GPS_RAW_INT` 已在 `TELEMETRY_MSGS` 中）。
+- `link/debug_cmds.js` 的 `TELEMETRY_MSGS` 增加 `GLOBAL_POSITION_INT`（显式订阅，不靠 ALL 流的
+  默认行为兜底）；`test/debug_cmds.test.js` 的断言是 `length >= 5` 下界与"操作数 == 列表长度"，
+  加一条不会打破。
 
 **(c) 垂直基准 = 固件 `SHOW_ORIGIN_AMSL`（主进程）**
 
@@ -268,7 +277,9 @@ OrbitControls 的阻尼/平移/触屏手感不是 120 行能补齐的；而 vend
   含 `designed.z` 缺省与 `originAmsl` 未设置两种退化）、竖直/平面偏差分离（基准未知时必须返回"无偏差"
   而非 0）、相机预设球坐标、fit 包围盒、拾取阈值换算、`world→screen` 投影、网格步长、高度标尺文本。
 - 扩展 `test/showlib.test.js`：**v1/v2 兼容矩阵**（v2 解析通过、`z` 提取正确、坏版本仍拒绝、CRC 不变）。
-- 扩展遥测/快照测试：`GPS_RAW_INT.alt` → `altM` 映射（mm→m）、快照带 `alt` 与 `originAmsl` 一致性标记。
+- 扩展遥测/快照测试：`GLOBAL_POSITION_INT` → `altM`/`relAltM` 映射（mm→m）、`GPS_RAW_INT` 不再
+  报高度（钉住单一来源）、订阅表含该报文、快照带 `alt` 与 `originAmsl` 一致性标记，并补两条
+  安全规则守护（`0`=未设置 → `null`；各机不一致 → `false`）。
 
 ### 4.2 `ui_drive.js`（必须新增断言；只测接线与场景图，**不测像素、不测帧率**）
 
