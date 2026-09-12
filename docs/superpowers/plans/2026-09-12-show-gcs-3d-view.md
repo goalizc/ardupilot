@@ -785,24 +785,41 @@ subscribe(() => {
         const next = viewModes[state.view];
         if (next && next.mount) next.mount();
         if (next && next.onEnter) next.onEnter();
-        if (next && next.canvas) {
-            next.canvas.classList.toggle('hidden', false);
-        }
         lastView = state.view;
     }
-    // exactly one canvas is visible at a time
-    for (const [name, vm] of Object.entries(viewModes)) {
-        if (!vm.canvas) continue;
-        vm.canvas.classList.toggle('hidden', name !== state.view);
-    }
-    if (viewBar) viewBar.sync();
+    syncViewChrome();
 });
 filterbar.addViewSwitcher(Object.entries(viewModes)
     .map(([name, v]) => ({ name, label: v.label })));
 // the 二维 view is the default; fit the fleet once on startup.
 plane2d.onEnter();
-const viewBar = buildViewBar();
+viewBar = buildViewBar();
+// A restored 三维 view was seeded into lastView above, so the change handler
+// will NOT fire for it: mount and enter it explicitly.  Without this the 3D
+// view is selected but never mounted, and #three stays hidden.
+const bootView = viewModes[state.view];
+if (bootView && bootView.mount) bootView.mount();
+if (bootView && bootView.onEnter) bootView.onEnter();
+syncViewChrome();
 fitCanvas();
+```
+
+同一步里把 `viewBar` 从 `const` 改成模块级 `let`（`syncViewChrome()` 会在启动时先于赋值被调用，
+`const` 在 TDZ 里会抛 `ReferenceError`）：把 `app.js:716` 的 `const viewBar = buildViewBar();`
+改成模块级声明，并在 `subscribe(renderFrame);` 附近加 `let viewBar = null;`。
+
+并把订阅块里的"每次同步画布显隐"抽成一个函数（启动时也要用同一条逻辑）：
+
+```js
+// syncViewChrome - exactly one canvas visible at a time, plus the 2D viewbar
+// only where it applies.  Called from the view-change handler and once at boot.
+function syncViewChrome() {
+    for (const [name, vm] of Object.entries(viewModes)) {
+        if (!vm.canvas) continue;
+        vm.canvas.classList.toggle('hidden', name !== state.view);
+    }
+    if (viewBar) viewBar.sync();
+}
 ```
 
 `app.js:689-694`（启动恢复）替换为：
@@ -814,9 +831,12 @@ await config.loadConfig();
     theme.applyTheme(theme.resolveThemeName(c));
     // A persisted 三维 selection must not strand the operator on a view this
     // machine cannot render (no GPU: WebGL needs --enable-unsafe-swiftshader).
-    if (c.view && viewModes[c.view]) {
-        actions.setView(c.view === 'three3d' && three3d.status() !== 'ok'
-            ? 'plane2d' : c.view);
+    // mount() is what actually probes for WebGL2 - the initial status is
+    // deliberately optimistic - so probe before trusting the saved view.
+    if (c.view === 'three3d' && three3d.mount() !== 'ok') {
+        actions.setView('plane2d');
+    } else if (c.view && viewModes[c.view]) {
+        actions.setView(c.view);
     }
 }
 ```
@@ -847,6 +867,8 @@ git commit -m "Tools: show_gcs declare view capabilities instead of naming views
 **Files:**
 - Create: `Tools/show_gcs/renderer/views/three3d.js`
 - Modify: `Tools/show_gcs/renderer/styles/tokens.css`（三维配色 token，三主题）
+- Modify: `Tools/show_gcs/renderer/index.html`（`#three-note` —— 无 WebGL 时的提示宿主）
+- Modify: `Tools/show_gcs/renderer/styles/components.css`（`#three-note` 样式）
 
 **Interfaces:**
 - Consumes: `three_math.js`（全部 11 个函数）、`plane2d.js` 的 `alertColor`、`core/state.js` 的 `state`/`actions`、`core/theme.js` 的 `getVar`、`panels/vehicle.js` 的 `open`、vendor 的 `three.module.js` + `addons/OrbitControls.js` + `addons/CSS2DRenderer.js`
@@ -858,7 +880,7 @@ git commit -m "Tools: show_gcs declare view capabilities instead of naming views
 1. **机队主体用 `THREE.Points`，不是 `InstancedMesh`**：spec 写的"instanced 几何"目标是"一个 draw call 承载千架"。用 InstancedMesh 画平面标记时，相机绕到侧视会变成一条薄片（标记躺在地面平面上，不朝向相机）；`Points` 永远朝向相机、像素尺寸恒定、单 draw call，才是千架机队的正确画法。**形状双编码没有丢**：告警/选中/悬停的子集另外用 InstancedMesh 按形状（圆/◇/□）绘制 —— 也就是 DESIGN.md"色+形双编码"落在真正需要区分的那部分上，与 Task 4 的标签策略（只给子集）同一取舍。
 2. **`Points` 的未用槽位停在 1e6 米处**：three 的 `Points` 射线检测遍历整个 `position` 属性（不看 drawRange），所以空槽位不能留在原点，否则原点附近会误选。停在 1e6 m 既避免了误选，也不用每帧重建属性。
 
-- [ ] **Step 1: 加三维 token（三主题）**
+- [ ] **Step 1: 加三维 token（三主题）与提示宿主元素**
 
 在 `renderer/styles/tokens.css` 的结构 token 区加：
 
@@ -873,6 +895,25 @@ git commit -m "Tools: show_gcs declare view capabilities instead of naming views
 
 ```css
   --design3d: var(--accent);       /* 设计点菱形：图例承诺的 accent 色 */
+```
+
+`renderer/index.html` 在 `#emptystate` 之后加一行（无 WebGL 的提示需要一个**独立**元素：
+`#emptystate` 会被 app.js 按可见数量显隐，不能兼任）：
+
+```html
+        <div id="three-note" class="hidden" data-datum="unknown"></div>
+```
+
+`renderer/styles/components.css` 追加：
+
+```css
+/* 三维提示/读数：状态提示与偏差读数共用一条 HUD，位置居中偏下。 */
+#three-note { position: absolute; left: 50%; bottom: 16px;
+  transform: translateX(-50%); max-width: 70%;
+  padding: 6px 10px; border-radius: var(--r-sm, 6px);
+  background: rgba(8, 11, 15, 0.85); border: 1px solid var(--line);
+  color: var(--text-dim); font-size: var(--fs-sm, 12px); }
+#three-note.hidden { display: none; }
 ```
 
 - [ ] **Step 2: 视图模块骨架（GL 生命周期 + 状态）**
@@ -1014,11 +1055,21 @@ export function resize() {
 }
 
 export function onEnter() {
-    if (glStatus !== 'ok') return;
-    if (mount() !== 'ok') return;
+    if (mount() !== 'ok') { showStatusNote(); return; }
     ensureBar();
     resize();
     fitView();
+}
+
+// showStatusNote - the 三维 view can fail before a single frame is drawn (no
+// WebGL2 on this machine), and draw() returns early exactly then, so the
+// message cannot live inside draw().
+function showStatusNote() {
+    const el = document.getElementById('three-note');
+    if (!el) return;
+    el.dataset.datum = 'unavailable';
+    el.textContent = statusText();
+    el.classList.remove('hidden');
 }
 
 export function onLeave() { removeBar(); }
@@ -1508,7 +1559,8 @@ Expected: `pass 201` / `fail 0`；`ui_drive: 56/56 passed`
 - [ ] **Step 7: 提交**
 
 ```bash
-git add Tools/show_gcs/renderer/views/three3d.js Tools/show_gcs/renderer/styles/tokens.css
+git add Tools/show_gcs/renderer/views/three3d.js Tools/show_gcs/renderer/styles/tokens.css \
+  Tools/show_gcs/renderer/index.html Tools/show_gcs/renderer/styles/components.css
 git commit -m "Tools: show_gcs add the three.js 3D view module"
 ```
 
@@ -1867,8 +1919,8 @@ git commit -m "Tools: show_gcs read SHOW_ORIGIN_AMSL from the fleet"
 **Files:**
 - Modify: `Tools/show_gcs/renderer/core/state.js`（新增 `showDatum`）
 - Modify: `Tools/show_gcs/renderer/app.js`（把快照的基准写进 store）
-- Modify: `Tools/show_gcs/renderer/views/three3d.js`（`updateNote()`）
-- Modify: `Tools/show_gcs/renderer/index.html`（`#three-note`）
+- Modify: `Tools/show_gcs/renderer/views/three3d.js`（`updateHud()`、`updateScale()`）
+- Modify: `Tools/show_gcs/renderer/index.html`（`#three-scale`）
 - Modify: `Tools/show_gcs/renderer/styles/components.css`
 - Test: `Tools/show_gcs/test/renderer_state.test.js`
 
@@ -1928,28 +1980,11 @@ Expected: FAIL —— `actions.setShowDatum is not a function`
         : null);
 ```
 
-- [ ] **Step 5: 独立的 HUD 元素（两个偏差分开报 + 降级提示）**
+- [ ] **Step 5: HUD 读数（两个偏差分开报）**
 
-`renderer/index.html` 在 `#emptystate` 之后加一行：
+`#three-note` 元素与样式已在 Task 4 Step 1 建好（那里先用于无 WebGL 提示），本步只加读数逻辑。
 
-```html
-        <div id="three-note" class="hidden" data-datum="unknown"></div>
-```
-
-`renderer/styles/components.css` 追加：
-
-```css
-/* 三维降级提示：只服务三维视图，位置与空态一致但不与它抢 display
-   （画出设计点时 #emptystate 会被 app.js 隐藏）。 */
-#three-note { position: absolute; left: 50%; bottom: 16px;
-  transform: translateX(-50%); max-width: 70%;
-  padding: 6px 10px; border-radius: var(--r-sm, 6px);
-  background: rgba(8, 11, 15, 0.85); border: 1px solid var(--line);
-  color: var(--text-dim); font-size: var(--fs-sm, 12px); }
-#three-note.hidden { display: none; }
-```
-
-`renderer/views/three3d.js` 加 `updateHud()` 并在 `draw()` 末尾调用（`return fleet.length + dn;` 之前，替换 Task 4 里没有的 `updateNote()`）：
+`renderer/views/three3d.js` 加 `updateHud()` 并在 `draw()` 末尾调用（`return fleet.length + dn;` 之前）：
 
 ```js
 // updateHud - two contracts in one line of HUD text.
@@ -1993,11 +2028,52 @@ function updateHud() {
 ```
 
 把 `verticalDeviationM` 加进该文件的 `three_math.js` import 列表（Task 4 的 import 里没有它）。
-    }
+
+- [ ] **Step 6: 高度标尺与比例尺（spec §3.6）**
+
+spec 要求"z 轴按米标注"且"比例尺只有一处、放画布左下角"。三维里两者都做成 DOM HUD，
+与二维 `plane2d.scaleReadout()` 同一套措辞。
+
+`renderer/index.html` 再加一行：
+
+```html
+        <div id="three-scale" class="hidden"></div>
+```
+
+`renderer/styles/components.css` 追加：
+
+```css
+/* 三维比例尺：与二维一样只放画布左下角一处（spec §3.6）。 */
+#three-scale { position: absolute; left: 10px; bottom: 10px;
+  font: 11px var(--font-mono); color: var(--text-dim);
+  background: rgba(8, 11, 15, 0.7); padding: 2px 6px;
+  border-radius: 4px; pointer-events: none; }
+#three-scale.hidden { display: none; }
+```
+
+`renderer/views/three3d.js` 加 `updateScale()`，在 `resize()` 末尾调用：
+
+```js
+import { altScaleText } from './three_math.js';   // 补进 import 列表
+
+// updateScale - the ONE scale readout for this view, bottom-left, in the same
+// wording as the 2D view's (no second readout anywhere else in the chrome).
+function updateScale() {
+    const el = document.getElementById('three-scale');
+    if (!el) return;
+    const visible = glStatus === 'ok' && state.view === 'three3d';
+    el.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    const dist = camera.position.distanceTo(controls.target);
+    const spanM = 2 * Math.tan(FOV * Math.PI / 360) * dist;
+    const mpp = spanM / (canvas.clientHeight || 800);
+    const step = gridStepM(mpp);
+    el.textContent = `1 像素 ≈ ${mpp.toFixed(2)} m · 网格 ≈ `
+        + `${altScaleText(step)}`;
 }
 ```
 
-- [ ] **Step 6: 跑单测 + 回归**
+- [ ] **Step 7: 跑单测 + 回归**
 
 Run:
 ```bash
@@ -2007,7 +2083,7 @@ WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
 ```
 Expected: `pass 210`（209 + 本任务 1 条）；`ui_drive: 56/56 passed`
 
-- [ ] **Step 7: 提交**
+- [ ] **Step 8: 提交**
 
 ```bash
 git add Tools/show_gcs/renderer/core/state.js Tools/show_gcs/renderer/app.js \
@@ -2076,6 +2152,16 @@ git commit -m "Tools: show_gcs consume the show datum and report a missing one"
                     .dataset.threeStatus === 'ok'`),
                 await js(win, `document.getElementById('three')
                     .dataset.threeStatus`));
+            // environment-agnostic: passes in the swiftshader run (nothing to
+            // explain) AND in the no-WebGL run (the note must say why)
+            check('the 3D view either renders or explains the missing WebGL',
+                await js(win, `(() => {
+                    const cv = document.getElementById('three');
+                    const note = document.getElementById('three-note');
+                    if (cv.dataset.threeStatus === 'ok') return true;
+                    return !note.classList.contains('hidden')
+                        && note.dataset.datum === 'unavailable'
+                        && note.textContent.includes('WebGL'); })()`));
             check('the 3D scene holds the fleet and the design points',
                 await js(win, `(async () => {
                     const m = await import('./views/three3d.js');
@@ -2207,7 +2293,7 @@ cd Tools/show_gcs && WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.
   --no-sandbox --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland \
   --enable-unsafe-swiftshader 2>&1 | tail -12
 ```
-Expected: 全部 PASS，末行 `ui_drive: 71/71 passed`（56 + 15 条新增）
+Expected: 全部 PASS，末行 `ui_drive: 72/72 passed`（56 + 16 条新增）
 
 - [ ] **Step 3: 无 WebGL 降级路径（同一文件，不带 swiftshader）**
 
