@@ -298,7 +298,15 @@ function datumState() {
 }
 ```
 
-5. `updateHud()` 的降级分支改为：`derived` 时正常给出两个数值并标注推算来源；仅 `unknown`/`inconsistent`
+5. **四态语义（消除 spec §2.3③ 的歧义）**：
+   - `known`：固件基准有效且一致 → 用它，几何照旧；
+   - `derived`：固件基准缺失（=0 未设置）但机队可推算 → 用推算值，**几何与 known 完全一致**，文案标注推算来源；
+   - `inconsistent`：固件基准存在但各机不一致 → **不比较高度**（保持 Task 9 既有断言与语义：不替操作员掩盖
+     某台机参数写错的事实），几何上把设计点画在**机队高度中位数**处、**不画**竖直连线；
+   - `unknown`：既无固件基准也无推算值 → 同上（设计点落在机队中位高度、无竖直连线），文案说明原因。
+   即：`known`/`derived` 画真实高度关系；`inconsistent`/`unknown` 只表达水平对位，**绝不画假高度**。
+
+6. `updateHud()` 的降级分支改为：`derived` 时正常给出两个数值并标注推算来源；`unknown`/`inconsistent`
    才显示"未比较高度"：
 
 ```js
@@ -313,14 +321,23 @@ function datumState() {
     } else if (d !== 'known' && designPoints().length > 0) {
 ```
 
-6. `updateScale()` / 其它 `datum === 'known'` 的判断：把所有"只有 known 才画/才比"的地方改为
-   "`known` 或 `derived` 都画"（`updateLines` 里对竖直几何的 gate 同理）。
+7. **把所有 `datum === 'known'` 的判断改为 `datum === 'known' || datum === 'derived'`**
+   （实现时 `grep -n "'known'" three3d.js` 找全，漏一处会让 `derived` 下不画）；`inconsistent`/`unknown`
+   走新的"中位高度 + 无竖直连线"分支。
 
 - [ ] **Step 6: 视图断言**
+
+> **两个已实测的陷阱，别再踩**（Task 1 的评审已证实）：
+> ① `scene.children.find((o) => o.isLineSegments)` **可能选到 `GridHelper`**（它继承 LineSegments），
+> 而 GridHelper 的 `drawRange.count` 是 `Infinity` —— 照它循环会**挂住整轮**而不是失败。必须像 Task 1
+> 那样排除 `scene._grid`（或直接筛 `o === scene._lines` / 用 `geometry.drawRange.count` 并先做有限性检查）。
+> ② three 的颜色属性存的是**线性**值，比较期望值必须经 `THREE.Color` 生成，不能用 canvas 的 sRGB 解析。
 
 `ui_drive.js` 的 3D 块内，在基准未设置的那一段（现有 `an unset datum is reported...` 附近）追加：
 
 ```js
+            // 注意顺序：既有那条 `an unset datum is reported...`（期望 unknown）跑在**注入 relAlt 之前**，
+            // 此时机队没有可推算样本，所以仍然成立；本段才注入 relAlt 让 derived 生效。
             // 基准未设置但机队给出了可推算的地面高度：必须用推算值画，
             // 而不是让两端落在不同基准里（曾经差 597 m）
             await js(win, `(async () => {
@@ -336,7 +353,9 @@ function datumState() {
                 await js(win, `(async () => {
                     const m = await import('./views/three3d.js');
                     const d = m._debug();
-                    const lines = d.scene.children.find((o) => o.isLineSegments);
+                    // 排除 GridHelper（它也是 LineSegments，且 drawRange 为 Infinity）
+                    const lines = d.scene.children.find((o) =>
+                        o.isLineSegments && o !== d.scene._grid);
                     const pos = lines.geometry.getAttribute('position');
                     let worst = 0;
                     for (let i = 0; i < lines.geometry.drawRange.count / 2;
