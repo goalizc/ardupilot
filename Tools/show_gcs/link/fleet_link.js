@@ -48,12 +48,17 @@ function makeHandler(manager, sendFn, opts) {
                 0, 0, 0, 3));
         },
         // requestStreams - ask the vehicle for the standard telemetry
-        // streams once, so positions and headings reach the 二维 view.
+        // streams once, so positions and headings reach the 二维 view.  The
+        // same "once per vehicle" moment is where the show datum is read:
+        // SHOW_ORIGIN_AMSL (mm) is the only vertical reference the 3D view may
+        // compare a measured altitude against.
         requestStreams() {
             if (streamsRequested) return;
             streamsRequested = true;
             send(new mavlink20.messages.request_data_stream(
                 sysid, 1, mavlink20.MAV_DATA_STREAM_ALL, 10, 1));
+            send(new mavlink20.messages.param_request_read(
+                sysid, 1, 'SHOW_ORIGIN_AMSL', -1));
         },
         // run - execute a debug/telemetry wire op (link/debug_cmds.js
         // builds ops; the renderer never touches MAVLink).

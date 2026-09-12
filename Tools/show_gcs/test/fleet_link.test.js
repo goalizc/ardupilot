@@ -160,13 +160,44 @@ test('first heartbeat requests the telemetry data stream', () => {
         mavlink20.MAV_TYPE_QUADROTOR, mavlink20.MAV_AUTOPILOT_ARDUPILOTMEGA,
         mavlink20.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, 4, 4, 3);
     handler.ingest(Buffer.from(hb.pack(mav)));
-    assert.strictEqual(sent.length, 1, 'stream request sent once');
-    const m = decodeSent(sent[0]);
+    // requestStreams now also reads the show datum, so count the stream
+    // requests themselves rather than every frame the handler sent.
+    const streamReqs = () => sent.map(decodeSent)
+        .filter((m) => m && m.name === 'REQUEST_DATA_STREAM');
+    assert.strictEqual(streamReqs().length, 1, 'stream request sent once');
+    const m = streamReqs()[0];
     assert.strictEqual(m.name, 'REQUEST_DATA_STREAM');
     assert.strictEqual(m.target_system, 1);
     assert.strictEqual(m.req_stream_id, mavlink20.MAV_DATA_STREAM_ALL);
     assert.strictEqual(m.start_stop, 1);
     // a second heartbeat must not spam another request
     handler.ingest(Buffer.from(hb.pack(mav)));
-    assert.strictEqual(sent.length, 1);
+    assert.strictEqual(streamReqs().length, 1);
+});
+
+// The 3D view compares a measured altitude against the choreography's
+// design height, both AMSL relative to the site datum the firmware holds
+// in SHOW_ORIGIN_AMSL (mm).  The same once-per-vehicle moment that asks
+// for the data streams is where the datum is read.
+test('the first heartbeat asks for the show datum once', () => {
+    const sent = [];
+    const fm = new FleetManager();
+    fm.addVehicle(1, 's1');
+    const handler = makeHandler(fm, (b) => sent.push(b));
+    const { mavlink20, MAVLink20Processor } = require('../mavlink.js');
+    const mav = new MAVLink20Processor(undefined, 1, 1);
+    const hb = new mavlink20.messages.heartbeat(
+        mavlink20.MAV_TYPE_QUADROTOR, mavlink20.MAV_AUTOPILOT_ARDUPILOTMEGA,
+        mavlink20.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED, 4, 4, 3);
+    handler.ingest(Buffer.from(hb.pack(mav)));
+    handler.ingest(Buffer.from(hb.pack(mav)));
+    const names = sent.map((b) => {
+        const m = decodeSent(b);
+        return m ? m.name : '?';
+    });
+    const reads = sent.map(decodeSent).filter((m) => m
+        && m.name === 'PARAM_REQUEST_READ'
+        && String(m.param_id).replace(/\0/g, '').trim() === 'SHOW_ORIGIN_AMSL');
+    assert.strictEqual(reads.length, 1,
+        `expected one datum read, got ${reads.length} of ${names.join(',')}`);
 });
