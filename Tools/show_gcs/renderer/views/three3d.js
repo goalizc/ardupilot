@@ -49,9 +49,9 @@ let alertMeshes = [];           // one InstancedMesh per shape
 let pickOrder = [];             // Points vertex slot -> sysid
 let labelObjs = new Map();      // sysid -> CSS2DObject
 let bar = null;
-let suppressClick = false;
 let downAt = null;
 let lastCounts = { fleet: 0, design: 0, lines: 0 };
+let lastTruncated = false;      // draw() saw more vehicles than MAX_FLEET
 let _target = { x: 0, y: 0, z: 0 };
 let _radius = 50;
 
@@ -104,6 +104,9 @@ export function mount() {
         canvas.addEventListener('mouseleave', onLeaveCanvas);
         mounted = true;
     } catch (e) {
+        // The operator only gets the generic statusText(); log the cause so a
+        // genuine vendor/SDK breakage stays diagnosable from the console.
+        console.error('three3d: vendor init failed', e);
         glStatus = 'no-vendor';
     }
     if (glStatus === 'ok') ensureBar();
@@ -120,8 +123,13 @@ export function unmount() {
 
 export function resize() {
     if (glStatus !== 'ok' || !renderer) return;
-    const w = canvas.clientWidth || 300;
-    const h = canvas.clientHeight || 200;
+    // A hidden canvas measures 0x0; setSize would then write inline width/
+    // height styles that override the stylesheet and leave a tiny blank-looking
+    // canvas.  Skip the whole measurement and let a later resize() (after the
+    // view is un-hidden) do it.
+    const w = canvas.clientWidth;
+    const h = canvas.clientHeight;
+    if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) return;
     renderer.setPixelRatio(window.devicePixelRatio || 1);
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
@@ -180,7 +188,8 @@ export function setPreset(name, radiusM) {
 // is z-up.
 export function debugState() {
     const out = { azDeg: 0, elDeg: 0, distM: 0,
-        target: { x: 0, y: 0, z: 0 }, counts: lastCounts, datum: datumState() };
+        target: { x: 0, y: 0, z: 0 }, counts: lastCounts,
+        truncated: lastTruncated, datum: datumState() };
     if (!camera || !controls) return out;
     const off = new THREE.Vector3().subVectors(camera.position, controls.target);
     const dist = off.length() || 1;
@@ -331,10 +340,16 @@ function zOf(v) {
 }
 
 // draw - refresh the scene from the store and render one frame.  Returns the
-// number of visible markers so app.js can drive #emptystate.
+// number of markers actually drawn so app.js can drive #emptystate.
 export function draw() {
     if (!glReady()) return 0;
-    const fleet = vehicles();
+    const all = vehicles();
+    // The Points buffer has MAX_FLEET slots and setXYZ past the end is a silent
+    // no-op on a typed array, so past the cap the extra vehicles must not be
+    // counted, labelled or picked as if they were on screen.  debugState()
+    // exposes the truncation instead.
+    const truncated = all.length > MAX_FLEET;
+    const fleet = truncated ? all.slice(0, MAX_FLEET) : all;
     const amsl = fleetOriginAmsl();
     const fog = new THREE.Color(getVar('--fade3d') || '#0A0E13');
 
@@ -404,6 +419,7 @@ export function draw() {
     const segs = updateLines(fleet, amsl);
     updateLabels(fleet);
     lastCounts = { fleet: fleet.length, design: dn, lines: segs };
+    lastTruncated = truncated;
     renderer.setClearColor(fog, 1);
     renderer.render(scene, camera);
     if (labelRenderer) labelRenderer.render(scene, camera);
@@ -498,17 +514,16 @@ function pointerPos(e) {
 
 function onDown(e) {
     // OrbitControls drags with the left button, and a drag still ends in a
-    // click event: remember where it started so a rotate does not also select
-    // (the same 4px rule the 2D canvas uses).
+    // click event: remember where it started so a rotate does not also select.
+    // The 4px distance rule in onClick is the whole drag guard (the same rule
+    // the 2D canvas uses).
     downAt = pointerPos(e);
-    suppressClick = false;
 }
 
 function onClick(e) {
     if (!glReady()) return;
     const p = pointerPos(e);
     if (downAt && Math.hypot(p.x - downAt.x, p.y - downAt.y) > 4) return;
-    if (suppressClick) { suppressClick = false; return; }
     const sysid = hit(p.x, p.y);
     if (sysid === null) { actions.clearSelection(); return; }
     if (e.ctrlKey || e.metaKey) actions.toggleMulti(sysid);
@@ -545,11 +560,19 @@ export function hit(px, py) {
 
 // screenPointForSysid - where a marker currently sits in css pixels.  Used by
 // tools/ui_drive.js to click a known vehicle (and by any future overlay).
+// Returns null unless the marker really is inside the view frustum: perspective
+// division maps a point behind the camera to a plausible-looking but wrong
+// screen position, and a point outside the NDC box is simply not on screen
+// (clicking there would select whatever is visible instead).
 export function screenPointForSysid(sysid) {
     if (!glReady()) return null;
     const v = vehicles().find((x) => x.sysid === sysid);
     if (!v) return null;
     const p = new THREE.Vector3(v.x, v.y, zOf(v)).project(camera);
+    // p.z > 1 is a point behind the camera (the perspective divide flips its
+    // sign); |x|,|y| > 1 is outside the viewport.
+    if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || p.z > 1
+        || p.x < -1 || p.x > 1 || p.y < -1 || p.y > 1) return null;
     return ndcToScreen({ x: p.x, y: p.y }, canvas.clientWidth || 300,
         canvas.clientHeight || 200);
 }
