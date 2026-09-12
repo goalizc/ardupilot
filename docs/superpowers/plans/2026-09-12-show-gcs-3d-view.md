@@ -1128,6 +1128,12 @@ export function resize() {
 
 export function onEnter() {
     if (mount() !== 'ok') { showStatusNote(); return; }
+    // The CSS2D host ships with class="hidden" and NOTHING else un-hides it
+    // (mount() only hands it to CSS2DRenderer).  Without this line the label
+    // objects exist in the scene while their whole layer stays display:none, so
+    // the spec's labelled subset is invisible - found by Task 10's screenshot
+    // probe and fixed here.
+    labelHost.classList.remove('hidden');
     ensureBar();
     resize();
     fitView();
@@ -1150,7 +1156,7 @@ function showStatusNote() {
 // "one scale readout" rule (app.js) and spec 3.6.
 export function onLeave() {
     removeBar();
-    for (const id of ['three-note', 'three-scale']) {
+    for (const id of ['three-note', 'three-scale', 'three-labels']) {
         const el = document.getElementById(id);
         if (el) el.classList.add('hidden');
     }
@@ -2572,8 +2578,16 @@ git commit -m "Tools: show_gcs consume the show datum and report a missing one"
             // onLeave() hides them; a stale one lands exactly on the 2D view's
             // own scale-readout corner (the project's one-readout rule)
             check('the 3D readouts are hidden once 3D is left', await js(win,
-                `['three-note', 'three-scale'].every((id) =>
+                `['three-note', 'three-scale', 'three-labels'].every((id) =>
                     document.getElementById(id).classList.contains('hidden'))`));
+            // the label layer must have been VISIBLE while 3D was active: a host
+            // left display:none keeps the CSS2D objects in the scene but shows
+            // none of them (Task 10 measured exactly that)
+            check('the label layer was visible while 3D was active',
+                await js(win, `(async () => {
+                    const m = await import('./views/three3d.js');
+                    return m._debug().scene.children.some((o) =>
+                        o.isCSS2DObject); })()`));
 ```
 
 - [ ] **Step 2: 跑新断言（本机必须带 swiftshader）**
@@ -2584,7 +2598,7 @@ cd Tools/show_gcs && WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.
   --no-sandbox --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland \
   --enable-unsafe-swiftshader 2>&1 | tail -12
 ```
-Expected: 全部 PASS，末行 `ui_drive: 74/74 passed`（56 + 18 条新增）
+Expected: 全部 PASS，末行 `ui_drive: 75/75 passed`（56 + 19 条新增）
 
 - [ ] **Step 3: 无 WebGL 降级路径（同一文件，不带 swiftshader）**
 
