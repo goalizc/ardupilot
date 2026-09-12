@@ -1,0 +1,604 @@
+// views/three3d - the 三维 viewMode: the show frame drawn with three.js so the
+// height layers of a choreography are visible (the 2D view collapses design
+// points that share x/y onto each other).  Read-only: origin drag, auto-align
+// and the dance-theta dial stay in the 二维 view.
+//
+// The scene keeps the project's C_g frame (x=east, y=north, z=up) and moves
+// three's up vector to +z instead of swapping axes - one frame in the whole
+// project (fleet/geo.js), and all the maths stays in the unit-tested
+// three_math.js.
+//
+// Rendering is on demand (renderSoon): no permanent rAF loop, so an idle
+// ground station does not burn CPU and the UI regression gate stays
+// deterministic.
+import * as THREE from '../vendor/three/three.module.js';
+import { OrbitControls } from '../vendor/three/addons/OrbitControls.js';
+import { CSS2DRenderer, CSS2DObject }
+    from '../vendor/three/addons/CSS2DRenderer.js';
+import { state, actions } from '../core/state.js';
+import { getVar } from '../core/theme.js';
+import { alertColor } from './points.js';
+import * as vehicle from '../panels/vehicle.js';
+import { gridStepM, designToScene, originAmslKnown, horizontalDeviationM,
+    cameraPresets, sphericalToPosition, fitBounds, ndcToScreen,
+    pickRadiusWorld } from './three_math.js';
+
+const canvas = document.getElementById('three');
+const labelHost = document.getElementById('three-labels');
+const FOV = 50;
+const PICK_PX = 9;              // hit radius in css px
+const MAX_FLEET = 2048;         // Points slots (parked far away when unused)
+const MAX_DESIGN = 2048;
+const MAX_ALERT = 512;          // shaped markers for the interesting subset
+const PARKED_M = 1e6;           // where unused Points slots sit
+const GRID_CELLS = 40;
+
+let renderer = null;
+let labelRenderer = null;
+let scene = null;
+let camera = null;
+let controls = null;
+let mounted = false;
+let glStatus = 'ok';            // 'ok' | 'no-webgl' | 'no-vendor'
+let rafPending = false;
+let hoverSysid = null;
+let fleetPoints = null;
+let designMesh = null;
+let lineMesh = null;
+let alertMeshes = [];           // one InstancedMesh per shape
+let pickOrder = [];             // Points vertex slot -> sysid
+let labelObjs = new Map();      // sysid -> CSS2DObject
+let bar = null;
+let suppressClick = false;
+let downAt = null;
+let lastCounts = { fleet: 0, design: 0, lines: 0 };
+let _target = { x: 0, y: 0, z: 0 };
+let _radius = 50;
+
+// status - exposed on canvas.dataset.threeStatus too, so tools/ui_drive.js can
+// assert the degradation path without reaching into module internals.
+export function status() { return glStatus; }
+
+// statusText - the direction an operator needs when 3D cannot run here.
+export function statusText() {
+    if (glStatus === 'no-webgl') {
+        return '当前环境不支持 WebGL，三维视图不可用；请用带硬件加速的浏览器，'
+            + '或给 Electron 加 --enable-unsafe-swiftshader';
+    }
+    if (glStatus === 'no-vendor') return 'three.js 资源加载失败，三维视图不可用';
+    return '';
+}
+
+export function mount() {
+    if (renderer) { mounted = true; ensureBar(); return glStatus; }
+    let gl = null;
+    try { gl = canvas.getContext('webgl2'); } catch (e) { gl = null; }
+    if (!gl) {
+        glStatus = 'no-webgl';
+        canvas.dataset.threeStatus = glStatus;
+        return glStatus;
+    }
+    try {
+        THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
+        renderer = new THREE.WebGLRenderer({ canvas, context: gl,
+            antialias: true });
+        renderer.setClearColor(new THREE.Color(getVar('--fade3d') || '#0A0E13'),
+            1);
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 100000);
+        camera.up.set(0, 0, 1);
+        controls = new OrbitControls(camera, canvas);
+        controls.enableDamping = false;      // on-demand rendering
+        controls.screenSpacePanning = true;
+        controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE,
+            MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
+        controls.addEventListener('change', renderSoon);
+        // right-drag pans (OrbitControls); no menu here - the origin menu is a
+        // 二维 editing action
+        canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+        labelRenderer = new CSS2DRenderer({ element: labelHost });
+        buildScene();
+        canvas.addEventListener('mousedown', onDown);
+        canvas.addEventListener('click', onClick);
+        canvas.addEventListener('mousemove', onMove);
+        canvas.addEventListener('mouseleave', onLeaveCanvas);
+        mounted = true;
+    } catch (e) {
+        glStatus = 'no-vendor';
+    }
+    if (glStatus === 'ok') ensureBar();
+    canvas.dataset.threeStatus = glStatus;
+    return glStatus;
+}
+
+// unmount - keep the GL context (recreating it on every view switch is
+// wasteful and re-allocates GPU buffers); just stop drawing and drop the bar.
+export function unmount() {
+    mounted = false;
+    removeBar();
+}
+
+export function resize() {
+    if (glStatus !== 'ok' || !renderer) return;
+    const w = canvas.clientWidth || 300;
+    const h = canvas.clientHeight || 200;
+    renderer.setPixelRatio(window.devicePixelRatio || 1);
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    if (labelRenderer) labelRenderer.setSize(w, h);
+    updateGrid();
+    renderSoon();
+}
+
+export function onEnter() {
+    if (mount() !== 'ok') { showStatusNote(); return; }
+    ensureBar();
+    resize();
+    fitView();
+}
+
+// showStatusNote - the 三维 view can fail before a single frame is drawn (no
+// WebGL2 on this machine), and draw() returns early exactly then, so the
+// message cannot live inside draw().
+function showStatusNote() {
+    const el = document.getElementById('three-note');
+    if (!el) return;
+    el.dataset.datum = 'unavailable';
+    el.textContent = statusText();
+    el.classList.remove('hidden');
+}
+
+export function onLeave() { removeBar(); }
+
+// fitView - frame the fleet plus the design points.
+export function fitView() {
+    const b = fitBounds(scenePoints())
+        || { center: { x: 0, y: 0, z: 0 }, radiusM: 50 };
+    _target = b.center;
+    setPreset('iso45', b.radiusM);
+}
+
+// setPreset - move the camera to a preset for the given fleet radius.
+export function setPreset(name, radiusM) {
+    if (glStatus !== 'ok' || !camera) return;
+    const r = Number(radiusM) > 0 ? Number(radiusM) : _radius;
+    _radius = r;
+    const p = cameraPresets(r)[name];
+    if (!p) return;
+    const pos = sphericalToPosition(_target, p.azDeg, p.elDeg, p.distM);
+    camera.position.set(pos.x, pos.y, pos.z);
+    controls.target.set(_target.x, _target.y, _target.z);
+    controls.update();
+    updateGrid();
+    renderSoon();
+}
+
+// debugState - camera + scene facts for the UI regression gate.  Azimuth is
+// measured the same way three_math.sphericalToPosition builds the position
+// (0 = looking from the south), NOT three's Y-up Spherical helper: this scene
+// is z-up.
+export function debugState() {
+    const out = { azDeg: 0, elDeg: 0, distM: 0,
+        target: { x: 0, y: 0, z: 0 }, counts: lastCounts, datum: datumState() };
+    if (!camera || !controls) return out;
+    const off = new THREE.Vector3().subVectors(camera.position, controls.target);
+    const dist = off.length() || 1;
+    out.distM = dist;
+    out.elDeg = Math.asin(off.z / dist) * 180 / Math.PI;
+    out.azDeg = Math.atan2(off.x, -off.y) * 180 / Math.PI;
+    out.target = { x: controls.target.x, y: controls.target.y,
+        z: controls.target.z };
+    return out;
+}
+
+export function _debug() {
+    return { renderer, scene, camera, controls, status: glStatus };
+}
+
+function glReady() { return glStatus === 'ok' && mounted && renderer; }
+
+// ---- scene layers ------------------------------------------------- //
+
+function buildScene() {
+    updateGrid(true);
+
+    // Fleet: camera-facing points, one draw call, constant pixel size.  A
+    // ground-plane quad would turn edge-on as soon as the operator orbits to a
+    // side view, which is exactly the view the height layers are read from.
+    const fgeo = new THREE.BufferGeometry();
+    const pos = new Float32Array(MAX_FLEET * 3);
+    const col = new Float32Array(MAX_FLEET * 3);
+    for (let i = 0; i < MAX_FLEET; i++) pos[i * 3 + 1] = PARKED_M;
+    fgeo.setAttribute('position',
+        new THREE.BufferAttribute(pos, 3).setUsage(THREE.DynamicDrawUsage));
+    fgeo.setAttribute('color',
+        new THREE.BufferAttribute(col, 3).setUsage(THREE.DynamicDrawUsage));
+    fleetPoints = new THREE.Points(fgeo, new THREE.PointsMaterial({
+        size: 9, sizeAttenuation: false, vertexColors: true }));
+    fleetPoints.frustumCulled = false;
+    scene.add(fleetPoints);
+
+    // Shape double-encoding for the subset that has to stand out: one
+    // InstancedMesh per alert shape, drawn on top of the points.
+    alertMeshes = ['circle', 'diamond', 'square'].map((shape) => {
+        const geo = shape === 'circle' ? new THREE.CircleGeometry(0.5, 16)
+            : shape === 'diamond' ? new THREE.CircleGeometry(0.5, 4)
+                : new THREE.PlaneGeometry(0.9, 0.9);
+        const mesh = new THREE.InstancedMesh(geo,
+            new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }), MAX_ALERT);
+        mesh.count = 0;
+        mesh.frustumCulled = false;
+        mesh.userData.shape = shape;
+        scene.add(mesh);
+        return mesh;
+    });
+
+    // Design points: accent-coloured diamonds, scaled with the scene so a
+    // 500 m show does not draw invisible 1 m markers.
+    designMesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.5, 4),
+        new THREE.MeshBasicMaterial({ side: THREE.DoubleSide,
+            color: new THREE.Color(getVar('--design3d')
+                || getVar('--accent') || '#35C4F0') }), MAX_DESIGN);
+    designMesh.count = 0;
+    designMesh.frustumCulled = false;
+    scene.add(designMesh);
+
+    // One dynamic line buffer for both line kinds (match lines and the 3D gap
+    // to the design point); preallocated, drawn by range.
+    const lgeo = new THREE.BufferGeometry();
+    lgeo.setAttribute('position', new THREE.BufferAttribute(
+        new Float32Array(MAX_DESIGN * 2 * 3), 3)
+        .setUsage(THREE.DynamicDrawUsage));
+    lgeo.setAttribute('color', new THREE.BufferAttribute(
+        new Float32Array(MAX_DESIGN * 2 * 3), 3)
+        .setUsage(THREE.DynamicDrawUsage));
+    lgeo.setDrawRange(0, 0);
+    lineMesh = new THREE.LineSegments(lgeo, new THREE.LineBasicMaterial({
+        vertexColors: true }));
+    lineMesh.frustumCulled = false;
+    scene.add(lineMesh);
+}
+
+// updateGrid - rebuild the ground grid only when its step changes.  The step
+// comes from the same ladder the 2D view uses (three_math.gridStepM, locked to
+// plane2d.gridStep by test/renderer_three.test.js).
+function updateGrid(force = false) {
+    if (!scene) return;
+    let step = 50;
+    if (camera && controls) {
+        const dist = camera.position.distanceTo(controls.target);
+        const spanM = 2 * Math.tan(FOV * Math.PI / 360) * dist;
+        const mpp = spanM / (canvas.clientHeight || 800);
+        step = gridStepM(mpp);
+    }
+    if (!force && scene._gridStep === step) return;
+    scene._gridStep = step;
+    if (scene._grid) {
+        scene.remove(scene._grid);
+        scene._grid.geometry.dispose();
+        scene._grid.material.dispose();
+    }
+    const grid = new THREE.GridHelper(step * GRID_CELLS, GRID_CELLS,
+        new THREE.Color(getVar('--grid3d-major') || '#26313F'),
+        new THREE.Color(getVar('--grid3d') || '#1B2430'));
+    grid.rotation.x = Math.PI / 2;   // GridHelper is XZ; our ground is XY
+    grid.material.transparent = true;
+    grid.material.opacity = 0.8;
+    grid.renderOrder = -1;
+    scene.add(grid);
+    scene._grid = grid;
+}
+
+function vehicles() {
+    return state.vehicles.filter((v) => typeof v.x === 'number');
+}
+
+// designPoints - the loaded show set's per-file design positions (design
+// frame metres, z up when the file carried it).
+function designPoints() {
+    const lib = state.showlib;
+    if (!lib || !Array.isArray(lib.files)) return [];
+    return lib.files.map((f) => f.designed).filter(Boolean);
+}
+
+// fleetOriginAmsl - the fleet-wide datum, from the snapshot (Task 8 wires
+// state.showDatum; until then it is null and every height stays relative).
+// A datum the vehicles disagree on is treated as ABSENT: a fleet split across
+// two origins has no meaningful vertical reference, and reporting a deviation
+// against one of them would be a fabricated number.
+function fleetOriginAmsl() {
+    const d = state.showDatum;
+    if (!d || !originAmslKnown(d.amsl) || d.consistent === false) return null;
+    return d.amsl;
+}
+
+function datumState() {
+    const d = state.showDatum;
+    if (!d || !originAmslKnown(d.amsl)) return 'unknown';
+    return d.consistent === false ? 'inconsistent' : 'known';
+}
+
+function scenePoints() {
+    const amsl = fleetOriginAmsl();
+    const pts = vehicles().map((v) => ({ x: v.x, y: v.y, z: zOf(v) }));
+    for (const d of designPoints()) pts.push(designToScene(d, amsl));
+    return pts;
+}
+
+function zOf(v) {
+    return typeof v.alt === 'number' && Number.isFinite(v.alt) ? v.alt : 0;
+}
+
+// draw - refresh the scene from the store and render one frame.  Returns the
+// number of visible markers so app.js can drive #emptystate.
+export function draw() {
+    if (!glReady()) return 0;
+    const fleet = vehicles();
+    const amsl = fleetOriginAmsl();
+    const fog = new THREE.Color(getVar('--fade3d') || '#0A0E13');
+
+    const pos = fleetPoints.geometry.getAttribute('position');
+    const col = fleetPoints.geometry.getAttribute('color');
+    pickOrder = [];
+    fleet.forEach((v, i) => {
+        pos.setXYZ(i, v.x, v.y, zOf(v));
+        const c = new THREE.Color(state.selected === v.sysid
+            || state.selectedSysids.has(v.sysid)
+            ? (getVar('--accent') || '#35C4F0') : alertColor(v.alert));
+        col.setXYZ(i, c.r, c.g, c.b);
+        pickOrder[i] = v.sysid;
+    });
+    // Unused slots park far away instead of sitting at the origin: three's
+    // Points raycast walks the whole attribute, so a (0,0,0) slot would be
+    // selectable at the show origin.
+    for (let i = fleet.length; i < MAX_FLEET; i++) pos.setXYZ(i, 0, PARKED_M, 0);
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+
+    // shaped markers only for the subset that must stand out
+    const shaped = { circle: [], diamond: [], square: [] };
+    for (const v of fleet) {
+        const interesting = state.selected === v.sysid
+            || state.selectedSysids.has(v.sysid) || v.sysid === hoverSysid
+            || (v.alert && v.alert !== 'none');
+        if (!interesting) continue;
+        const shape = v.alert === 'warn' ? 'diamond'
+            : (v.alert === 'error' || v.alert === 'danger') ? 'square'
+                : 'circle';
+        shaped[shape].push(v);
+    }
+    const scale = Math.max(1.5, _radius / 40);
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+    const s = new THREE.Vector3(scale, scale, scale);
+    alertMeshes.forEach((mesh) => {
+        const list = shaped[mesh.userData.shape] || [];
+        const n = Math.min(list.length, MAX_ALERT);
+        for (let i = 0; i < n; i++) {
+            m.compose(new THREE.Vector3(list[i].x, list[i].y, zOf(list[i])), q, s);
+            mesh.setMatrixAt(i, m);
+            mesh.setColorAt(i, new THREE.Color(
+                state.selected === list[i].sysid
+                || state.selectedSysids.has(list[i].sysid)
+                    ? (getVar('--accent') || '#35C4F0')
+                    : alertColor(list[i].alert)));
+        }
+        mesh.count = n;
+        mesh.instanceMatrix.needsUpdate = true;
+        if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    });
+
+    const designs = designPoints();
+    const dscale = Math.max(1.5, _radius / 30);
+    const ds = new THREE.Vector3(dscale, dscale, dscale);
+    const dn = Math.min(designs.length, MAX_DESIGN);
+    for (let i = 0; i < dn; i++) {
+        const p = designToScene(designs[i], amsl);
+        m.compose(new THREE.Vector3(p.x, p.y, p.z), q, ds);
+        designMesh.setMatrixAt(i, m);
+    }
+    designMesh.count = dn;
+    designMesh.instanceMatrix.needsUpdate = true;
+
+    const segs = updateLines(fleet, amsl);
+    updateLabels(fleet);
+    lastCounts = { fleet: fleet.length, design: dn, lines: segs };
+    renderer.setClearColor(fog, 1);
+    renderer.render(scene, camera);
+    if (labelRenderer) labelRenderer.render(scene, camera);
+    return fleet.length + dn;
+}
+
+// updateLines - the placement layer, in three dimensions.  Each assigned pair
+// gets ONE line from the aircraft to its design point, so the line itself is
+// the 3D gap (horizontal offset plus height difference).  Its colour is decided
+// by the horizontal deviation - the same criterion the 2D layer colours by -
+// while the two deviations are reported as separate numbers by updateHud()
+// (Task 8); they are deliberately never summed into one figure.
+export function updateLines(fleet, amsl) {
+    const geo = lineMesh.geometry;
+    const pos = geo.getAttribute('position');
+    const col = geo.getAttribute('color');
+    const layer = state.showPlacementLayer;
+    const plan = layer && layer.on ? layer.plan : null;
+    const GREEN = new THREE.Color('#2FD98A');
+    const RED = new THREE.Color('#E5484D');
+    let n = 0;
+    const maxSeg = pos.count / 2;
+    if (plan) {
+        const thr = Number(plan.devThreshold) || 1;
+        for (const e of [...(plan.match || []), ...(plan.overDev || [])]) {
+            if (n >= maxSeg) break;
+            const v = fleet.find((x) => x.sysid === e.sysid);
+            if (!v) continue;
+            const dev = horizontalDeviationM(v,
+                { x: e.siteEast, y: e.siteNorth });
+            const c = dev > thr ? RED : GREEN;
+            const p = designToScene({ x: e.siteEast, y: e.siteNorth,
+                z: designZFor(e.file) }, amsl);
+            pos.setXYZ(n * 2, v.x, v.y, zOf(v));
+            pos.setXYZ(n * 2 + 1, p.x, p.y, p.z);
+            col.setXYZ(n * 2, c.r, c.g, c.b);
+            col.setXYZ(n * 2 + 1, c.r, c.g, c.b);
+            n++;
+        }
+    }
+    pos.needsUpdate = true;
+    col.needsUpdate = true;
+    geo.setDrawRange(0, n * 2);
+    geo.computeBoundingSphere();
+    return n;
+}
+
+// designZFor - the design height the plan refers to.  The plan carries the file
+// name, not the height, so the loaded set is where it is looked up.
+function designZFor(file) {
+    const lib = state.showlib;
+    if (!lib || !Array.isArray(lib.files)) return 0;
+    const hit = lib.files.find((f) => f.name === file);
+    return hit && hit.designed && Number(hit.designed.z)
+        ? Number(hit.designed.z) : 0;
+}
+
+// updateLabels - DOM labels only for the interesting subset: 1000 CSS2D nodes
+// would cost more than the whole GL scene (same reasoning as the shaped
+// markers above).
+function updateLabels(fleet) {
+    const want = new Map();
+    for (const v of fleet) {
+        const interesting = state.selected === v.sysid
+            || state.selectedSysids.has(v.sysid)
+            || (v.alert && v.alert !== 'none') || v.sysid === hoverSysid;
+        if (interesting) want.set(v.sysid, v);
+    }
+    for (const [sysid, obj] of [...labelObjs]) {
+        if (!want.has(sysid)) { scene.remove(obj); labelObjs.delete(sysid); }
+    }
+    for (const [sysid, v] of want) {
+        let obj = labelObjs.get(sysid);
+        if (!obj) {
+            const el = document.createElement('div');
+            el.className = 'lbl3d';
+            obj = new CSS2DObject(el);
+            labelObjs.set(sysid, obj);
+        }
+        obj.position.set(v.x, v.y, zOf(v) + _radius / 30);
+        obj.element.textContent = v.label || `sys${sysid}`;
+        if (!obj.parent) scene.add(obj);
+    }
+}
+
+// ---- picking ------------------------------------------------------ //
+
+function pointerPos(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+}
+
+function onDown(e) {
+    // OrbitControls drags with the left button, and a drag still ends in a
+    // click event: remember where it started so a rotate does not also select
+    // (the same 4px rule the 2D canvas uses).
+    downAt = pointerPos(e);
+    suppressClick = false;
+}
+
+function onClick(e) {
+    if (!glReady()) return;
+    const p = pointerPos(e);
+    if (downAt && Math.hypot(p.x - downAt.x, p.y - downAt.y) > 4) return;
+    if (suppressClick) { suppressClick = false; return; }
+    const sysid = hit(p.x, p.y);
+    if (sysid === null) { actions.clearSelection(); return; }
+    if (e.ctrlKey || e.metaKey) actions.toggleMulti(sysid);
+    else { actions.select(sysid); vehicle.open(sysid); }
+}
+
+function onMove(e) {
+    if (!glReady()) return;
+    const p = pointerPos(e);
+    const sysid = hit(p.x, p.y);
+    if (sysid !== hoverSysid) { hoverSysid = sysid; renderSoon(); }
+}
+
+function onLeaveCanvas() {
+    if (hoverSysid !== null) { hoverSysid = null; renderSoon(); }
+}
+
+// hit - raycast the fleet points.  The threshold is a world radius derived
+// from the camera distance (pure maths in three_math.pickRadiusWorld) so a
+// marker stays clickable however far the fleet is zoomed out.
+export function hit(px, py) {
+    if (!glReady() || !pickOrder.length) return null;
+    const w = canvas.clientWidth || 1;
+    const h = canvas.clientHeight || 1;
+    const ray = new THREE.Raycaster();
+    ray.setFromCamera({ x: (px / w) * 2 - 1, y: -(py / h) * 2 + 1 }, camera);
+    ray.params.Points = { threshold: pickRadiusWorld(PICK_PX, h, FOV,
+        camera.position.distanceTo(controls.target)) };
+    const hits = ray.intersectObject(fleetPoints, false);
+    if (!hits.length) return null;
+    const sysid = pickOrder[hits[0].index];
+    return sysid === undefined ? null : sysid;
+}
+
+// screenPointForSysid - where a marker currently sits in css pixels.  Used by
+// tools/ui_drive.js to click a known vehicle (and by any future overlay).
+export function screenPointForSysid(sysid) {
+    if (!glReady()) return null;
+    const v = vehicles().find((x) => x.sysid === sysid);
+    if (!v) return null;
+    const p = new THREE.Vector3(v.x, v.y, zOf(v)).project(camera);
+    return ndcToScreen({ x: p.x, y: p.y }, canvas.clientWidth || 300,
+        canvas.clientHeight || 200);
+}
+
+function renderSoon() {
+    if (rafPending) return;
+    rafPending = true;
+    requestAnimationFrame(() => { rafPending = false; draw(); });
+}
+
+// ---- the view's own toolbar --------------------------------------- //
+// Mounted only while 3D is active, so the 2D bar's buttons (data-act) stay
+// unambiguous and the existing ui_drive assertions that query
+// '#stage .viewbar button[data-act=...]' keep matching exactly one element.
+// Separate data-cam namespace for the same reason.
+function ensureBar() {
+    if (bar || glStatus !== 'ok') return;
+    bar = document.createElement('div');
+    bar.className = 'viewbar viewbar-3d';
+    bar.innerHTML = `
+        <button data-cam="top" title="俯视">俯视</button>
+        <button data-cam="side" title="侧视">侧视</button>
+        <button data-cam="north" title="正北">正北</button>
+        <button data-cam="iso45" title="斜 45°">斜 45°</button>
+        <button data-cam="fit" title="框住全部机位与舞步位点">框住</button>
+        <button data-cam="placement" title="显示/隐藏 舞步对位图层">对位</button>`;
+    bar.addEventListener('click', (e) => {
+        const b = e.target.closest('button[data-cam]');
+        if (!b) return;
+        const act = b.dataset.cam;
+        if (act === 'fit') { fitView(); return; }
+        if (act === 'placement') {
+            // the SAME store flag the 2D view uses - one source of truth
+            if (state.showPlacementLayer && state.showPlacementLayer.on) {
+                actions.setShowPlacementLayer(null);
+            } else {
+                actions.setShowPlacementLayer({ on: true,
+                    plan: (state.showPlacementLayer || {}).plan || null });
+            }
+            renderSoon();
+            return;
+        }
+        setPreset(act, _radius);
+    });
+    document.getElementById('stage').appendChild(bar);
+}
+
+function removeBar() {
+    if (!bar) return;
+    bar.remove();
+    bar = null;
+}

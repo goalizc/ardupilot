@@ -56,7 +56,13 @@
             placeholder="高级过滤：stage:error  batt:&lt;3.7  health:gps  group:1 …（/ 聚焦，Esc 清空）">
           <span id="selcount" class="mono"></span>
         </div>
-        <canvas id="points"></canvas>
+        <div id="canvases">
+          <canvas id="points"></canvas>
+          <canvas id="three" class="hidden"></canvas>
+          <div id="three-labels" class="hidden"></div>
+        </div>
+        <div id="three-note" class="hidden" data-datum="unknown"></div>
+        <div id="three-scale" class="hidden"></div>
         <div id="emptystate" class="hidden">没有匹配的无人机——换个条件试试</div>
       </article>
     </section>

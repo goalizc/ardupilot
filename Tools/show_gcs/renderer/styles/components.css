@@ -419,3 +419,30 @@ tbody tr:last-child td { border-bottom: 0; }
 .viewbar .field-deg::-webkit-outer-spin-button,
 .viewbar .field-deg::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .viewbar .hidden { display: none; }
+
+/* 三维视图：叠在点阵画布之上，按 state.view 切显隐。  #canvases 接管原本
+   #points 的 flex:1/min-height:0 语义（见 layout.css 的 V1 说明），#points
+   仍是普通流元素，其尺寸与点击映射不受影响。 */
+#canvases { position: relative; display: block; flex: 1; min-height: 0; }
+#points { display: block; width: 100%; height: 100%; }
+#three { position: absolute; inset: 0; width: 100%; height: 100%; }
+#three.hidden { display: none; }
+#three-labels { position: absolute; inset: 0; overflow: hidden;
+  pointer-events: none; }
+#three-labels.hidden { display: none; }
+#three-labels .lbl3d { position: absolute; font: 11px var(--font-mono);
+  color: var(--text); background: rgba(8, 11, 15, 0.7); padding: 1px 4px;
+  border-radius: 3px; white-space: nowrap; }
+/* 三维提示/读数：状态提示与偏差读数共用一条 HUD。 */
+#three-note { position: absolute; left: 50%; bottom: 16px;
+  transform: translateX(-50%); max-width: 70%;
+  padding: 6px 10px; border-radius: var(--r-sm, 6px);
+  background: rgba(8, 11, 15, 0.85); border: 1px solid var(--line);
+  color: var(--text-dim); font-size: var(--fs-sm, 12px); }
+#three-note.hidden { display: none; }
+/* 三维比例尺：与二维一样只放画布左下角一处（spec §3.6）。 */
+#three-scale { position: absolute; left: 10px; bottom: 10px;
+  font: 11px var(--font-mono); color: var(--text-dim);
+  background: rgba(8, 11, 15, 0.7); padding: 2px 6px;
+  border-radius: 4px; pointer-events: none; }
+#three-scale.hidden { display: none; }

@@ -30,8 +30,14 @@
     --danger: #FF4D5E;
     --off: #56637A;
 
+    /* 三维场景（结构层固定；accent 由主题给） */
+    --grid3d: #1B2430;
+    --grid3d-major: #26313F;
+    --fade3d: #0A0E13;
+
     /* accent family - default theme night-cyan (overridden below) */
     --accent: #35C4F0;
+    --design3d: var(--accent);       /* 设计点菱形：图例承诺的 accent 色 */
     --accent-hover: #5CD4F7;
     --accent-focus: rgba(53, 196, 240, 0.28);
     --accent-inverse: #07141C;
@@ -87,6 +93,7 @@ html[data-theme='amber'] {
     --text-faint: #8C7A60;
     --accent: #FF9500;
     --accent-hover: #FFAD33;
+    --design3d: var(--accent);       /* 设计点菱形：图例承诺的 accent 色 */
     --accent-focus: rgba(255, 149, 0, 0.30);
     --accent-inverse: #1A0F00;
     --surface-hover: #3A2D1C;
@@ -104,6 +111,7 @@ html[data-theme='magenta'] {
     --text-faint: #8A6E9B;
     --accent: #E255C8;
     --accent-hover: #EC7BD6;
+    --design3d: var(--accent);       /* 设计点菱形：图例承诺的 accent 色 */
     --accent-focus: rgba(226, 85, 200, 0.30);
     --accent-inverse: #220A1D;
     --surface-hover: #38264A;
