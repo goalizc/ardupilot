@@ -7,8 +7,12 @@
 > Node `v26.8.1`、**无 GPU**（`drmGetDevices2() has not found any devices`）
 
 本文记录本次实际观测到的输出：两条回归门的原文、五张截图的产生方式与被捕获时的
-真实场景数字、本子项目查出并修掉的四个既有缺陷，以及本机限制与尚未测量的浏览器基准。
-文中没有任何未运行的命令或推算出来的数字；所有数字都来自下面的命令输出与探针 stdout。
+真实场景数字、本子项目查出并修掉的四个既有缺陷与一处自身代码缺陷（§4），以及本机限制
+与尚未测量的浏览器基准。文中没有任何未运行的命令或推算出来的数字；所有数字都来自下面的
+命令输出与探针 stdout。
+
+> §1.2、§1.3 与 §2 的截图在修掉 §4 那条标签层缺陷的提交之后重跑/重拍；§1.1 是同一次
+> 复跑的结果。
 
 ## 1. 回归门（本次实测）
 
@@ -26,7 +30,7 @@ cd Tools/show_gcs && node --test test/
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 15613.470601
+ℹ duration_ms 15834.224711
 ```
 
 退出码 0。**220 pass / 0 fail**（Task 9 冻结时的同名命令也是 220；本次为新一次运行）。
@@ -58,15 +62,16 @@ PASS  a datum the fleet disagrees on is reported as inconsistent
 PASS  the note names the disagreement, not a generic failure
 PASS  the placement layer drives 3D lines too
 PASS  the HUD reports the horizontal and vertical deviations apart  -- 平面偏差 0.00 m · 高度偏差 +0.00 m
+PASS  the label layer is visible while the 3D view is active
 PASS  clearing the placement layer clears the 3D lines
 PASS  the 3D viewbar is removed once 3D is left
 PASS  the 3D readouts are hidden once 3D is left
 
-ui_drive: 74/74 passed
+ui_drive: 75/75 passed
 ```
 
-退出码 0；`grep -c '^PASS'` = 74、`grep -c '^FAIL'` = 0。**74/74**（56 条既有 + 18 条
-三维新增）。
+退出码 0；`grep -c '^PASS'` = 75、`grep -c '^FAIL'` = 0。**75/75**（56 条既有 + 19 条
+三维新增）。本轮与 §1.3 都在修掉 §4 那条标签层缺陷的提交之后重跑。
 
 ### 1.3 同一驱动**不带**该参数（降级路径，按设计失败）
 
@@ -85,29 +90,40 @@ cd Tools/show_gcs && WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.
 156:PASS  the 3D view either renders or explains the missing WebGL
 157:FAIL  the 3D scene holds the fleet and the design points  -- {"azDeg":0,"elDeg":0,"distM":0,"target":{"x":0,"y":0,"z":0},"counts":{"fleet":0,"design":0,"lines":0},"truncated":false,"datum":"unknown"}
 158:FAIL  a 3D camera preset moves the camera  -- el 0 -> 0
-159:FAIL  the 3D view projects a vehicle to a screen point  -- null
-160:FAIL  clicking a 3D marker opens the vehicle modal
-161:PASS  an unset datum is reported, not silently treated as 0
-162:FAIL  the degradation note is visible while the datum is unset
-163:FAIL  the degradation note clears once the fleet agrees on a datum
-164:PASS  a datum the fleet disagrees on is reported as inconsistent
-165:FAIL  the note names the disagreement, not a generic failure
-166:FAIL  the placement layer drives 3D lines too
-167:FAIL  the HUD reports the horizontal and vertical deviations apart  -- 当前环境不支持 WebGL，三维视图不可用；请用带硬件加速的浏览器，或给 Electron 加 --enable-unsafe-swiftshader
-168:PASS  clearing the placement layer clears the 3D lines
-169:PASS  the 3D viewbar is removed once 3D is left
-170:PASS  the 3D readouts are hidden once 3D is left
+160:FAIL  the 3D view projects a vehicle to a screen point  -- null
+161:FAIL  clicking a 3D marker opens the vehicle modal
+162:PASS  an unset datum is reported, not silently treated as 0
+163:FAIL  the degradation note is visible while the datum is unset
+164:FAIL  the degradation note clears once the fleet agrees on a datum
+165:PASS  a datum the fleet disagrees on is reported as inconsistent
+166:FAIL  the note names the disagreement, not a generic failure
+167:FAIL  the placement layer drives 3D lines too
+169:FAIL  the HUD reports the horizontal and vertical deviations apart  -- 当前环境不支持 WebGL，三维视图不可用；请用带硬件加速的浏览器，或给 Electron 加 --enable-unsafe-swiftshader
+170:FAIL  the label layer is visible while the 3D view is active
+171:PASS  clearing the placement layer clears the 3D lines
+172:PASS  the 3D viewbar is removed once 3D is left
+173:PASS  the 3D readouts are hidden once 3D is left
 
-ui_drive: 64/74 passed
+ui_drive: 64/75 passed
 ```
 
-`grep -c '^PASS'` = 64、`grep -c '^FAIL'` = 10、`grep -c 'ui_drive ERROR'` = **0**：
+（159、168 两行是 Electron 的 `handshake failed` stderr，与判定无关；行号即原始日志行号，
+故不连续。）
+
+`grep -c '^PASS'` = 64、`grep -c '^FAIL'` = 11、`grep -c 'ui_drive ERROR'` = **0**：
 **这一轮没有中断**，照常打印汇总（旧版本会在第 2 个 FAIL 处抛异常终止；Task 9 加的守卫
 让它走完全程）。退出码 1（`failed.length` 非零，符合驱动约定）。
 
-按设计失败的 10 条（全部依赖真实 WebGL2 上下文）：WebGL 上下文可用、场景持有
+按设计失败的 11 条（全部依赖真实 WebGL2 上下文）：WebGL 上下文可用、场景持有
 机队与设计点、相机预设改变相机、机位投影到屏幕点、点选 3D 标记开详情、基准未设置
-提示可见、基准恢复后提示消失、基准不一致文案、对位图层驱动 3D 连线、HUD 分开报两个偏差。
+提示可见、基准恢复后提示消失、基准不一致文案、对位图层驱动 3D 连线、HUD 分开报两个偏差、
+标签层在三维激活期间可见。
+
+**为什么通过数仍是 64（而不是 65）**：新增的标签层断言只有在三维真的挂载起来
+（WebGL2 可用）时才能成立——`three3d.js` 的 `onEnter()` 在 `mount()` 探测失败时
+先 `showStatusNote()` 再 `return`，标签宿主此时按设计保持隐藏（该状态下场景里没有
+任何 CSS2D 对象）。所以它是**环境相关**的一条，加入的是"按设计失败"的那一组：
+分母 74→75、通过数 64 不变、失败数 10→11。
 
 其余 64 条 = 56 条既有断言 + 8 条与环境无关的三维断言。后 8 条在无 WebGL 时也必须通过，
 它们证明的正是降级路径本身：视图切换按钮出现并激活、`#three` 换下 `#points`、
@@ -145,9 +161,15 @@ cd Tools/show_gcs && \
   高度 `altM` = 6/12/18/24/30 m，`SHOW_ORIGIN_AMSL` 5 架都报 `8000` mm（基准 8 m）。
   于是设计点画在 `8 + 8 = 16 m`，机队分布在 6–30 m，侧视下分层可见。
 - 第④张的对位计划由**主进程真实摆位引擎**经同一 IPC 算出（探针 stdout：
-  `placement plan: {"match":3,"overDev":2,"selected":1}`），HUD 文本
-  `平面偏差 0.50 m · 高度偏差 +10.00 m` 为应用自己渲染的文本。
+  `placement plan: {"match":3,"overDev":2,"devThreshold":1}`）；HUD 里被比较的那架机由
+  `actions.select(1)` 选中，应用自己渲染出 `平面偏差 0.50 m · 高度偏差 +10.00 m`
+  （0.50 = `hypot(0.4, 0.3)`，+10.00 = `(8 + 8) − 6`）。
 - 每张图都在 `m.draw()` 强制渲染后 `webContents.capturePage()` 落盘。
+
+**修复后重拍（2026-09-12，标签层缺陷见 §4）**：五张图用同一探针、同一场景整体重拍，所以
+画面里的标签文字是本文要证明的东西。重拍时 4 条健康链路在每次截图前重新打心跳，让顶栏
+"异常"计数稳定为 1（只有 Unit-5 带 error 状态），不再随运行时长漂移；其余场景参数与
+上面完全一致。
 
 ### 2.2 五张图
 
@@ -160,6 +182,20 @@ cd Tools/show_gcs && \
 | `5-datum-unset.png` | 基准未设置（`SHOW_ORIGIN_AMSL=0`）的降级态：读数为 0，底部提示 `未取到高度基准（SHOW_ORIGIN_AMSL），未比较高度`，不画高度比较 | `az -45 / el 45 / counts 5/5/0 / datum unknown` |
 
 图像为 1280×800 PNG，由 `capturePage()` 直接落盘，未经任何后处理或美化。
+
+标签层（spec §3.3 / D9 的"选中/告警/悬停子集"）在五张图里都真的可见：宿主
+`#three-labels` 的 `display` 为 `block`，每张图至少画出 Unit-5（error 状态）的 `Unit-5`
+标签，第④张另有被选中的 Unit-1 的标签。探针每次截图时实测：
+
+```text
+labels[1-iso45-fleet-design.png] = {"cls":"","kids":1,"display":"block","visible":1,"text":["Unit-5"]}
+labels[2-top.png]                = {"cls":"","kids":1,"display":"block","visible":1,"text":["Unit-5"]}
+labels[3-side.png]               = {"cls":"","kids":1,"display":"block","visible":1,"text":["Unit-5"]}
+labels[4-placement-layer.png]    = {"cls":"","kids":2,"display":"block","visible":2,"text":["Unit-5","Unit-1"]}
+labels[5-datum-unset.png]        = {"cls":"","kids":1,"display":"block","visible":1,"text":["Unit-5"]}
+```
+
+（修复前同一探针测到的是 `{"cls":"hidden","kids":1,"display":"none"}`——见 §4。）
 
 ## 3. 本子项目查出并修掉的四个既有缺陷
 
@@ -237,11 +273,11 @@ cd Tools/show_gcs && \
   提交 `9028a3a3b9 Tools: show_gcs cover the 3D view in the UI regression gate`
   （该提交同时把三维接进 UI 回归门）。
 - 证据/回归：`tools/ui_drive.js:798-818` 先用 `screenPointForSysid(1)` 算出真实屏幕点，
-  再在该点派发 mousedown/click，断言单机详情打开；带 swiftshader 的 74/74 中
+  再在该点派发 mousedown/click，断言单机详情打开；带 swiftshader 的 75/75 中
   `PASS clicking a 3D marker opens the vehicle modal`。这条断言在修掉包围球之前
   不可能通过。
 
-## 4. 限制
+## 4. 已修缺陷与限制
 
 - **本机没有 GPU。** 本文件里所有三维画面都是 **SwiftShader 软件渲染**的产物
   （WSL2 下 `drmGetDevices2() has not found any devices`；Electron 只有加
@@ -250,12 +286,23 @@ cd Tools/show_gcs && \
   （spec §0/D11、§4.3）。
 - 隐藏窗口不参与合成，软件 GL 未真正光栅化，即使 `gl.finish()` 量出的
   10 万 fps 级数字也不可信（spec §2.1），故本文件不报告任何本机 fps。
-- 探针取证期间观察到一处**本次未修**的既有问题：CSS2D 标签层 `#three-labels`
-  在 `renderer/index.html:62` 带 `class="hidden"`，而渲染层没有任何代码移除该类
-  （`three3d.js` 只把它交给 `CSS2DRenderer`），因此五张图里都没有标签文字。
-  探针实测每次捕获时 `labels={"cls":"hidden","kids":1,"display":"none"}`，
-  CSS2D 对象已创建并挂在场景里，只是父节点 `display:none`。
-  这需要产品代码的一行修改，不在 Task 10 范围内，交 whole-branch review 处置。
+- **已修缺陷（本子项目自身代码）：CSS2D 标签层从未被解除隐藏。** 现象：标签宿主
+  `#three-labels` 在 `renderer/index.html:62` 带 `class="hidden"`，而渲染层没有任何代码
+  移除该类——`three3d.js:99` 只把该元素交给 `CSS2DRenderer`，`onLeave()` 的隐藏清单也只
+  覆盖 `three-note`/`three-scale`。于是 spec §3.3 / D9 的"选中/告警/悬停子集"标签在应用里
+  全部不可见：CSS2D 对象确实已创建并挂在场景上，但父节点 `display:none`。
+  修复前探针每次捕获实测
+  `labels={"cls":"hidden","kids":1,"display":"none"}`，五张证据图里没有一处标签文字。
+  修复：`renderer/views/three3d.js` 的 `onEnter()` 在 `mount()` 探测成功后
+  `labelHost.classList.remove('hidden')`（`mount()` 在渲染器已存在时提前返回，`onEnter()`
+  才是每次进入都会跑到的地方），并在 `onLeave()` 的 id 清单里加回 `'three-labels'`；
+  回归断言：`Tools/show_gcs/tools/ui_drive.js` 新增
+  `the label layer is visible while the 3D view is active`（在一架机被选中时读），
+  离场断言 `the 3D readouts are hidden once 3D is left` 的 id 清单扩到三个。
+  提交 `052b1ff38c Tools: show_gcs un-hide the 3D CSS2D label layer`。
+  修复后测量：五张图宿主均为 `display: block`，每张至少一个可见标签（`visible: 1`），
+  第④张 `visible: 2`、文本 `["Unit-5","Unit-1"]`（见 §2.2）；带 swiftshader 的
+  `ui_drive` 由 74/74 变 **75/75**。
 - 第⑤张图里机队高度仍是 AMSL 值而设计点是相对高度（基准未设置时视图不再比较二者），
   这正是该降级态的语义；图中读数为 `datum unknown`、提示文案可见。
 
@@ -288,5 +335,7 @@ cd Tools/show_gcs && \
 
 - 本文档与截图按项目约定用 `docs:` 前缀提交（`Tools/scripts/allowed_subsystems.py`
   把 `docs/**` 归给子系统 `docs`，CI 会拒绝 `Tools:` 前缀）。
-- 提交信息：`docs: add the 3D view S1 evidence`。
+- 提交信息：`docs: add the 3D view S1 evidence`（首次入库，5 张截图 + 本文档）。
+- 标签层缺陷修复后重拍五张截图并更新本文档：提交
+  `docs: re-capture the 3D evidence with the label layer visible`。
 - 截图目录：`docs/superpowers/plans/2026-09-12-show-gcs-3d-view-evidence/`（5 张）。
