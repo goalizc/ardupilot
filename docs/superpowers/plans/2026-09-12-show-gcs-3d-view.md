@@ -1872,33 +1872,61 @@ git commit -m "Tools: show_gcs read version 2 show files and their design height
 ## Task 6: 机队实测高度进快照
 
 **Files:**
-- Modify: `Tools/show_gcs/link/telemetry.js:45-57`
-- Modify: `Tools/show_gcs/main_snapshot.js:36-58`
+- Modify: `Tools/show_gcs/link/telemetry.js`（`GPS_RAW_INT` 去掉高度；新增 `GLOBAL_POSITION_INT` case）
+- Modify: `Tools/show_gcs/link/debug_cmds.js`（`TELEMETRY_MSGS` 加 `GLOBAL_POSITION_INT`）
+- Modify: `Tools/show_gcs/main_snapshot.js`
 - Modify: `Tools/show_gcs/fleet/filters.js`（`TELEMETRY_ALIAS`）
-- Test: `Tools/show_gcs/test/telemetry.test.js`, `Tools/show_gcs/test/snapshot_plane.test.js`
+- Test: `Tools/show_gcs/test/telemetry.test.js`, `Tools/show_gcs/test/snapshot_plane.test.js`, `Tools/show_gcs/test/debug_cmds.test.js`
 
 **Interfaces:**
-- Produces: 遥测字段 `altM`（AMSL 米）、`relAltM`（相对 home 米）；快照车辆项新增 `alt`（AMSL 米）；`snapshot()` 顶层新增 `originAmsl`、`originAmslConsistent`（Task 7 填值，本任务先按 `v.params.SHOW_ORIGIN_AMSL` 读取 → 可能为 `null`）。
+- Produces: 遥测字段 `altM`（AMSL 米）、`relAltM`（相对 home 米）——**来源改为 `GLOBAL_POSITION_INT`**（见 Step 3）；快照车辆项新增 `alt`（AMSL 米）；`snapshot()` 顶层新增 `originAmsl`、`originAmslConsistent`。
+
+> **2026-09-12 追补（实现期发现，已与用户确认）**：初稿让 `GPS_RAW_INT` 提供 `altM`/`relAltM`，
+> 但 **MAVLink 的 `GPS_RAW_INT` 根本没有相对高度字段**——vendor 解码器的 fieldnames 是
+> `[time_usec, fix_type, lat, lon, alt, eph, epv, vel, cog, satellites_visible, alt_ellipsoid, …]`，
+> 所以 `m.relative_alt` 恒为 undefined，初稿那条测试是**伪造了一条线上不可能出现的报文**。
+> `relative_alt` 属于 `GLOBAL_POSITION_INT`（`alt`=AMSL、`relative_alt`=相对 home，均 mm），
+> 而 `MAV_DATA_STREAM_POSITION = 6` 的注释就写着 "Enable LOCAL_POSITION, GLOBAL_POSITION_INT
+> messages" —— 本 GCS 一直在发 `request_data_stream(..., MAV_DATA_STREAM_ALL, 10, ...)`，
+> 即飞机很可能**早就在发**这条报文，只是 `fromMessage` 的 default 分支把它丢掉了。
+> 故改用 `GLOBAL_POSITION_INT` 作为**唯一**高度源（EKF 融合值，比原始 GNSS 高度稳），
+> 并把 `GPS_RAW_INT` 的高度字段移除（单源，不做优先级），`GPS_RAW_INT` 继续供 lat/lon/fix/cog。
+> `relAltM` 从此真实可产，但 S1 只消费 `altM`，`relAltM` 留给 S2/S3（计划内标注为当前未消费）。
 
 - [ ] **Step 1: 写失败测试**
 
 在 `test/telemetry.test.js` 末尾追加：
 
 ```js
-test('GPS_RAW_INT carries AMSL and relative altitude in metres', () => {
-    const t = fromMessage({ name: 'GPS_RAW_INT', fix_type: 6,
-        satellites_visible: 18, lat: -353532610, lon: 1491752300,
-        cog: 12345, alt: 612345, relative_alt: 12345 });
+test('GLOBAL_POSITION_INT supplies AMSL and relative altitude in metres', () => {
+    const t = fromMessage({ name: 'GLOBAL_POSITION_INT', lat: -353532610,
+        lon: 1491752300, alt: 612345, relative_alt: 12345, hdg: 9000 });
     assert.strictEqual(t.altM, 612.345);
     assert.strictEqual(t.relAltM, 12.345);
-    assert.strictEqual(t.lat, -35.353261);
+    assert.strictEqual(t.lat, undefined);   // position still comes from GPS_RAW_INT
 });
 
-test('GPS_RAW_INT without alt leaves the fields undefined', () => {
-    const t = fromMessage({ name: 'GPS_RAW_INT', fix_type: 3,
-        satellites_visible: 9, lat: 1, lon: 2 });
+test('GPS_RAW_INT no longer reports a height (single altitude source)', () => {
+    // pins the decision: GPS_RAW_INT has no relative-altitude field at all, and
+    // two sources for one datum would silently disagree
+    const t = fromMessage({ name: 'GPS_RAW_INT', fix_type: 6,
+        satellites_visible: 18, lat: -353532610, lon: 1491752300,
+        cog: 12345, alt: 612345 });
+    assert.strictEqual(t.lat, -35.353261);
+    assert.strictEqual(t.cog, 123.45);
     assert.strictEqual(t.altM, undefined);
     assert.strictEqual(t.relAltM, undefined);
+});
+```
+
+在 `test/debug_cmds.test.js` 追加（订阅表必须真的包含新高度源）：
+
+```js
+test('the telemetry subscription includes the altitude source', () => {
+    const M = mavlink20;
+    assert.ok(TELEMETRY_MSGS.some(
+        (m) => m.msgid === M.MAVLINK_MSG_ID_GLOBAL_POSITION_INT),
+    'GLOBAL_POSITION_INT must be subscribed for altM/relAltM to arrive');
 });
 ```
 
@@ -1925,9 +1953,34 @@ test('originAmsl is null while no vehicle reported the parameter', () => {
     assert.strictEqual(snap.originAmsl, null);
     assert.strictEqual(snap.originAmslConsistent, false);
 });
+
+test('originAmsl treats the firmware default 0 as no datum', () => {
+    // SHOW_ORIGIN_AMSL defaults to 0 = unset; reporting it as a sea-level datum
+    // would make every height comparison nonsense
+    const M = new FleetManager();
+    M.addVehicle(1, 'U1');
+    M.onHeartbeat(1, false, 0, Date.now());
+    M.onParamValue(1, 'SHOW_ORIGIN_AMSL', 0, Date.now());
+    const snap = snapshot(M, { lat: -35.35, lng: 149.17, orientation: 0 });
+    assert.strictEqual(snap.originAmsl, null);
+    assert.strictEqual(snap.originAmslConsistent, false);
+});
+
+test('originAmslConsistent is false when the fleet disagrees', () => {
+    const M = new FleetManager();
+    for (const s of [1, 2]) {
+        M.addVehicle(s, `U${s}`);
+        M.onHeartbeat(s, false, 0, Date.now());
+    }
+    M.onParamValue(1, 'SHOW_ORIGIN_AMSL', 600000, Date.now());
+    M.onParamValue(2, 'SHOW_ORIGIN_AMSL', 640000, Date.now());   // 40 m apart
+    const snap = snapshot(M, { lat: -35.35, lng: 149.17, orientation: 0 });
+    assert.strictEqual(snap.originAmsl, 600);
+    assert.strictEqual(snap.originAmslConsistent, false);
+});
 ```
 
-（文件顶部若未引入 `FleetManager`/`snapshot`，按既有测试文件同样方式 `require` 补上。）
+（文件顶部若未引入 `FleetManager`/`snapshot`/`mavlink20`，按既有测试文件同样方式 `require` 补上。）
 
 - [ ] **Step 2: 跑测试确认失败**
 
@@ -1950,14 +2003,36 @@ Expected: FAIL —— `t.altM` 为 undefined、`snap.originAmsl` 为 undefined
             t.lon = m.lon / 1e7;
         }
         if (typeof m.cog === 'number') t.cog = m.cog / 100;
-        // mm -> m.  altM is AMSL (the show datum SHOW_ORIGIN_AMSL is AMSL);
-        // relAltM is above home and is kept for the degradation path where the
-        // datum is unknown and only a relative picture is honest.
+        // NOTE: no altitude here.  MAVLink's GPS_RAW_INT has no relative-altitude
+        // field, and a second source for the same datum could silently disagree
+        // with GLOBAL_POSITION_INT - see that case below.
+        return t;
+    }
+    case 'GLOBAL_POSITION_INT': {
+        // The ONE altitude source: the EKF-fused position, where alt is AMSL
+        // (the same datum as SHOW_ORIGIN_AMSL) and relative_alt is above home,
+        // both millimetres.  GPS_RAW_INT cannot supply relative altitude at all
+        // (its field list has only `alt`), and MAV_DATA_STREAM_POSITION - which
+        // this link already requests via MAV_DATA_STREAM_ALL - is documented as
+        // "Enable LOCAL_POSITION, GLOBAL_POSITION_INT messages".
+        const t = {};
         if (typeof m.alt === 'number') t.altM = m.alt / 1000;
         if (typeof m.relative_alt === 'number') t.relAltM = m.relative_alt / 1000;
         return t;
     }
 ```
+
+- [ ] **Step 3b: 把高度源加进订阅表**
+
+`link/debug_cmds.js` 的 `TELEMETRY_MSGS` 加一项（否则地面站不会主动要这条报文，
+只能指望 ALL 数据流默认把它带上来）：
+
+```js
+    { msgid: M.MAVLINK_MSG_ID_GLOBAL_POSITION_INT, key: 'gpos' },
+```
+
+（`test/debug_cmds.test.js` 用 `length >= 5` 下界与"操作数 == 列表长度"断言，
+加一条不会打破；同文件里 `TELEMETRY_ALIAS` 与本列表的注释都要求"加字段必同步"。）
 
 - [ ] **Step 4: 改 `main_snapshot.js`**
 
@@ -1996,14 +2071,15 @@ Expected: FAIL —— `t.altM` 为 undefined、`snap.originAmsl` 为 undefined
 - [ ] **Step 6: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/ 2>&1 | tail -3`
-Expected: `pass 215`（211 + 4）
+Expected: `pass 217`（211 + 6）
 
 - [ ] **Step 7: 提交**
 
 ```bash
-git add Tools/show_gcs/link/telemetry.js Tools/show_gcs/main_snapshot.js \
-  Tools/show_gcs/fleet/filters.js Tools/show_gcs/test/telemetry.test.js \
-  Tools/show_gcs/test/snapshot_plane.test.js
+git add Tools/show_gcs/link/telemetry.js Tools/show_gcs/link/debug_cmds.js \
+  Tools/show_gcs/main_snapshot.js Tools/show_gcs/fleet/filters.js \
+  Tools/show_gcs/test/telemetry.test.js Tools/show_gcs/test/snapshot_plane.test.js \
+  Tools/show_gcs/test/debug_cmds.test.js
 git commit -m "Tools: show_gcs carry measured altitude and the show datum"
 ```
 
@@ -2070,7 +2146,7 @@ Expected: FAIL —— `expected one datum read, got 0`
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/fleet_link.test.js && node --test test/ 2>&1 | tail -3`
-Expected: `pass 216`（215 + 1）
+Expected: `pass 218`（217 + 1）
 
 - [ ] **Step 5: 提交**
 
@@ -2231,7 +2307,7 @@ cd Tools/show_gcs && node --test test/ 2>&1 | tail -3
 WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
   --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland 2>&1 | tail -3
 ```
-Expected: `pass 217`（216 + 本任务 1 条）；`ui_drive: 56/56 passed`
+Expected: `pass 219`（218 + 本任务 1 条）；`ui_drive: 56/56 passed`
 
 - [ ] **Step 8: 提交**
 
