@@ -2071,7 +2071,7 @@ Expected: FAIL —— `t.altM` 为 undefined、`snap.originAmsl` 为 undefined
 - [ ] **Step 6: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/ 2>&1 | tail -3`
-Expected: `pass 217`（211 + 6）
+Expected: `pass 218`（211 + 7）
 
 - [ ] **Step 7: 提交**
 
@@ -2146,7 +2146,7 @@ Expected: FAIL —— `expected one datum read, got 0`
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/fleet_link.test.js && node --test test/ 2>&1 | tail -3`
-Expected: `pass 218`（217 + 1）
+Expected: `pass 219`（218 + 1）
 
 - [ ] **Step 5: 提交**
 
@@ -2307,7 +2307,7 @@ cd Tools/show_gcs && node --test test/ 2>&1 | tail -3
 WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
   --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland 2>&1 | tail -3
 ```
-Expected: `pass 219`（218 + 本任务 1 条）；`ui_drive: 56/56 passed`
+Expected: `pass 220`（219 + 本任务 1 条）；`ui_drive: 56/56 passed`
 
 - [ ] **Step 8: 提交**
 
