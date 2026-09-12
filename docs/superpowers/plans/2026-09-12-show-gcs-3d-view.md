@@ -54,8 +54,24 @@
 | `Tools/show_gcs/main_snapshot.js` | 车辆带 `alt`；快照带 `originAmsl` + `originAmslConsistent` |
 | `Tools/show_gcs/fleet/filters.js` | `TELEMETRY_ALIAS` 加 `alt` |
 | `Tools/show_gcs/test/showlib.test.js` `test/telemetry.test.js` `test/snapshot_plane.test.js` | 新字段用例 |
-| `Tools/show_gcs/tools/ui_drive.js` | 三维断言（7 条）+ 负向对照 |
+| `Tools/show_gcs/tools/ui_drive.js` | 三维断言（16 条）+ 负向对照 |
 | `Tools/show_gcs/README.md` `DESIGN.md` | 三维视图用法、swiftshader 参数、视图注册表说明 |
+
+## 执行顺序（与编号不同，务必按此顺序）
+
+Task 编号是逻辑分组，**执行顺序**是：
+
+```
+T1 → T2 → T4 → T3 → T5 → T6 → T7 → T8 → T9 → T10
+              ^^^^  ^^^^
+```
+
+**T4 必须早于 T3**：T3 在 `app.js` 顶部 `import './views/three3d.js'` 并把它加进视图注册表，
+而该模块由 T4 创建。若先做 T3，模块解析失败会让整个渲染层起不来，T3 的回归门
+（`ui_drive` 56/56）必然全红，且失败原因与 T3 的改动无关，会把人引偏。
+
+由此，**画布容器与三维 DOM/CSS 全部归 T4**（`#canvases` 包裹层、`#three`、`#three-labels`、
+`#three-note`、`#three-scale` 及三个 token），T3 只改 `app.js`。
 
 ---
 
@@ -519,45 +535,19 @@ git commit -m "Tools: show_gcs add the 3D view maths layer"
 
 ---
 
-## Task 3: 视图注册表能力声明收口 + `#three` canvas
+## Task 3: 视图注册表能力声明收口
+
+> **执行顺序：本任务在 Task 4 之后做。** 本任务在 `app.js` 顶部 `import './views/three3d.js'`，
+> 而该模块由 Task 4 创建——模块不存在时整个渲染层起不来，本任务的回归门会全红。
 
 **Files:**
-- Modify: `Tools/show_gcs/renderer/index.html`（`:59` 之后）
-- Modify: `Tools/show_gcs/renderer/app.js`（注册表、8 处硬分支、`fitCanvas`）
-- Modify: `Tools/show_gcs/renderer/styles/components.css`（`#three` / 标签层定位）
+- Modify: `Tools/show_gcs/renderer/app.js`（注册表、8 处硬分支、`fitCanvas`、启动恢复）
 
 **Interfaces:**
-- Consumes: `three_math.js`；`views/three3d.js` 的 `mount/unmount/resize/onEnter/onLeave/draw/hit/status`（Task 4 实现；本任务先按此签名接入并在 `status()==='no-vendor'` 时安全降级）
+- Consumes: `views/three3d.js` 的 `mount/unmount/resize/onEnter/onLeave/draw/hit/status`（Task 4 已实现并提交）
 - Produces: `viewModes` 第三项 `three3d`；`caps = { marquee, pan, wheel, contextmenu, originDrag, viewbar, ownsPointer }`
 
-- [ ] **Step 1: 加 canvas 与标签容器**
-
-`renderer/index.html` 现在第 59 行是 `<canvas id="points"></canvas>`。替换为：
-
-```html
-        <canvas id="points"></canvas>
-        <canvas id="three" class="hidden"></canvas>
-        <div id="three-labels" class="hidden"></div>
-```
-
-- [ ] **Step 2: 加样式**
-
-在 `renderer/styles/components.css` 末尾追加：
-
-```css
-/* 三维视图：与 #points 同一位置叠放，按 state.view 切显隐；标签层是
-   CSS2DRenderer 的宿主，必须不吃指针事件，否则挡住 orbit 与拾取。 */
-#three, #points { position: absolute; inset: 0; width: 100%; height: 100%; }
-#three.hidden, #points.hidden { display: none; }
-#three-labels { position: absolute; inset: 0; overflow: hidden;
-  pointer-events: none; }
-#three-labels.hidden { display: none; }
-#three-labels .lbl3d { position: absolute; font: 11px var(--font-mono);
-  color: var(--text); background: rgba(8, 11, 15, 0.7); padding: 1px 4px;
-  border-radius: 3px; white-space: nowrap; }
-```
-
-- [ ] **Step 3: 改 `app.js` 注册表与 import**
+- [ ] **Step 1: 注册表与 import**
 
 `app.js:9-10`（`import * as pointsView` 之前）加一行 import：
 
@@ -621,7 +611,7 @@ const viewModes = {
 };
 ```
 
-- [ ] **Step 4: 收口 `renderFrame` 与 `fitCanvas`**
+- [ ] **Step 2: 收口 `renderFrame` 与 `fitCanvas`**
 
 `app.js:130-139` 的 `renderFrame` 替换为：
 
@@ -657,7 +647,7 @@ function fitCanvas() {
 window.addEventListener('resize', fitCanvas);
 ```
 
-- [ ] **Step 5: 收口 6 个指针/滚轮/菜单分支**
+- [ ] **Step 3: 收口 6 个指针/滚轮/菜单分支**
 
 以下每处都是精确替换（左=原文，右=新文）。
 
@@ -787,7 +777,7 @@ canvas.addEventListener('contextmenu', (e) => {
     if (!activeCaps().contextmenu) return;   // the origin menu is 二维 only
 ```
 
-- [ ] **Step 6: 视图切换时 mount/unmount + viewbar 显隐 + 降级回退**
+- [ ] **Step 4: 视图切换时 mount/unmount + viewbar 显隐 + 降级回退**
 
 `app.js:624-628`（`buildViewBar` 里的 `sync`）替换为：
 
@@ -866,7 +856,7 @@ await config.loadConfig();
 }
 ```
 
-- [ ] **Step 7: 跑既有回归，确认二维/点阵没被改坏**
+- [ ] **Step 5: 跑既有回归，确认二维/点阵没被改坏**
 
 Run:
 ```bash
@@ -877,11 +867,10 @@ WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
 Expected: `pass 206`（基线 191 + Task 2 的 11 条；本任务无新增单测）；`ui_drive: 56/56 passed`。
 **这一步必须绿**——本任务用 caps 重写了 8 处交互分支，回归是唯一证据。
 
-- [ ] **Step 8: 提交**
+- [ ] **Step 6: 提交**
 
 ```bash
-git add Tools/show_gcs/renderer/index.html Tools/show_gcs/renderer/app.js \
-  Tools/show_gcs/renderer/styles/components.css
+git add Tools/show_gcs/renderer/app.js
 git commit -m "Tools: show_gcs declare view capabilities instead of naming views"
 ```
 
@@ -905,7 +894,58 @@ git commit -m "Tools: show_gcs declare view capabilities instead of naming views
 1. **机队主体用 `THREE.Points`，不是 `InstancedMesh`**：spec 写的"instanced 几何"目标是"一个 draw call 承载千架"。用 InstancedMesh 画平面标记时，相机绕到侧视会变成一条薄片（标记躺在地面平面上，不朝向相机）；`Points` 永远朝向相机、像素尺寸恒定、单 draw call，才是千架机队的正确画法。**形状双编码没有丢**：告警/选中/悬停的子集另外用 InstancedMesh 按形状（圆/◇/□）绘制 —— 也就是 DESIGN.md"色+形双编码"落在真正需要区分的那部分上，与 Task 4 的标签策略（只给子集）同一取舍。
 2. **`Points` 的未用槽位停在 1e6 米处**：three 的 `Points` 射线检测遍历整个 `position` 属性（不看 drawRange），所以空槽位不能留在原点，否则原点附近会误选。停在 1e6 m 既避免了误选，也不用每帧重建属性。
 
-- [ ] **Step 1: 加三维 token（三主题）与提示宿主元素**
+- [ ] **Step 1: 加三维 token（三主题）、画布容器与提示宿主**
+
+`renderer/index.html` 第 59-60 行的 `<canvas id="points"></canvas>` 与 `#emptystate` 替换为：
+
+```html
+        <div id="canvases">
+          <canvas id="points"></canvas>
+          <canvas id="three" class="hidden"></canvas>
+          <div id="three-labels" class="hidden"></div>
+        </div>
+        <div id="three-note" class="hidden" data-datum="unknown"></div>
+        <div id="three-scale" class="hidden"></div>
+        <div id="emptystate" class="hidden">没有匹配的无人机——换个条件试试</div>
+```
+
+**为什么要包一层 `#canvases`、而不是直接给 `#points` 加绝对定位**：`#points` 现在是
+`#stage.card` 里的 flex 子项（`layout.css:65`：`display:block; width:100%; height:100%;
+flex:1; min-height:0`），那条规则正是 V1 修复（画布高度溢出被 `overflow:hidden` 裁掉）的产物。
+把它改成 `position:absolute` 会让它脱离 flex 布局、以最近定位祖先为基准，点阵视图的尺寸与
+点击映射（`ui_drive` 的 `clickGrid` 依赖 `getBoundingClientRect`）都会变。所以保持 `#points`
+是普通流元素，把 flex 语义上移到 `#canvases`，只让三维做覆盖层。
+
+`renderer/styles/components.css` 追加：
+
+```css
+/* 三维视图：叠在点阵画布之上，按 state.view 切显隐。  #canvases 接管原本
+   #points 的 flex:1/min-height:0 语义（见 layout.css 的 V1 说明），#points
+   仍是普通流元素，其尺寸与点击映射不受影响。 */
+#canvases { position: relative; display: block; flex: 1; min-height: 0; }
+#points { display: block; width: 100%; height: 100%; }
+#three { position: absolute; inset: 0; width: 100%; height: 100%; }
+#three.hidden { display: none; }
+#three-labels { position: absolute; inset: 0; overflow: hidden;
+  pointer-events: none; }
+#three-labels.hidden { display: none; }
+#three-labels .lbl3d { position: absolute; font: 11px var(--font-mono);
+  color: var(--text); background: rgba(8, 11, 15, 0.7); padding: 1px 4px;
+  border-radius: 3px; white-space: nowrap; }
+/* 三维提示/读数：状态提示与偏差读数共用一条 HUD。 */
+#three-note { position: absolute; left: 50%; bottom: 16px;
+  transform: translateX(-50%); max-width: 70%;
+  padding: 6px 10px; border-radius: var(--r-sm, 6px);
+  background: rgba(8, 11, 15, 0.85); border: 1px solid var(--line);
+  color: var(--text-dim); font-size: var(--fs-sm, 12px); }
+#three-note.hidden { display: none; }
+/* 三维比例尺：与二维一样只放画布左下角一处（spec §3.6）。 */
+#three-scale { position: absolute; left: 10px; bottom: 10px;
+  font: 11px var(--font-mono); color: var(--text-dim);
+  background: rgba(8, 11, 15, 0.7); padding: 2px 6px;
+  border-radius: 4px; pointer-events: none; }
+#three-scale.hidden { display: none; }
+```
 
 在 `renderer/styles/tokens.css` 的结构 token 区加：
 
@@ -920,25 +960,6 @@ git commit -m "Tools: show_gcs declare view capabilities instead of naming views
 
 ```css
   --design3d: var(--accent);       /* 设计点菱形：图例承诺的 accent 色 */
-```
-
-`renderer/index.html` 在 `#emptystate` 之后加一行（无 WebGL 的提示需要一个**独立**元素：
-`#emptystate` 会被 app.js 按可见数量显隐，不能兼任）：
-
-```html
-        <div id="three-note" class="hidden" data-datum="unknown"></div>
-```
-
-`renderer/styles/components.css` 追加：
-
-```css
-/* 三维提示/读数：状态提示与偏差读数共用一条 HUD，位置居中偏下。 */
-#three-note { position: absolute; left: 50%; bottom: 16px;
-  transform: translateX(-50%); max-width: 70%;
-  padding: 6px 10px; border-radius: var(--r-sm, 6px);
-  background: rgba(8, 11, 15, 0.85); border: 1px solid var(--line);
-  color: var(--text-dim); font-size: var(--fs-sm, 12px); }
-#three-note.hidden { display: none; }
 ```
 
 - [ ] **Step 2: 视图模块骨架（GL 生命周期 + 状态）**
@@ -2054,27 +2075,10 @@ function updateHud() {
 
 把 `verticalDeviationM` 加进该文件的 `three_math.js` import 列表（Task 4 的 import 里没有它）。
 
-- [ ] **Step 6: 高度标尺与比例尺（spec §3.6）**
+- [ ] **Step 6: 比例尺（spec §3.6）**
 
-spec 要求"z 轴按米标注"且"比例尺只有一处、放画布左下角"。三维里两者都做成 DOM HUD，
-与二维 `plane2d.scaleReadout()` 同一套措辞。
-
-`renderer/index.html` 再加一行：
-
-```html
-        <div id="three-scale" class="hidden"></div>
-```
-
-`renderer/styles/components.css` 追加：
-
-```css
-/* 三维比例尺：与二维一样只放画布左下角一处（spec §3.6）。 */
-#three-scale { position: absolute; left: 10px; bottom: 10px;
-  font: 11px var(--font-mono); color: var(--text-dim);
-  background: rgba(8, 11, 15, 0.7); padding: 2px 6px;
-  border-radius: 4px; pointer-events: none; }
-#three-scale.hidden { display: none; }
-```
+spec 要求"比例尺只有一处、放画布左下角"。`#three-scale` 元素与样式已在 Task 4 Step 1 建好
+（在那里的本步只用 `altScaleText()`，但元素一次建齐，避免两个任务各改一次同一段 HTML/CSS）。
 
 `renderer/views/three3d.js` 加 `updateScale()`，在 `resize()` 末尾调用：
 
@@ -2414,7 +2418,7 @@ git commit -m "docs: add the 3D view S1 evidence"
 | §3.1 vendor 机制 / D3 | Task 1（含裸 specifier 断言） |
 | §3.2 caps 收口 | Task 3（8 处分支精确替换） |
 | §3.3 three3d + three_math 分层 | Task 2、Task 4 |
-| §3.4 DOM/canvas | Task 3 Step 1-2 |
+| §3.4 DOM/canvas | Task 4 Step 1（`#canvases` 包裹层 + `#three`/标签层）|
 | §3.5(a) 舞步 v2 + z | Task 5 |
 | §3.5(b) 机队高度 | Task 6 |
 | §3.5(c) 基准 SHOW_ORIGIN_AMSL | Task 7（读取）+ Task 8（消费与降级提示） |
@@ -2425,7 +2429,7 @@ git commit -m "docs: add the 3D view S1 evidence"
 | §4.1 单测 | Task 2、5、6、7、8 |
 | §4.2 ui_drive | Task 9 |
 | §4.3 人工/截图证据 | Task 10 |
-| §4.4 基线 | Global Constraints + Task 3 Step 7、Task 9 Step 2 |
+| §4.4 基线 | Global Constraints + Task 3 Step 5、Task 9 Step 2 |
 
 **与 spec §3.3 的一处有意偏离（已写在 Task 4 开头，评审时请看那两条理由）**
 
