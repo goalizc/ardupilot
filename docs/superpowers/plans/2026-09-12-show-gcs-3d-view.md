@@ -508,7 +508,7 @@ export function altScaleText(stepM) {
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/renderer_three.test.js`
-Expected: `pass 12` / `fail 0`
+Expected: `pass 11` / `fail 0`
 
 - [ ] **Step 5: 提交**
 
@@ -874,7 +874,7 @@ cd Tools/show_gcs && node --test test/ 2>&1 | tail -5
 WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
   --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland 2>&1 | tail -3
 ```
-Expected: `pass 207`（基线 191 + Task 2 的 12 条；本任务无新增单测）；`ui_drive: 56/56 passed`。
+Expected: `pass 206`（基线 191 + Task 2 的 11 条；本任务无新增单测）；`ui_drive: 56/56 passed`。
 **这一步必须绿**——本任务用 caps 重写了 8 处交互分支，回归是唯一证据。
 
 - [ ] **Step 8: 提交**
@@ -1578,7 +1578,7 @@ cd Tools/show_gcs && node --test test/ 2>&1 | tail -3
 WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
   --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland 2>&1 | tail -3
 ```
-Expected: `pass 207` / `fail 0`；`ui_drive: 56/56 passed`
+Expected: `pass 206` / `fail 0`；`ui_drive: 56/56 passed`
 （本任务无新增单测——`three3d.js` 需要 WebGL，只在 Task 9 的 Electron 断言里被驱动。）
 
 - [ ] **Step 7: 提交**
@@ -1715,7 +1715,7 @@ module.exports = { buildShow };
 - [ ] **Step 5: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/showlib.test.js && node --test test/ 2>&1 | tail -3`
-Expected: showlib 全绿；总数 `pass 210`（207 + 3）
+Expected: showlib 全绿；总数 `pass 209`（206 + 3）
 
 - [ ] **Step 6: 提交**
 
@@ -1854,7 +1854,7 @@ Expected: FAIL —— `t.altM` 为 undefined、`snap.originAmsl` 为 undefined
 - [ ] **Step 6: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/ 2>&1 | tail -3`
-Expected: `pass 214`（210 + 4）
+Expected: `pass 213`（209 + 4）
 
 - [ ] **Step 7: 提交**
 
@@ -1928,7 +1928,7 @@ Expected: FAIL —— `expected one datum read, got 0`
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/fleet_link.test.js && node --test test/ 2>&1 | tail -3`
-Expected: `pass 215`（214 + 1）
+Expected: `pass 214`（213 + 1）
 
 - [ ] **Step 5: 提交**
 
@@ -2106,7 +2106,7 @@ cd Tools/show_gcs && node --test test/ 2>&1 | tail -3
 WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
   --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland 2>&1 | tail -3
 ```
-Expected: `pass 216`（215 + 本任务 1 条）；`ui_drive: 56/56 passed`
+Expected: `pass 215`（214 + 本任务 1 条）；`ui_drive: 56/56 passed`
 
 - [ ] **Step 8: 提交**
 
@@ -2435,7 +2435,7 @@ git commit -m "docs: add the 3D view S1 evidence"
 
 **类型一致性检查**
 
-- `three_math` 的 12 个函数在 Task 2 定义；Task 4 用 `designToScene`/`originAmslKnown`/`horizontalDeviationM`/`cameraPresets`/`sphericalToPosition`/`fitBounds`/`ndcToScreen`/`pickRadiusWorld`/`gridStepM`；Task 8 的 `updateHud` 用 `verticalDeviationM`、`updateScale` 用 `gridStepM`/`altScaleText`。名称与签名一致。
+- `three_math` 的 11 个函数在 Task 2 定义；Task 4 用 `designToScene`/`originAmslKnown`/`horizontalDeviationM`/`cameraPresets`/`sphericalToPosition`/`fitBounds`/`ndcToScreen`/`pickRadiusWorld`/`gridStepM`；Task 8 的 `updateHud` 用 `verticalDeviationM`、`updateScale` 用 `gridStepM`/`altScaleText`。名称与签名一致。
 - **`verticalDeviationM` 的符号是跨任务契约**：`(amsl + designed.z) − alt`（spec §3.7），**正 = 设计点在飞机之上（飞机偏低）**。Task 8 的 HUD 直接格式化它，不得再翻符号。
 - `state.showDatum` 在 Task 8 定义；Task 4 的 `fleetOriginAmsl`/`datumState` 按 `state.showDatum || null` 读取，因此 **Task 8 之前三维仍可用**（`datum === 'unknown'`，只是不比较高度）。
 - `filters.js` 的 `alt → altM` 与 `telemetry.js` 产出的 `altM` 一致；快照车辆字段是 `alt`（Task 6），Task 4 的 `zOf()` 读 `v.alt`。
