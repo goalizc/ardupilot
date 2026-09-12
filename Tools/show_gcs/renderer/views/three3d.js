@@ -16,6 +16,7 @@ import { OrbitControls } from '../vendor/three/addons/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject }
     from '../vendor/three/addons/CSS2DRenderer.js';
 import { state, actions } from '../core/state.js';
+import * as datum from '../core/datum.js';
 import { getVar, onThemeChange } from '../core/theme.js';
 import { toggle as togglePlacementLayer } from '../core/placement.js';
 import { registerViewBar } from '../core/viewbar.js';
@@ -118,9 +119,9 @@ export function mount() {
         controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE,
             MIDDLE: THREE.MOUSE.PAN, RIGHT: THREE.MOUSE.PAN };
         controls.addEventListener('change', renderSoon);
-        // right-drag pans (OrbitControls); no menu here - the origin menu is a
-        // 二维 editing action
-        canvas.addEventListener('contextmenu', (e) => e.preventDefault());
+        // right-drag pans (OrbitControls); a right-click on an aircraft opens
+        // the same menu the 二维 view opens (onContextMenu)
+        canvas.addEventListener('contextmenu', onContextMenu);
         labelRenderer = new CSS2DRenderer({ element: labelHost });
         buildScene();
         canvas.addEventListener('mousedown', onDown);
@@ -779,6 +780,19 @@ function onDown(e) {
     // The 4px distance rule in onClick is the whole drag guard (the same rule
     // the 2D canvas uses).
     downAt = pointerPos(e);
+}
+
+// onContextMenu - 三维里的右键：命中飞机才开菜单（基准面是机队级设置，不是
+// 视图级的），空处保持 OrbitControls 的右键平移、不弹菜单——「在此设置原点」
+// 是二维的编辑动作。平移拖拽不能在松手时弹菜单，判据与 onClick 同一条 4 px。
+function onContextMenu(e) {
+    e.preventDefault();
+    if (!glReady()) return;
+    const p = pointerPos(e);
+    if (downAt && Math.hypot(p.x - downAt.x, p.y - downAt.y) > 4) return;
+    const sysid = hit(p.x, p.y);
+    if (sysid === null) return;
+    datum.openMenu({ anchor: canvas, x: e.clientX, y: e.clientY, sysid });
 }
 
 function onClick(e) {

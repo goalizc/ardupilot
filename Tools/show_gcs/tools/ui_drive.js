@@ -1367,6 +1367,167 @@ function main() {
                     const m = await import('./views/three3d.js');
                     return m._debug().mounted === false; })()`));
 
+            // ---- 基准面（Phase 1）：右键真机取地面高程 ---------------- //
+            // 这一段跑在三维块之后（视图此时是二维，见上面的切回）。基准面是
+            // GCS 本地设置：整个 Phase 1 不向任何飞机写参数。
+            //
+            // 机队取样（走真实通路：遥测 → 快照 → state.vehicles）：
+            //   sys1 alt 620 relAlt 5  -> 地面 615，gpsFix 6（RTK 固定）
+            //   sys2 alt 600 relAlt 0  -> 地面 600
+            //   sys3 alt 612 relAlt 20 -> 地面 592
+            //   推算基准 = median(615,600,592) = 600 ≠ 手动 615：两者可区分，
+            //   否则「网格跟着手动值走」会被一个恰好相等的推算值假证。
+            //   sys4 只有 alt：用来证明缺 relAlt 时该项置灰。
+            //
+            // 保险：上文若还残留过滤条件，plane2d 的 visible() 里就没有可右键
+            // 的机（`matched === []` 会让整队不可见），本段会莫名其妙地全红。
+            await js(win, `(async () => {
+                const { actions } = await import('./core/state.js');
+                actions.setMatched(null);
+                return true; })()`);
+            M3.onTelemetry(1, { altM: 620, relAltM: 5, gpsFix: 6 }, now3);
+            M3.onTelemetry(2, { altM: 600, relAltM: 0 }, now3);
+            M3.onTelemetry(3, { altM: 612, relAltM: 20 }, now3);
+            M3.addVehicle(4, 'Unit-4');
+            M3.onHeartbeat(4, false, 0, now3);
+            M3.onTelemetry(4, { lat: -35.353261, lon: 149.175250, altM: 590,
+                gpsFix: 5 }, now3);
+            for (const s of [1, 2, 3, 4]) {
+                M3.onParamValue(s, 'SHOW_ORIGIN_AMSL', 0, now3);
+            }
+            await sleep(400);
+
+            const switchView = async (name) => {
+                await js(win, `document.querySelector(
+                    '#filterbar [data-view="${name}"]').click()`);
+                await waitFor(win, `document.querySelector(
+                    '#filterbar [data-view="${name}"]')
+                    .classList.contains('active')`, 3000, `${name} active`);
+            };
+            const closePop = () => js(win, `(async () => {
+                const p = await import('./components/popover.js');
+                p.closePop(); return true; })()`);
+            const menuItems = () => js(win, `[...document.querySelectorAll(
+                '.pop button[data-datum-act]')].map((b) => ({
+                    act: b.dataset.datumAct, text: b.textContent,
+                    disabled: !!b.disabled }))`);
+            // rightClick2d - 按视图自己的投影点，在二维画布上派发一次真正的
+            // 右键（mousedown + contextmenu，与真实右键同序）：视图的 12 px
+            // 命中半径一定满足，不用猜坐标。
+            const rightClick2d = (sysid) => js(win, `(async () => {
+                const p2d = await import('./views/plane2d.js');
+                const { state } = await import('./core/state.js');
+                const cv = document.getElementById('points');
+                p2d.fitView();
+                const v = state.vehicles.find((x) => x.sysid === ${sysid});
+                if (!v || typeof v.x !== 'number') {
+                    return { ok: false, why: 'no plane position' };
+                }
+                const s = p2d.projectToScreen(cv.clientWidth, cv.clientHeight,
+                    v.y, v.x);
+                const r = cv.getBoundingClientRect();
+                const base = { bubbles: true, button: 2,
+                    clientX: r.left + s.x, clientY: r.top + s.y };
+                cv.dispatchEvent(new MouseEvent('mousedown', base));
+                cv.dispatchEvent(new MouseEvent('contextmenu', base));
+                return { ok: true, x: s.x, y: s.y }; })()`);
+            // clickItem - 点菜单项，**没有这一项时返回 false 而不是抛异常**：
+            // 实现前那次 RED 必须跑完并逐条记 FAIL，不能因为 .click() 落到
+            // null 上让整轮 ERROR 中断（那样后面什么都没验到）。
+            const clickItem = (act) => js(win, `(() => {
+                const b = document.querySelector(
+                    '.pop button[data-datum-act="${act}"]');
+                if (!b) return false;
+                b.click(); return true; })()`);
+
+            // ① 缺 relAlt 的机：置灰并说明原因，不用 0 顶替
+            const rc4 = await rightClick2d(4);
+            const items4 = await menuItems();
+            const setItem4 = items4.find((i) => i.act === 'set');
+            check('the datum action is disabled when the aircraft reports no '
+                + 'relative altitude',
+                !!rc4.ok && !!setItem4 && setItem4.disabled === true
+                    && setItem4.text.includes('未报相对高度'),
+                JSON.stringify({ rc4, items4 }));
+            await closePop();
+
+            // ② 右键真机：给出该机三个数 + 定位类型；此时还没有基准面，
+            //    所以菜单里不该有「清除基准面」
+            const rc1 = await rightClick2d(1);
+            const items1 = await menuItems();
+            const setItem = items1.find((i) => i.act === 'set');
+            check('right-clicking an aircraft offers the datum action',
+                !!rc1.ok && !!setItem && setItem.disabled === false
+                    && items1.some((i) => i.act === 'origin')
+                    && !items1.some((i) => i.act === 'clear'),
+                JSON.stringify({ rc1, items1 }));
+            check('the datum action shows the aircraft numbers and fix type',
+                !!setItem && setItem.text.includes('620.00')
+                    && setItem.text.includes('5.00')
+                    && setItem.text.includes('615.00')
+                    && setItem.text.includes('RTK 固定'),
+                setItem ? setItem.text : 'no item');
+
+            // ③ 点击后落盘：amsl + 来源（sysid 与当时的原始读数）
+            const setOK = await clickItem('set');
+            for (let i = 0; i < 25; i++) {
+                const o = settings.load().display.planeOrigin;
+                if (o && o.amsl === 615) break;
+                await sleep(100);
+            }
+            // 名字与上文第 522 行的 `const saved`（组 1 的 sysids）不同：整个
+            // try 块是同一层作用域，重名会让整份驱动在解析期就 SyntaxError。
+            const savedDatum = settings.load().display.planeOrigin;
+            check('the datum action writes the ground elevation and its '
+                + 'provenance to settings',
+                setOK === true && !!savedDatum && savedDatum.amsl === 615
+                    && !!savedDatum.amslFrom
+                    && savedDatum.amslFrom.sysid === 1
+                    && savedDatum.amslFrom.alt === 620
+                    && savedDatum.amslFrom.relAlt === 5,
+                JSON.stringify({ setOK, saved: savedDatum }));
+
+            // ④ 有基准面时菜单出现「清除基准面」，点了就消失（水平原点不动）
+            await rightClick2d(1);
+            const itemsWithClear = await menuItems();
+            check('a stored datum offers the clear action',
+                itemsWithClear.some((i) => i.act === 'clear'),
+                JSON.stringify(itemsWithClear));
+            const clearOK = await clickItem('clear');
+            for (let i = 0; i < 25; i++) {
+                const o = settings.load().display.planeOrigin;
+                if (o && o.amsl === undefined) break;
+                await sleep(100);
+            }
+            const afterClear = settings.load().display.planeOrigin;
+            check('clearing the datum removes it from the settings',
+                clearOK === true && !!afterClear
+                    && afterClear.amsl === undefined
+                    && afterClear.lat === -35.353261,
+                JSON.stringify({ clearOK, afterClear }));
+
+            // ⑤ 三维里右键真机打开同一张菜单（无 WebGL 时记 FAIL，不中断）
+            await switchView('three3d');
+            const pick3 = await js(win, `(async () => {
+                const m = await import('./views/three3d.js');
+                const d = m._debug();
+                if (!d.scene) return { ok: false, why: 'no scene (no WebGL)' };
+                const p = m.screenPointForSysid(1);
+                if (!p) return { ok: false, why: 'marker not in view' };
+                const cv = document.getElementById('three');
+                const r = cv.getBoundingClientRect();
+                const base = { bubbles: true, button: 2,
+                    clientX: r.left + p.x, clientY: r.top + p.y };
+                cv.dispatchEvent(new MouseEvent('mousedown', base));
+                cv.dispatchEvent(new MouseEvent('contextmenu', base));
+                return { ok: true, p }; })()`);
+            const items3d = await menuItems();
+            check('a 3D right-click on an aircraft opens the same menu',
+                !!pick3.ok && items3d.some((i) => i.act === 'set'),
+                JSON.stringify({ pick3, items3d }));
+            await closePop();
+            await switchView('plane2d');
+
             const failed = results.filter((r) => !r.pass);
             console.log(`\nui_drive: ${results.length - failed.length}/${results.length} passed`);
             if (failed.length) exitCode = 1;

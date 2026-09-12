@@ -12,6 +12,7 @@ import * as pointsView from './views/points.js';
 import * as plane2d from './views/plane2d.js';
 import * as vehicle from './panels/vehicle.js';
 import * as origin from './core/origin.js';
+import * as datum from './core/datum.js';
 import * as config from './core/config.js';
 import * as modal from './components/modal.js';
 import * as topbar from './widgets/topbar.js';
@@ -19,7 +20,6 @@ import * as filterbar from './widgets/filterbar.js';
 import * as events from './widgets/events.js';
 import * as toast from './widgets/toast.js';
 import * as themeMenu from './widgets/theme_menu.js';
-import * as popover from './components/popover.js';
 
 const canvas = document.getElementById('points');
 const threeCanvas = document.getElementById('three');
@@ -387,28 +387,16 @@ canvas.addEventListener('wheel', (e) => {
     plane2d.onWheel(e);
 }, { passive: false });
 
-// ---- right-click menu: set a vehicle as the show origin ----------- //
+// ---- right-click menu: aircraft actions + the show origin ---------- //
+// 三维在自己的 canvas 上装同名菜单（views/three3d.js 的 onContextMenu）；
+// 这里只管二维。菜单本体在 core/datum.js：基准面是机队级的设置，不是视图的。
 canvas.addEventListener('contextmenu', (e) => {
     if (!activeCaps().contextmenu) return;   // the origin menu is 二维 only
     e.preventDefault();
     const p = canvasPos(e);
-    const menu = document.createElement('div');
-    const b = document.createElement('button');
-    b.className = 'item';
-    b.textContent = '在此设置原点';
-    menu.appendChild(b);
-    const pl = popover.openPop({ anchor: canvas, content: menu,
-                                 ignoreAnchor: true });
-    // place the menu at the cursor instead of under the canvas anchor
-    if (pl && pl.el) {
-        pl.el.style.top = `${e.clientY + 6}px`;
-        pl.el.style.left = `${e.clientX}px`;
-        pl.el.style.right = 'auto';
-    }
-    b.addEventListener('click', () => {
-        if (pl) pl.close();                 // close the menu on choice
-        setOriginAtScreen(p.x, p.y);
-    });
+    const sysid = viewModes[state.view].hit(p.x, p.y);
+    datum.openMenu({ anchor: canvas, x: e.clientX, y: e.clientY, sysid,
+        onSetOrigin: () => setOriginAtScreen(p.x, p.y) });
 });
 
 // setOriginAtScreen - set the show origin to the world position under a
