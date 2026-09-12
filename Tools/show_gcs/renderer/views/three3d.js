@@ -16,12 +16,14 @@ import { OrbitControls } from '../vendor/three/addons/OrbitControls.js';
 import { CSS2DRenderer, CSS2DObject }
     from '../vendor/three/addons/CSS2DRenderer.js';
 import { state, actions } from '../core/state.js';
-import { getVar } from '../core/theme.js';
+import { getVar, onThemeChange } from '../core/theme.js';
+import { toggle as togglePlacementLayer } from '../core/placement.js';
+import { registerViewBar } from '../core/viewbar.js';
 import { alertColor } from './points.js';
 import * as vehicle from '../panels/vehicle.js';
 import { gridStepM, designToScene, originAmslKnown, horizontalDeviationM,
     verticalDeviationM, altScaleText, cameraPresets, sphericalToPosition,
-    fitBounds, ndcToScreen, pickRadiusWorld } from './three_math.js';
+    fitBounds, ndcToScreen, pickRadiusWorld, vehicleAltM } from './three_math.js';
 
 const canvas = document.getElementById('three');
 const labelHost = document.getElementById('three-labels');
@@ -49,11 +51,34 @@ let alertMeshes = [];           // one InstancedMesh per shape
 let pickOrder = [];             // Points vertex slot -> sysid
 let labelObjs = new Map();      // sysid -> CSS2DObject
 let bar = null;
+let unregisterBar = null;       // core/viewbar registration to undo in removeBar
 let downAt = null;
 let lastCounts = { fleet: 0, design: 0, lines: 0 };
 let lastTruncated = false;      // draw() saw more vehicles than MAX_FLEET
+let lastNoAlt = 0;              // positioned vehicles with no reported altitude
 let _target = { x: 0, y: 0, z: 0 };
 let _radius = 50;
+// The theme tokens the scene has actually applied (the grid and the design
+// material bake their colours, so a switch has to be observed, not just read).
+// debugState() reports these, which is how the regression gate proves a light
+// theme reached the live scene.
+let themeState = { clear: null, grid: null, gridMajor: null, design: null };
+
+// themeColors - the four tokens the scene bakes, read fresh.  The light themes
+// declare their own grid/fade values (tokens.css, spec 3.9); a switch while 3D
+// is active must re-skin the scene, not wait for a reload.
+function themeColors() {
+    return {
+        clear: getVar('--fade3d') || '#0A0E13',
+        grid: getVar('--grid3d') || '#1B2430',
+        gridMajor: getVar('--grid3d-major') || '#26313F',
+        design: getVar('--design3d') || getVar('--accent') || '#35C4F0',
+    };
+}
+
+// A theme switch does not touch the store, and the scene renders on demand, so
+// without this a switch could sit unapplied until the next snapshot or orbit.
+onThemeChange(() => renderSoon());
 
 // status - exposed on canvas.dataset.threeStatus too, so tools/ui_drive.js can
 // assert the degradation path without reaching into module internals.
@@ -82,8 +107,7 @@ export function mount() {
         THREE.Object3D.DEFAULT_UP.set(0, 0, 1);
         renderer = new THREE.WebGLRenderer({ canvas, context: gl,
             antialias: true });
-        renderer.setClearColor(new THREE.Color(getVar('--fade3d') || '#0A0E13'),
-            1);
+        renderer.setClearColor(new THREE.Color(themeColors().clear), 1);
         scene = new THREE.Scene();
         camera = new THREE.PerspectiveCamera(FOV, 1, 0.5, 100000);
         camera.up.set(0, 0, 1);
@@ -224,7 +248,8 @@ export function setPreset(name, radiusM) {
 export function debugState() {
     const out = { azDeg: 0, elDeg: 0, distM: 0,
         target: { x: 0, y: 0, z: 0 }, counts: lastCounts,
-        truncated: lastTruncated, datum: datumState() };
+        truncated: lastTruncated, noAlt: lastNoAlt, theme: { ...themeState },
+        datum: datumState() };
     if (!camera || !controls) return out;
     const off = new THREE.Vector3().subVectors(camera.position, controls.target);
     const dist = off.length() || 1;
@@ -237,7 +262,7 @@ export function debugState() {
 }
 
 export function _debug() {
-    return { renderer, scene, camera, controls, status: glStatus };
+    return { renderer, scene, camera, controls, status: glStatus, mounted };
 }
 
 function glReady() { return glStatus === 'ok' && mounted && renderer; }
@@ -338,6 +363,13 @@ function vehicles() {
     return state.vehicles.filter((v) => typeof v.x === 'number');
 }
 
+// drawableVehicles - the subset the 3D scene may place, i.e. those that have
+// reported an altitude.  `vehicles()` minus this set is `noAlt` (see draw()),
+// reported instead of silently omitted.
+function drawableVehicles() {
+    return vehicles().filter((v) => zOf(v) !== null);
+}
+
 // designPoints - the loaded show set's per-file design positions (design
 // frame metres, z up when the file carried it).
 function designPoints() {
@@ -365,13 +397,19 @@ function datumState() {
 
 function scenePoints() {
     const amsl = fleetOriginAmsl();
-    const pts = vehicles().map((v) => ({ x: v.x, y: v.y, z: zOf(v) }));
+    const pts = drawableVehicles().map((v) => ({ x: v.x, y: v.y, z: zOf(v) }));
     for (const d of designPoints()) pts.push(designToScene(d, amsl));
     return pts;
 }
 
+// zOf - the vehicle's reported AMSL altitude, or null when it has not reported
+// one.  null (not 0) is the contract: "no altitude reported" is NOT "altitude
+// 0", and drawing it at z=0 asserts a height the aircraft never gave - the
+// same rule three_math.designToScene states for a missing datum.  A 0 here
+// also made the placement line span from the ground to the design height,
+// reading as a hundreds-of-metres deviation.
 function zOf(v) {
-    return typeof v.alt === 'number' && Number.isFinite(v.alt) ? v.alt : 0;
+    return vehicleAltM(v);
 }
 
 // draw - refresh the scene from the store and render one frame.  Returns the
@@ -384,7 +422,13 @@ export function draw() {
         // needs in that state; the note (showStatusNote) carries the reason.
         return vehicles().length + designPoints().length;
     }
-    const all = vehicles();
+    const positioned = vehicles();
+    // Only vehicles that reported an altitude can be placed in a view whose
+    // whole point is height: no altitude means no honest z, so they are not
+    // drawn at all (and cast no placement line).  `noAlt` reports how many were
+    // left out - silently omitting them would look like missing aircraft.
+    const all = drawableVehicles();
+    const noAlt = positioned.length - all.length;
     // The Points buffer has MAX_FLEET slots and setXYZ past the end is a silent
     // no-op on a typed array, so past the cap the extra vehicles must not be
     // counted, labelled or picked as if they were on screen.  debugState()
@@ -392,7 +436,22 @@ export function draw() {
     const truncated = all.length > MAX_FLEET;
     const fleet = truncated ? all.slice(0, MAX_FLEET) : all;
     const amsl = fleetOriginAmsl();
-    const fog = new THREE.Color(getVar('--fade3d') || '#0A0E13');
+    // A theme switch must reach the BAKED pieces too: GridHelper writes its two
+    // colours into vertex colours and the design material bakes its colour, so
+    // both are rebuilt/recoloured when the tokens change.  The clear colour is
+    // re-read every frame below.
+    const th = themeColors();
+    if (th.clear !== themeState.clear || th.grid !== themeState.grid
+        || th.gridMajor !== themeState.gridMajor) {
+        themeState = { ...themeState, clear: th.clear, grid: th.grid,
+            gridMajor: th.gridMajor };
+        updateGrid(true);
+    }
+    if (th.design !== themeState.design) {
+        themeState.design = th.design;
+        designMesh.material.color.set(th.design);
+    }
+    const fog = new THREE.Color(th.clear);
 
     const pos = fleetPoints.geometry.getAttribute('position');
     const col = fleetPoints.geometry.getAttribute('color');
@@ -470,12 +529,16 @@ export function draw() {
     updateLabels(fleet);
     lastCounts = { fleet: fleet.length, design: dn, lines: segs };
     lastTruncated = truncated;
+    lastNoAlt = noAlt;
     renderer.setClearColor(fog, 1);
     renderer.render(scene, camera);
     if (labelRenderer) labelRenderer.render(scene, camera);
     updateHud();
     updateScale();
-    return fleet.length + dn;
+    // A no-altitude vehicle still matches the filter, so it must keep
+    // #emptystate hidden; count every positioned vehicle, not just the drawn
+    // ones (the note carries the no-altitude count).
+    return positioned.length + dn;
 }
 
 // updateLines - the placement layer, in three dimensions.  Each assigned pair
@@ -529,7 +592,7 @@ function designZFor(file) {
         ? Number(hit.designed.z) : 0;
 }
 
-// updateHud - two contracts in one line of HUD text.
+// updateHud - three contracts in one line of HUD text.
 //
 // (1) 平面偏差 and 高度偏差 are reported as TWO numbers and never summed: a
 //     3 m height mismatch behind a 0.2 m horizontal offset is a different
@@ -538,6 +601,9 @@ function designZFor(file) {
 // (2) When no usable datum arrived the height comparison is NOT made at all,
 //     and the operator is told why instead of reading a silently relative
 //     picture.
+// (3) An aircraft with no reported altitude is not drawn (see draw()); the
+//     count goes here, so "not in the 3D picture" is not read as "not in the
+//     show".
 function updateHud() {
     const el = document.getElementById('three-note');
     if (!el) return;
@@ -569,6 +635,10 @@ function updateHud() {
         text = d === 'inconsistent'
             ? '高度基准各机不一致，未比较高度'
             : '未取到高度基准（SHOW_ORIGIN_AMSL），未比较高度';
+    }
+    if (lastNoAlt > 0) {
+        const t = `${lastNoAlt} 架未报高度，未画入三维`;
+        text = text ? `${text} · ${t}` : t;
     }
     el.classList.toggle('hidden', text === '');
     if (text) el.textContent = text;
@@ -665,7 +735,9 @@ export function screenPointForSysid(sysid) {
     if (!glReady()) return null;
     const v = vehicles().find((x) => x.sysid === sysid);
     if (!v) return null;
-    const p = new THREE.Vector3(v.x, v.y, zOf(v)).project(camera);
+    const z = zOf(v);
+    if (z === null) return null;    // not drawn: no honest place to project it
+    const p = new THREE.Vector3(v.x, v.y, z).project(camera);
     // p.z > 1 is a point behind the camera (the perspective divide flips its
     // sign); |x|,|y| > 1 is outside the viewport.
     if (!Number.isFinite(p.x) || !Number.isFinite(p.y) || p.z > 1
@@ -702,23 +774,26 @@ function ensureBar() {
         const act = b.dataset.cam;
         if (act === 'fit') { fitView(); return; }
         if (act === 'placement') {
-            // the SAME store flag the 2D view uses - one source of truth
-            if (state.showPlacementLayer && state.showPlacementLayer.on) {
-                actions.setShowPlacementLayer(null);
-            } else {
-                actions.setShowPlacementLayer({ on: true,
-                    plan: (state.showPlacementLayer || {}).plan || null });
-            }
+            // The SAME toggle the 2D toolbar runs (core/placement.js): it asks
+            // the server for a plan and keeps it refreshed.  Flipping
+            // state.showPlacementLayer here instead turned the button on and
+            // drew nothing, silently, and left the plan stale afterwards.
+            togglePlacementLayer();
             renderSoon();
             return;
         }
         setPreset(act, _radius);
     });
     document.getElementById('stage').appendChild(bar);
+    // Same placement rule (and resize handling) as the 2D bar - see
+    // core/viewbar.js.  Without the explicit top the bar sat on the filter
+    // bar and swallowed clicks on the view switcher.
+    unregisterBar = registerViewBar(bar);
 }
 
 function removeBar() {
     if (!bar) return;
+    if (unregisterBar) { unregisterBar(); unregisterBar = null; }
     bar.remove();
     bar = null;
 }

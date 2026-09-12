@@ -24,6 +24,16 @@ export function originAmslKnown(amslM) {
     return typeof amslM === 'number' && Number.isFinite(amslM) && amslM !== 0;
 }
 
+// vehicleAltM - a vehicle's reported AMSL altitude in metres, or null when it
+// has not reported one.  null (not 0) is the contract: an aircraft that has not
+// sent GLOBAL_POSITION_INT must not be placed at sea level (designToScene's
+// rule), because a 0 both fabricates a height and turns the 3D gap to its
+// design point into a fake "hundreds of metres low".
+export function vehicleAltM(v) {
+    const a = v && v.alt;
+    return typeof a === 'number' && Number.isFinite(a) ? a : null;
+}
+
 // verticalDeviationM - commanded altitude minus measured (spec 3.7).  POSITIVE
 // therefore means the commanded point is ABOVE the aircraft, i.e. the aircraft
 // is low.  null (not 0) when either side is unknown, so callers cannot colour a

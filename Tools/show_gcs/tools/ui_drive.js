@@ -19,7 +19,12 @@ app.setPath('userData', userData);
 process.env.SHOW_GCS_CONFIG = path.join(userData, 'config.json');
 
 const { ShowGcsApp, registerIpc } = require('../main.js');
+const { actions: coreActions } = require('../fleet/gcs_core.js');
 const settings = require('../settings.js');
+// buildShow - the real SHOW-file generator (same one the CLI uses), so the
+// 对位 assertion below feeds the placement engine a genuine show set instead
+// of a hand-written stand-in.
+const { buildShow } = require('./make_showset.js');
 
 // ------------------------------------------------------------------ //
 const results = [];
@@ -180,6 +185,14 @@ function main() {
                     .every((id) => document.getElementById(id).disabled))()`));
 
             // ---- 二维 (plane) viewMode switching ----
+            // The shell ids above are static HTML and pass immediately; the
+            // switcher is built by app.js only after its top-level awaits
+            // (config load, dynamic vendor import).  Wait for the app to have
+            // really booted before clicking it - clicking a null selector
+            // throws "Script failed to execute", which aborts the round.
+            await waitFor(win, `!!document.querySelector(
+                '#filterbar [data-view="plane2d"]')`, 6000,
+                'view switcher built by app.js');
             await js(win, `document.querySelector(
                 '#filterbar [data-view="plane2d"]').click()`);
             await waitFor(win, `(() => { const b = document.querySelector(
@@ -705,11 +718,18 @@ function main() {
             const now3 = Date.now();
             const M3 = inst.manager;
             // three vehicles on a 600 m datum; #1 sits 5 m above it, so the
-            // height comparison has something to compare
+            // height comparison has something to compare.  ALL THREE report an
+            // altitude: the 3D view is a height view, so a vehicle that has not
+            // sent GLOBAL_POSITION_INT is deliberately not drawn there (see the
+            // no-altitude assertion below, which strips one on purpose).  A
+            // fixture that left two of them without `alt` was conflating "the
+            // fleet" with "the drawable subset".
             M3.onTelemetry(1, { lat: -35.353261, lon: 149.175230, altM: 605.0 },
                 now3);
-            M3.onTelemetry(2, { lat: -35.353351, lon: 149.175230 }, now3);
-            M3.onTelemetry(3, { lat: -35.353261, lon: 149.175320 }, now3);
+            M3.onTelemetry(2, { lat: -35.353351, lon: 149.175230, altM: 600.0 },
+                now3);
+            M3.onTelemetry(3, { lat: -35.353261, lon: 149.175320, altM: 612.0 },
+                now3);
             for (const s of [1, 2, 3]) {
                 M3.onParamValue(s, 'SHOW_ORIGIN_AMSL', 600000, now3);
             }
@@ -736,6 +756,33 @@ function main() {
                     .contains('hidden')
                     && document.getElementById('points').classList
                     .contains('hidden')`));
+            // The 3D toolbar is appended to #stage like the 2D one.  Without an
+            // explicit top it falls back to the stylesheet's --sp-3 and lands
+            // ON the filter bar - the view switcher lives there, and a covering
+            // toolbar makes it unclickable.  assertHitTest: ui_drive's other
+            // clicks dispatch events by selector and bypass hit-testing, which
+            // is exactly how that shipped.  Measured at 1280x800 before the fix:
+            // elementFromPoint at the 三维 button's centre returned the toolbar's
+            // <button data-cam="fit">.
+            const switchHit = await js(win, `(() => {
+                const b = document.querySelector(
+                    '#filterbar [data-view="three3d"]');
+                if (!b) return { ok: false, why: 'no switcher button' };
+                const r = b.getBoundingClientRect();
+                const el = document.elementFromPoint(r.left + r.width / 2,
+                    r.top + r.height / 2);
+                const bar = document.querySelector('.viewbar-3d');
+                return { ok: el === b,
+                    hit: el ? el.tagName + '['
+                        + (el.dataset.cam || el.dataset.view || '')
+                        + ']' : null,
+                    barTop: bar ? getComputedStyle(bar).top : null,
+                    barY: bar ? Math.round(bar.getBoundingClientRect().top) : null,
+                    switchY: Math.round(r.top) }; })()`);
+            check('while 3D is active the view switcher is hit-testable',
+                switchHit.ok,
+                `hit=${switchHit.hit} barTop=${switchHit.barTop} `
+                + `barY=${switchHit.barY} switchY=${switchHit.switchY}`);
             check('the 3D view reports a usable WebGL context',
                 await js(win, `document.getElementById('three')
                     .dataset.threeStatus === 'ok'`),
@@ -857,6 +904,39 @@ function main() {
             M3.onParamValue(3, 'SHOW_ORIGIN_AMSL', 600000, now3);
             await sleep(200);
 
+            // Defect: zOf() returned 0 for a missing `alt`, so an aircraft that
+            // had not yet reported GLOBAL_POSITION_INT was drawn on the ground
+            // and its placement line spanned from there to the design height -
+            // asserting "this aircraft is 600 m low".  "No altitude reported"
+            // is not "altitude 0"; such an aircraft must be excluded from the
+            // altitude-dependent drawing (and from its lines) and counted
+            // separately so the UI can say so.  Driven through the real store +
+            // draw path and stripped/restored inside ONE evaluation, so no
+            // snapshot can interleave.
+            const noAltProbe = await js(win, `(async () => {
+                const { state, actions } = await import('./core/state.js');
+                const m = await import('./views/three3d.js');
+                const saved = state.vehicles;
+                actions.setVehicles(saved.map((v) => v.sysid === 2
+                    ? { ...v, alt: undefined } : v));
+                m.draw();
+                const d = m.debugState();
+                actions.setShowPlacementLayer({ on: true, plan: {
+                    orientation: 0, devThreshold: 1, missingFiles: [],
+                    conflicts: [], overDev: [],
+                    match: [{ file: 'show-01.show', sysid: 2, dev: 0.1,
+                        siteEast: 0, siteNorth: 0 }] } });
+                m.draw();
+                const lines = m.debugState().counts.lines;
+                actions.setShowPlacementLayer(null);
+                actions.setVehicles(saved);
+                m.draw();
+                return { noAlt: d.noAlt, fleet: d.counts.fleet, lines }; })()`);
+            check('a vehicle with no reported altitude is excluded, not drawn at z=0',
+                !!noAltProbe && noAltProbe.noAlt === 1
+                    && noAltProbe.fleet === 2 && noAltProbe.lines === 0,
+                JSON.stringify(noAltProbe));
+
             // placement layer is the SAME toggle as the 2D view
             await js(win, `(async () => {
                 const { actions } = await import('./core/state.js');
@@ -899,6 +979,97 @@ function main() {
                     const m = await import('./views/three3d.js');
                     return m.debugState().counts.lines === 0; })()`));
 
+            // The 3D bar's 对位 button must run the SAME toggle the 2D bar runs:
+            // compute a plan from the loaded show set (and keep it fresh), not
+            // just flip the store flag.  Before the fix the click set
+            // {on:true, plan:null} and drew nothing, silently.  A real show set
+            // is loaded through the real parser, then the button is clicked and
+            // the resulting scene lines are read - the driver never calls the
+            // toggle itself.
+            const loaded = coreActions(inst).showlibLoadSet({ dir: 'ui-drive-3d',
+                files: [
+                    { name: 'show-01.show',
+                        buf: buildShow(0, 0, 1, 30000, 8, { zM: 5 }) },
+                    { name: 'show-02.show',
+                        buf: buildShow(0, -10, 2, 30000, 8, { zM: 5 }) },
+                    { name: 'show-03.show',
+                        buf: buildShow(8.2, 0, 3, 30000, 8, { zM: 5 }) },
+                ],
+                initText: JSON.stringify({ origin_required: true, units: 'm',
+                    entries: [
+                        { file: 'show-01.show', x: 0, y: 0 },
+                        { file: 'show-02.show', x: 0, y: -10 },
+                        { file: 'show-03.show', x: 8.2, y: 0 },
+                    ] }) });
+            // Without WebGL there is no 3D toolbar and no scene to draw into:
+            // the click is GUARDED so the rest of the block records FAILs for
+            // the WebGL-dependent assertions instead of aborting the round on a
+            // null dereference (same shape as the camera-preset click above).
+            await js(win, `(() => {
+                const b = document.querySelector(
+                    '.viewbar-3d [data-cam="placement"]');
+                if (b) b.click();
+                return !!b; })()`);
+            let pl = null;
+            for (let i = 0; i < 60; i++) {
+                pl = await js(win, `(async () => {
+                    const { state } = await import('./core/state.js');
+                    const m = await import('./views/three3d.js');
+                    const d = m.debugState();
+                    return { on: !!(state.showPlacementLayer
+                            && state.showPlacementLayer.on),
+                        lines: d.counts.lines }; })()`);
+                if (pl && pl.on && pl.lines > 0) break;
+                await sleep(50);
+            }
+            check('clicking 对位 computes a plan and draws 3D placement lines',
+                !!(pl && pl.on && pl.lines > 0),
+                `showlib=${loaded.ok} ${JSON.stringify(pl)}`);
+            // Without WebGL there is no 3D toolbar and no scene to draw into:
+            // the click is GUARDED so the rest of the block records FAILs for
+            // the WebGL-dependent assertions instead of aborting the round on a
+            // null dereference (same shape as the camera-preset click above).
+            await js(win, `(() => {
+                const b = document.querySelector(
+                    '.viewbar-3d [data-cam="placement"]');
+                if (b) b.click();
+                return !!b; })()`);
+            await waitFor(win, `(async () => {
+                const { state } = await import('./core/state.js');
+                return !state.showPlacementLayer; })()`, 3000,
+                '对位 turns the layer back off').catch(() => null);
+
+            // The three 3D scene tokens (--grid3d, --grid3d-major, --fade3d)
+            // must be re-skinned by the light themes, and a live renderer must
+            // re-read them: a theme switch with 3D active must not need a
+            // reload.  debugState().theme reports what the renderer actually
+            // applied, so this fails both when tokens.css has no light override
+            // and when the scene baked the dark values at mount.
+            const lightTheme = await js(win, `(async () => {
+                const tm = await import('./widgets/theme_menu.js');
+                await tm.switchTheme('light-day');
+                const m = await import('./views/three3d.js');
+                const cs = getComputedStyle(document.documentElement);
+                const want = cs.getPropertyValue('--fade3d').trim();
+                for (let i = 0; i < 40; i++) {
+                    const d = m.debugState();
+                    if (d.theme && d.theme.clear === want) break;
+                    await new Promise((r) => setTimeout(r, 50));
+                }
+                const d = m.debugState();
+                return { theme: document.documentElement.dataset.theme, want,
+                    clear: d.theme && d.theme.clear,
+                    grid: d.theme && d.theme.grid }; })()`);
+            check('the light themes re-skin the live 3D scene without a reload',
+                lightTheme.theme === 'light-day' && lightTheme.want !== '#0A0E13'
+                    && lightTheme.clear === lightTheme.want
+                    && lightTheme.grid !== '#1B2430',
+                JSON.stringify(lightTheme));
+            await js(win, `(async () => {
+                const tm = await import('./widgets/theme_menu.js');
+                await tm.switchTheme('night-cyan');
+                return true; })()`);
+
             await js(win, `document.querySelector(
                 '#filterbar [data-view="plane2d"]').click()`);
             await waitFor(win, `document.querySelector(
@@ -912,6 +1083,14 @@ function main() {
             check('the 3D readouts are hidden once 3D is left', await js(win,
                 `['three-note', 'three-scale', 'three-labels'].every((id) =>
                     document.getElementById(id).classList.contains('hidden'))`));
+            // The registry declared unmount() and nothing called it, so
+            // `mounted` stayed true after a view switch and a queued rAF could
+            // still draw into the hidden 3D canvas.  `mounted` is what gates
+            // that draw.
+            check('leaving 3D unmounts the view',
+                await js(win, `(async () => {
+                    const m = await import('./views/three3d.js');
+                    return m._debug().mounted === false; })()`));
 
             const failed = results.filter((r) => !r.pass);
             console.log(`\nui_drive: ${results.length - failed.length}/${results.length} passed`);

@@ -6,7 +6,8 @@
 import * as ipc from './core/ipc.js';
 import { state, actions, subscribe } from './core/state.js';
 import * as theme from './core/theme.js';
-import * as three3d from './views/three3d.js';
+import * as placement from './core/placement.js';
+import { registerViewBar } from './core/viewbar.js';
 import * as pointsView from './views/points.js';
 import * as plane2d from './views/plane2d.js';
 import * as vehicle from './panels/vehicle.js';
@@ -26,6 +27,71 @@ const activeCaps = () => (viewModes[state.view] || {}).caps || {};
 const ctx = canvas.getContext('2d');
 const emptyState = document.getElementById('emptystate');
 
+// three3d is imported DYNAMICALLY so a broken vendor tree degrades instead of
+// blanking the renderer.  The view's dependency chain evaluates three.module.js
+// and its addons at parse time: a static import that fails rejects the whole
+// module graph before mount()'s own catch can run, so 'no-vendor' (and the
+// direction text statusText() carries) was unreachable.  With the import inside
+// a try, the failure lands here and registers the degraded view below.
+let three3d;
+try {
+    three3d = await import('./views/three3d.js');
+} catch (e) {
+    console.error('three3d: vendor import failed', e);
+    three3d = degradedThree3d();
+}
+
+// degradedThree3d - the registry surface a failing vendor import gets.  It
+// reports the same 'no-vendor' status the real module does, writes it to
+// canvas.dataset.threeStatus (what ui_drive reads), shows the same direction
+// text in #three-note, and never draws.  The exported surface is exactly what
+// the registry consumes: status/draw/hit/mount/onEnter/onLeave/resize.
+function degradedThree3d() {
+    const text = 'three.js 资源加载失败，三维视图不可用';
+    let mounted = false;
+    const note = () => document.getElementById('three-note');
+    return {
+        status: () => 'no-vendor',
+        statusText: () => text,
+        mount() {
+            mounted = true;
+            threeCanvas.dataset.threeStatus = 'no-vendor';
+            return 'no-vendor';
+        },
+        unmount() {
+            mounted = false;
+            const n = note();
+            if (n) n.classList.add('hidden');
+        },
+        resize() {},
+        onEnter() {
+            const n = note();
+            if (!n) return;
+            n.dataset.datum = 'unavailable';
+            n.textContent = text;
+            n.classList.remove('hidden');
+        },
+        onLeave() {
+            for (const id of ['three-note', 'three-scale', 'three-labels']) {
+                const el = document.getElementById(id);
+                if (el) el.classList.add('hidden');
+            }
+        },
+        // Same contract as the real draw(): the number of markers the view
+        // WOULD show, so #emptystate does not claim the fleet is empty merely
+        // because the vendor is missing.
+        draw() {
+            const files = (state.showlib && Array.isArray(state.showlib.files))
+                ? state.showlib.files.filter((f) => f.designed).length : 0;
+            return state.vehicles.length + files;
+        },
+        hit: () => null,
+        _debug: () => ({ status: 'no-vendor', mounted }),
+        debugState: () => ({ noAlt: 0, truncated: false, datum: 'unknown',
+            theme: {}, counts: { fleet: 0, design: 0, lines: 0 } }),
+    };
+}
+
 // viewMode registry.  A view is {label, caps, draw, hit} plus optional
 // mount/unmount/onEnter/onLeave/resize.  `caps` is the ONE place that says
 // which interaction channels a view wants: app.js's canvas handlers consult
@@ -37,6 +103,8 @@ const emptyState = document.getElementById('emptystate');
 //   contextmenu - view wants the contextmenu event
 //   originDrag  - left-drag on the origin cross moves the show origin
 //   viewbar     - the 2D viewbar is shown for this view
+//   placement   - the view draws the 舞步对位 layer, so the shared placement
+//                 toggle/refresh keeps it computed while this view is active
 //   ownsPointer - the view installs its own pointer handling on its own
 //                 canvas; app.js must ignore events while it is active
 const viewModes = {
@@ -44,7 +112,8 @@ const viewModes = {
         label: '点阵',
         canvas,
         caps: { marquee: true, pan: false, wheel: false, contextmenu: false,
-                originDrag: false, viewbar: false, ownsPointer: false },
+                originDrag: false, viewbar: false, placement: false,
+                ownsPointer: false },
         draw: (live) => pointsView.draw(ctx, live),
         hit: (x, y) => pointsView.hit(x, y),
     },
@@ -52,7 +121,8 @@ const viewModes = {
         label: '二维',
         canvas,
         caps: { marquee: true, pan: true, wheel: true, contextmenu: true,
-                originDrag: true, viewbar: true, ownsPointer: false },
+                originDrag: true, viewbar: true, placement: true,
+                ownsPointer: false },
         draw: (live) => plane2d.draw(ctx, live),
         hit: (x, y) => plane2d.hit(x, y),
     },
@@ -60,7 +130,8 @@ const viewModes = {
         label: '三维',
         canvas: threeCanvas,
         caps: { marquee: false, pan: false, wheel: false, contextmenu: false,
-                originDrag: false, viewbar: false, ownsPointer: true },
+                originDrag: false, viewbar: false, placement: true,
+                ownsPointer: true },
         mount: () => three3d.mount(),
         unmount: () => three3d.unmount(),
         resize: () => three3d.resize(),
@@ -354,91 +425,10 @@ function loadShowlibToState() {
     }).catch(() => {});
 }
 
-// togglePlacementLayer - compute a placement plan from the last loaded
-// showset + current vehicle site positions, then flip the overlay.  A
-// cached plan is only reused while the dance rotation, the show origin and
-// the vehicle positions it was computed from are unchanged; a stale plan
-// would silently show the wrong match lines - and, worse, the wrong
-// deviation colour, since match/overDev membership is decided at compute
-// time from the vehicle positions.
-let _placementLayer = null;
-let _placementKey = null;
-let _placementTimer = null;
-
-// computePlacement - ask the server for a plan for the current state.
-// Resolves to {plan, key} (key captured with the REQUEST, so a fleet that
-// moved during the round trip leaves the cache stale and triggers another
-// pass) or null.  Never rejects: a transport error must not become an
-// unhandled rejection.
-function computePlacement() {
-    const key = plane2d.placementKey(state.planeOrigin, state.vehicles);
-    return ipc.showlibList()
-        .then((libRes) => {
-            const showlibs = (libRes && libRes.showlibs) || [];
-            const showset = showlibs[showlibs.length - 1];
-            if (!showset) { toast.show('请先加载舞步集'); return null; }
-            const veh = state.vehicles.filter((v) => typeof v.x === 'number')
-                .map((v) => ({ sysid: v.sysid, rx: v.x, ry: v.y }));
-            return ipc.placementCompute({ showset, vehicles: veh });
-        })
-        .then((r) => {
-            if (r && r.ok) return { plan: r.plan, key };
-            if (r && r.reason) toast.show(r.reason);
-            return null;
-        })
-        .catch(() => null);
-}
-
-function togglePlacementLayer() {
-    const cur = state.showPlacementLayer;
-    if (cur && cur.on) {
-        plane2d.togglePlacementLayer(null);
-        _placementKey = null;
-        return;
-    }
-    const key = plane2d.placementKey(state.planeOrigin, state.vehicles);
-    if (_placementLayer && _placementLayer.plan && _placementKey === key) {
-        plane2d.togglePlacementLayer(_placementLayer);
-        return;
-    }
-    computePlacement().then((out) => {
-        if (!out) return;
-        _placementLayer = { on: true, plan: out.plan };
-        _placementKey = out.key;
-        plane2d.togglePlacementLayer(_placementLayer);
-    });
-}
-
-// schedulePlacementRefresh - while the layer is OPEN it must never keep a
-// stale classification on screen: a frozen plan colours the line green from
-// match/overDev membership decided at compute time while the vehicle
-// endpoint is live, so a fleet that drifted past the threshold still shows
-// green.  Recompute whenever the key changes.  Debounced because the key
-// carries raw vehicle x/y (jitter at the snapshot rate) and every recompute
-// is a server round trip.  Chosen over hiding the overlay until it is fresh:
-// hiding would blank the layer on every jitter, making it useless exactly
-// while the operator is positioning the fleet.
-const PLACEMENT_REFRESH_MS = 200;
-function schedulePlacementRefresh() {
-    const cur = state.showPlacementLayer;
-    if (!cur || !cur.on) return;
-    if (_placementKey
-        === plane2d.placementKey(state.planeOrigin, state.vehicles)) return;
-    if (_placementTimer) clearTimeout(_placementTimer);
-    _placementTimer = setTimeout(() => {
-        _placementTimer = null;
-        const live = state.showPlacementLayer;
-        if (!live || !live.on) return;
-        computePlacement().then((out) => {
-            // failed/refused refresh: hide the stale plan rather than leave
-            // its previous deviation colours on screen
-            if (!out) { plane2d.togglePlacementLayer(null); return; }
-            _placementLayer = { on: true, plan: out.plan };
-            _placementKey = out.key;
-            actions.setShowPlacementLayer(_placementLayer);
-        });
-    }, PLACEMENT_REFRESH_MS);
-}
+// 舞步对位图层：toggle/refresh 只有一份实现，在 core/placement.js。2D 工具条
+// (buildViewBar) 和 3D 工具条 (views/three3d.js 的 对位 按钮) 都调它的 toggle()，
+// 快照处理器按 caps.placement 调 scheduleRefresh() —— 视图只声明自己画不画
+// 这一层，代码里没有「如果是某个视图」的分支。
 
 // autoAlignPlacement - smart placement: fit the show template onto the
 // current vehicle positions (optimal origin + dance rotation), then apply
@@ -487,8 +477,8 @@ async function autoAlignPlacement() {
     toast.show(`自动对齐完成：偏离 ${r.totalDev.toFixed(2)} m，` +
         `${r.matched.length} 架匹配`);
     plane2d.togglePlacementLayer(null);   // clear any old layer
-    _placementLayer = null; _placementKey = null;
-    togglePlacementLayer();
+    placement.clearCache();
+    placement.toggle();
 }
 
 function setOriginAtScreen(px, py) {
@@ -552,7 +542,7 @@ function buildViewBar() {
         if (act === 'fit') plane2d.fitView();
         else if (act === 'reset') plane2d.resetView();
         else if (act === 'align') autoAlignPlacement();
-        else if (act === 'placement') togglePlacementLayer();
+        else if (act === 'placement') placement.toggle();
     });
 
     // ---- rotation dials: 视口旋转(view.phi) + 舞步绕原点旋转(fieldOrientation) -------- //
@@ -644,15 +634,12 @@ function buildViewBar() {
 
     const stage = document.getElementById('stage');
     stage.appendChild(bar);
-    // sit below the toolbar row, above the canvas.  Use the same -sp-3
-    // (12px) gap as the right edge so the bar does not drift: the filter
-    // bar's own bottom padding sets the offset, plus one sp-3.
-    const place = () => {
-        const fb = document.getElementById('filterbar');
-        bar.style.top = `${(fb ? fb.offsetHeight : 52) + 12}px`;
-    };
-    place();
-    window.addEventListener('resize', place);
+    // Sit below the toolbar row, above the canvas, through the ONE placement
+    // rule the 3D bar also uses (core/viewbar.js): the filter bar's own height
+    // plus one --sp-3 (12px) gap, the same gap the right edge uses.  The bar
+    // stays placed on resize; the module owns that listener so a bar that is
+    // removed (the 3D one, on every view switch) is unregistered with it.
+    registerViewBar(bar);
     // the plane controls only apply to the 二维 view: hidden elsewhere.
     const sync = () => {
         bar.style.display = activeCaps().viewbar ? 'flex' : 'none';
@@ -715,8 +702,9 @@ ipc.onSnapshot((snap) => {
     // 首次播种也走这一条，所以上面不再单独调 refreshDials()。
     refreshDials();
     // 图层开着时，机位/θ/原点任一变化都必须让冻结的 plan 失效（见
-    // schedulePlacementRefresh）。
-    schedulePlacementRefresh();
+    // core/placement.scheduleRefresh）。只在当前视图声明了 caps.placement
+    // （画这一层）时维护它：读 caps 而不是写「如果视图是 X」的分支。
+    if (activeCaps().placement) placement.scheduleRefresh();
 });
 
 // ---- assembly ------------------------------------------------------ //
@@ -774,6 +762,11 @@ subscribe(() => {
     if (state.view !== lastView) {
         const prev = viewModes[lastView];
         if (prev && prev.onLeave) prev.onLeave();
+        // The registry declares unmount() for the 3D view; leaving it unwired
+        // meant `mounted` stayed true after a switch, so a frame already queued
+        // in renderSoon()'s rAF could still draw into the (now hidden) 3D
+        // canvas.  unmount() is what gates that.
+        if (prev && prev.unmount) prev.unmount();
         const next = viewModes[state.view];
         if (next && next.mount) next.mount();
         lastView = state.view;

@@ -63,10 +63,23 @@ export function resolveThemeName(display) {
     return THEMES[t] ? t : DEFAULT_THEME;
 }
 
+// onThemeChange - register a listener run whenever the active theme changes.
+// Canvas views read their colours through getVar(), so a switch that only
+// flips data-theme leaves an on-demand renderer (the 3D scene) showing the old
+// palette until something else happens to redraw it; the listener is where a
+// view says "redraw me".  Returns an unsubscribe fn.
+const themeListeners = new Set();
+
+export function onThemeChange(fn) {
+    themeListeners.add(fn);
+    return () => themeListeners.delete(fn);
+}
+
 // applyTheme - set the active theme on the document root.
 export function applyTheme(name) {
     if (typeof document === 'undefined') return;
     document.documentElement.dataset.theme = name;
+    for (const fn of themeListeners) fn(name);
 }
 
 // getVar - read a resolved CSS custom property from :root.
