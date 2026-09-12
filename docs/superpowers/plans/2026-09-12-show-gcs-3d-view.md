@@ -1378,6 +1378,12 @@ export function draw() {
     for (let i = fleet.length; i < MAX_FLEET; i++) pos.setXYZ(i, 0, PARKED_M, 0);
     pos.needsUpdate = true;
     col.needsUpdate = true;
+    // The raycaster computes geometry.boundingSphere ONCE and caches it
+    // (`if (geometry.boundingSphere === null) ...` in three.core.js).  A first
+    // raycast that runs while every slot is still parked caches a ZERO-radius
+    // sphere a million metres away, after which picking never works again -
+    // measured in Task 9's driver.  Recompute after every write.
+    fleetPoints.geometry.computeBoundingSphere();
 
     // shaped markers only for the subset that must stand out
     const shaped = { circle: [], diamond: [], square: [] };
@@ -2440,19 +2446,37 @@ git commit -m "Tools: show_gcs consume the show datum and report a missing one"
                 Math.abs(after3d - before3d) > 20,
                 `el ${before3d} -> ${after3d}`);
 
-            // picking: click where the view says sysid 1 is
-            const isModal = `!!document.querySelector('#modal-root .modal')`;
-            await js(win, `(async () => {
+            // picking.  Three preconditions, each of which the first draft of
+            // this block got wrong: the fleet must have REACHED the renderer
+            // (a projection before that is null), the camera must be framing it
+            // (onEnter ran before the data arrived), and a null projection is a
+            // FAIL to record - never a dereference that aborts the round.
+            await waitFor(win, `(async () => {
                 const m = await import('./views/three3d.js');
-                const p = m.screenPointForSysid(1);
-                const cv = document.getElementById('three');
-                const r = cv.getBoundingClientRect();
-                const base = { bubbles: true, button: 0,
-                    clientX: r.left + p.x, clientY: r.top + p.y };
-                cv.dispatchEvent(new MouseEvent('mousedown', base));
-                cv.dispatchEvent(new MouseEvent('click', base));
-                return true; })()`);
-            await waitFor(win, isModal, 4000, '3D pick opens the modal');
+                return m.debugState().counts.fleet === 3; })()`, 6000,
+                '3D fleet count');
+            await js(win, `document.querySelector(
+                '.viewbar-3d [data-cam="fit"]').click()`);
+            await sleep(250);
+            const pickPoint = await js(win, `(async () => {
+                const m = await import('./views/three3d.js');
+                return m.screenPointForSysid(1) || null; })()`);
+            check('the 3D view projects a vehicle to a screen point',
+                !!pickPoint, JSON.stringify(pickPoint));
+            const isModal = `!!document.querySelector('#modal-root .modal')`;
+            if (pickPoint) {
+                await js(win, `(() => {
+                    const cv = document.getElementById('three');
+                    const r = cv.getBoundingClientRect();
+                    const base = { bubbles: true, button: 0,
+                        clientX: r.left + ${pickPoint.x},
+                        clientY: r.top + ${pickPoint.y} };
+                    cv.dispatchEvent(new MouseEvent('mousedown', base));
+                    cv.dispatchEvent(new MouseEvent('click', base));
+                    return true; })()`);
+                await waitFor(win, isModal, 4000, '3D pick opens the modal')
+                    .catch(() => null);
+            }
             check('clicking a 3D marker opens the vehicle modal',
                 await js(win, `${textOf('#modal-root')}.includes('Unit-1')`));
             await js(win, `(async () => {
@@ -2574,9 +2598,11 @@ Expected: 三维相关断言中 `the 3D view reports a usable WebGL context` **F
 ```bash
 cd /home/goalizc/ardupilot/Tools/show_gcs
 cp -r . /tmp/gcs-neg && cd /tmp/gcs-neg
-# (a) 两个 canvas 永远藏起来 → 「the 3D canvas replaces the point canvas」变红
-sed -i "s/vm.canvas.classList.toggle('hidden', vm.canvas !== activeCanvas);/vm.canvas.classList.add('hidden');/" renderer/app.js
-# (b) 把 SHOW_ORIGIN_AMSL 的 0 当成有效基准 → 「unset datum」变红
+# (a) 只把三维画布藏起来（不要动 #points——那会让既有的点阵/marquee 断言先炸）
+sed -i 's/export function onEnter() {/export function onEnter() { canvas.classList.add(\'hidden\');/' renderer/views/three3d.js
+# (b) 「0 = 未设置」有两道独立守卫（快照的 raw !== 0 与 three_math 的 originAmslKnown），
+#     只破一道仍会得到 unknown、断言照样绿——必须两道都破才会变红
+sed -i 's/raw !== 0/true/' main_snapshot.js
 sed -i 's/amslM !== 0/true/' renderer/views/three_math.js
 # (c) 让对位图层不驱动 3D 线 → 「the placement layer drives 3D lines」变红
 sed -i 's/const plan = layer \&\& layer.on ? layer.plan : null;/const plan = null;/' renderer/views/three3d.js
