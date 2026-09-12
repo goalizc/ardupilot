@@ -2556,6 +2556,13 @@ git commit -m "Tools: show_gcs consume the show datum and report a missing one"
                     const t = document.getElementById('three-note').textContent;
                     return t.includes('平面偏差') && t.includes('高度偏差'); })()`),
                 await js(win, `document.getElementById('three-note').textContent`));
+            // The CSS2D host ships hidden and, before this fix, nothing un-hid
+            // it: the label objects were in the scene while the whole layer
+            // stayed display:none, so none of them ever appeared.  Asserted
+            // while 3D is active, where the selected vehicle's label exists.
+            check('the label layer is visible while the 3D view is active',
+                await js(win, `!document.getElementById('three-labels')
+                    .classList.contains('hidden')`));
             await js(win, `(async () => {
                 const { actions } = await import('./core/state.js');
                 actions.clearSelection(); return true; })()`);
@@ -2580,14 +2587,7 @@ git commit -m "Tools: show_gcs consume the show datum and report a missing one"
             check('the 3D readouts are hidden once 3D is left', await js(win,
                 `['three-note', 'three-scale', 'three-labels'].every((id) =>
                     document.getElementById(id).classList.contains('hidden'))`));
-            // the label layer must have been VISIBLE while 3D was active: a host
-            // left display:none keeps the CSS2D objects in the scene but shows
-            // none of them (Task 10 measured exactly that)
-            check('the label layer was visible while 3D was active',
-                await js(win, `(async () => {
-                    const m = await import('./views/three3d.js');
-                    return m._debug().scene.children.some((o) =>
-                        o.isCSS2DObject); })()`));
+
 ```
 
 - [ ] **Step 2: 跑新断言（本机必须带 swiftshader）**
