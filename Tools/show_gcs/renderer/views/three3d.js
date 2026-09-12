@@ -330,9 +330,16 @@ function buildScene() {
     scene.add(lineMesh);
 }
 
-// updateGrid - rebuild the ground grid only when its step changes.  The step
-// comes from the same ladder the 2D view uses (three_math.gridStepM, locked to
-// plane2d.gridStep by test/renderer_three.test.js).
+// updateGrid - rebuild the ground grid only when its step or its plane changes.
+// The step comes from the same ladder the 2D view uses (three_math.gridStepM,
+// locked to plane2d.gridStep by test/renderer_three.test.js).  The plane is the
+// ground the rest of the view already resolved: datumForScene(), the anchor
+// scenePoints() and draw() put the design layer on.  A GridHelper left at the
+// origin sits at z=0 - hundreds of metres below a fleet framed at its datum, so
+// in 俯视 only a patch of it is inside the frustum (and raising the camera, which
+// only steps the ladder up, brings more of it into view).  The anchor is part of
+// the cache key: a datum that becomes known/derived, or a fleet that moves, has
+// to move the grid with it.
 function updateGrid(force = false) {
     if (!scene) return;
     let step = 50;
@@ -342,8 +349,13 @@ function updateGrid(force = false) {
         const mpp = spanM / (canvas.clientHeight || 800);
         step = gridStepM(mpp);
     }
-    if (!force && scene._gridStep === step) return;
+    // No ground known (no datum and no altitude reported) leaves the only
+    // honest plane there is: the origin the fleet has not been placed on yet.
+    const ground = datumForScene();
+    const groundZ = Number.isFinite(ground) ? ground : 0;
+    if (!force && scene._gridStep === step && scene._gridZ === groundZ) return;
     scene._gridStep = step;
+    scene._gridZ = groundZ;
     if (scene._grid) {
         scene.remove(scene._grid);
         scene._grid.geometry.dispose();
@@ -353,6 +365,7 @@ function updateGrid(force = false) {
         new THREE.Color(getVar('--grid3d-major') || '#26313F'),
         new THREE.Color(getVar('--grid3d') || '#1B2430'));
     grid.rotation.x = Math.PI / 2;   // GridHelper is XZ; our ground is XY
+    grid.position.z = groundZ;
     grid.material.transparent = true;
     grid.material.opacity = 0.8;
     grid.renderOrder = -1;

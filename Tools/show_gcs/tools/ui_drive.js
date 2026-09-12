@@ -842,6 +842,80 @@ function main() {
                 if (b) b.click();
                 return !!b; })()`);
             await sleep(250);
+
+            // 地面栅格必须画在场景真正的地面平面上，而不是世界原点 z=0（相机
+            // 现在已经框住机队，测的是用户报的那个视角）。 本 fixture 的地面是
+            // 600 m：SHOW_ORIGIN_AMSL=600000（known），也正是机队高度
+            // 605/600/612 的中位数。 栅格躺在 z=0 时，对着 605 m 机队平面的
+            // 相机与栅格平面差了 640 多米，200 m 宽的栅格只剩中间一小块——
+            // 同一条缺陷的第二面：抬高相机又能看到更多栅格，因为步进只随
+            // "到机队的距离"变化。
+            //
+            // 量栅格要显式取 scene._grid：scene.children.find(o =>
+            // o.isLineSegments) 会先命中 GridHelper，而 GridHelper 的 drawRange
+            // 是 Infinity（本文件里已有的对位连线断言就为此加了排除）。 栅格
+            // 自身的宽度取几何体包围盒：vendored three 的 GridHelper 没有
+            // geometry.parameters（实测为 undefined），包围盒是本版本唯一可靠
+            // 的尺寸来源。
+            const gridProbe = await js(win, `(async () => {
+                const THREE = await import('./vendor/three/three.module.js');
+                const m = await import('./views/three3d.js');
+                // 俯视：用户报的那个视角
+                const b = document.querySelector(
+                    '.viewbar-3d [data-cam="top"]');
+                if (b) b.click();
+                await new Promise((r) => setTimeout(r, 250));
+                const d = m._debug();
+                // 没有 WebGL 就没有场景：记 FAIL，别 dereference 中断整轮
+                if (!d.scene) return { ok: false, why: 'no scene (no WebGL)' };
+                const g = d.scene._grid;
+                if (!g) return { ok: false, why: 'no grid layer' };
+                g.geometry.computeBoundingBox();
+                const bb = g.geometry.boundingBox;
+                const span = bb.max.x - bb.min.x;
+                const cam = d.camera;
+                // 视线与栅格平面的交点处，屏幕纵向覆盖的地面宽度——与
+                // three_math.pickRadiusWorld 同一套透视数学（2*tan(fov/2)*距离，
+                // 距离取相机到"栅格自己所在平面"的距离）。
+                const dir = new THREE.Vector3()
+                    .subVectors(d.controls.target, cam.position).normalize();
+                const t = (g.position.z - cam.position.z) / dir.z;
+                return { ok: true, z: g.position.z, span,
+                    footprint: 2 * Math.tan(cam.fov * Math.PI / 360)
+                        * Math.abs(t),
+                    elDeg: m.debugState().elDeg };
+            })()`);
+            check('the ground grid sits on the ground plane, not at z=0',
+                !!(gridProbe && gridProbe.ok)
+                    && Math.abs(gridProbe.z - 600) < 1 && gridProbe.z !== 0,
+                JSON.stringify(gridProbe));
+            check('the ground grid covers the ground the camera can see',
+                !!(gridProbe && gridProbe.ok)
+                    && gridProbe.span >= gridProbe.footprint,
+                JSON.stringify(gridProbe));
+            // 平面也是缓存键的一部分：换基准而相机不动（步进不变）时栅格必须
+            // 跟着走。 只按 step 缓存的实现在这里原地不动，这条就会红。
+            for (const s of [1, 2, 3]) {
+                M3.onParamValue(s, 'SHOW_ORIGIN_AMSL', 300000, now3);
+            }
+            await sleep(500);
+            const gridMoved = await js(win, `(async () => {
+                const m = await import('./views/three3d.js');
+                const d = m._debug();
+                if (!d.scene || !d.scene._grid) {
+                    return { ok: false, why: 'no scene (no WebGL)' };
+                }
+                return { ok: true, z: d.scene._grid.position.z,
+                    datum: m.debugState().datum }; })()`);
+            check('the ground grid follows a datum change with the camera still',
+                !!(gridMoved && gridMoved.ok)
+                    && Math.abs(gridMoved.z - 300) < 1,
+                JSON.stringify(gridMoved));
+            for (const s of [1, 2, 3]) {
+                M3.onParamValue(s, 'SHOW_ORIGIN_AMSL', 600000, now3);
+            }
+            await sleep(300);
+
             const pickPoint = await js(win, `(async () => {
                 const m = await import('./views/three3d.js');
                 return m.screenPointForSysid(1) || null; })()`);
