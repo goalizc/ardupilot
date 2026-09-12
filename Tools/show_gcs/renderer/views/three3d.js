@@ -150,7 +150,10 @@ function updateScale() {
     const dist = camera.position.distanceTo(controls.target);
     const spanM = 2 * Math.tan(FOV * Math.PI / 360) * dist;
     const mpp = spanM / (canvas.clientHeight || 800);
-    const step = gridStepM(mpp);
+    // Print the step the GRID was actually built with (scene._gridStep), not a
+    // freshly derived one: after a wheel zoom the two could disagree, which is
+    // the same readout-vs-screen contradiction this readout exists to avoid.
+    const step = scene._gridStep || gridStepM(mpp);
     el.textContent = `1 像素 ≈ ${mpp.toFixed(2)} m · 网格 ≈ `
         + `${altScaleText(step)}`;
 }
@@ -448,6 +451,9 @@ export function draw() {
     designMesh.count = dn;
     designMesh.instanceMatrix.needsUpdate = true;
 
+    // keep the drawn grid (and therefore the scale readout) in step with the
+    // camera: wheel zoom changes the distance without a resize or a preset
+    updateGrid();
     const segs = updateLines(fleet, amsl);
     updateLabels(fleet);
     lastCounts = { fleet: fleet.length, design: dn, lines: segs };
@@ -523,6 +529,12 @@ function designZFor(file) {
 function updateHud() {
     const el = document.getElementById('three-note');
     if (!el) return;
+    // Same view guard updateScale() has.  draw() can still run once after the
+    // operator has switched away - renderSoon() queues a rAF from an orbit,
+    // hover or preset, and a rAF callback is not ordered against the viewbar
+    // click that follows - and without this the note would reappear over the
+    // 2D view that onLeave() had just cleared.
+    if (state.view !== 'three3d') return;
     const d = datumState();
     const amsl = fleetOriginAmsl();
     el.dataset.datum = d;
