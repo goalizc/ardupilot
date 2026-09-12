@@ -881,6 +881,13 @@ function main() {
                     const t = document.getElementById('three-note').textContent;
                     return t.includes('平面偏差') && t.includes('高度偏差'); })()`),
                 await js(win, `document.getElementById('three-note').textContent`));
+            // The CSS2D host ships hidden and, before this fix, nothing un-hid
+            // it: the label objects were in the scene while the whole layer
+            // stayed display:none, so none of them ever appeared.  Asserted
+            // while 3D is active, where the selected vehicle's label exists.
+            check('the label layer is visible while the 3D view is active',
+                await js(win, `!document.getElementById('three-labels')
+                    .classList.contains('hidden')`));
             await js(win, `(async () => {
                 const { actions } = await import('./core/state.js');
                 actions.clearSelection(); return true; })()`);
@@ -903,7 +910,7 @@ function main() {
             // onLeave() hides them; a stale one lands exactly on the 2D view's
             // own scale-readout corner (the project's one-readout rule)
             check('the 3D readouts are hidden once 3D is left', await js(win,
-                `['three-note', 'three-scale'].every((id) =>
+                `['three-note', 'three-scale', 'three-labels'].every((id) =>
                     document.getElementById(id).classList.contains('hidden'))`));
 
             const failed = results.filter((r) => !r.pass);

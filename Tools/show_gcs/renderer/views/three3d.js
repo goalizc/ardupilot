@@ -160,6 +160,12 @@ function updateScale() {
 
 export function onEnter() {
     if (mount() !== 'ok') { showStatusNote(); return; }
+    // The CSS2D host ships with class="hidden" and NOTHING else un-hides it
+    // (mount() only hands it to CSS2DRenderer).  Without this line the label
+    // objects exist in the scene while their whole layer stays display:none, so
+    // the spec's labelled subset is invisible - found by Task 10's screenshot
+    // probe and fixed here.
+    labelHost.classList.remove('hidden');
     ensureBar();
     resize();
     fitView();
@@ -182,7 +188,7 @@ function showStatusNote() {
 // "one scale readout" rule (app.js) and spec 3.6.
 export function onLeave() {
     removeBar();
-    for (const id of ['three-note', 'three-scale']) {
+    for (const id of ['three-note', 'three-scale', 'three-labels']) {
         const el = document.getElementById(id);
         if (el) el.classList.add('hidden');
     }
