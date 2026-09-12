@@ -2362,6 +2362,8 @@ git commit -m "Tools: show_gcs consume the show datum and report a missing one"
 **Files:**
 - Modify: `Tools/show_gcs/tools/ui_drive.js`
 - Modify: `Tools/show_gcs/README.md`
+- Modify: `Tools/show_gcs/renderer/views/three3d.js`——**仅当包围球失效修复尚未在代码里**（实现时用
+  `git log -S computeBoundingSphere -- renderer/views/three3d.js` 确认；计划文本里有这行不等于代码里有了）
 
 **Interfaces:**
 - Consumes: `three3d.screenPointForSysid()`、`three3d.debugState()`、`#three` 的 `dataset.threeStatus`、`#filterbar [data-view="three3d"]`
@@ -2455,8 +2457,12 @@ git commit -m "Tools: show_gcs consume the show datum and report a missing one"
                 const m = await import('./views/three3d.js');
                 return m.debugState().counts.fleet === 3; })()`, 6000,
                 '3D fleet count');
-            await js(win, `document.querySelector(
-                '.viewbar-3d [data-cam="fit"]').click()`);
+            // guard the click: an unguarded querySelector().click() would throw
+            // and abort the whole round if the bar were ever absent
+            await js(win, `(() => {
+                const b = document.querySelector('.viewbar-3d [data-cam="fit"]');
+                if (b) b.click();
+                return !!b; })()`);
             await sleep(250);
             const pickPoint = await js(win, `(async () => {
                 const m = await import('./views/three3d.js');
@@ -2578,7 +2584,7 @@ cd Tools/show_gcs && WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.
   --no-sandbox --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland \
   --enable-unsafe-swiftshader 2>&1 | tail -12
 ```
-Expected: 全部 PASS，末行 `ui_drive: 73/73 passed`（56 + 17 条新增）
+Expected: 全部 PASS，末行 `ui_drive: 74/74 passed`（56 + 18 条新增）
 
 - [ ] **Step 3: 无 WebGL 降级路径（同一文件，不带 swiftshader）**
 
@@ -2600,10 +2606,13 @@ cd /home/goalizc/ardupilot/Tools/show_gcs
 cp -r . /tmp/gcs-neg && cd /tmp/gcs-neg
 # (a) 只把三维画布藏起来（不要动 #points——那会让既有的点阵/marquee 断言先炸）
 sed -i 's/export function onEnter() {/export function onEnter() { canvas.classList.add(\'hidden\');/' renderer/views/three3d.js
-# (b) 「0 = 未设置」有两道独立守卫（快照的 raw !== 0 与 three_math 的 originAmslKnown），
-#     只破一道仍会得到 unknown、断言照样绿——必须两道都破才会变红
+# (b) 「0 = 未设置」有**三道**独立守卫：快照 main_snapshot.js 的 `raw !== 0`、
+#     three_math.js 的 `originAmslKnown`、以及 app.js 写 store 时的真值判断
+#     （`snap.originAmsl ? {...} : null`）。只破一道或两道仍会得到 unknown/null、
+#     断言照样绿——三道都破才会变红。
 sed -i 's/raw !== 0/true/' main_snapshot.js
 sed -i 's/amslM !== 0/true/' renderer/views/three_math.js
+sed -i 's/actions.setShowDatum(snap.originAmsl/actions.setShowDatum({ amsl: 0, consistent: true } \&\& snap.originAmsl/' renderer/app.js
 # (c) 让对位图层不驱动 3D 线 → 「the placement layer drives 3D lines」变红
 sed -i 's/const plan = layer \&\& layer.on ? layer.plan : null;/const plan = null;/' renderer/views/three3d.js
 WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
