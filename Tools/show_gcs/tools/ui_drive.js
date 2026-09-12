@@ -1408,9 +1408,13 @@ function main() {
                 const p = await import('./components/popover.js');
                 p.closePop(); return true; })()`);
             const menuItems = () => js(win, `[...document.querySelectorAll(
-                '.pop button[data-datum-act]')].map((b) => ({
-                    act: b.dataset.datumAct, text: b.textContent,
-                    disabled: !!b.disabled }))`);
+                '.pop button[data-datum-act]')].map((b) => {
+                    const cs = getComputedStyle(b);
+                    return {
+                        act: b.dataset.datumAct, text: b.textContent,
+                        disabled: !!b.disabled,
+                        opacity: cs.opacity, cursor: cs.cursor };
+                })`);
             // rightClick2d - 按视图自己的投影点，在二维画布上派发一次真正的
             // 右键（mousedown + contextmenu，与真实右键同序）：视图的 12 px
             // 命中半径一定满足，不用猜坐标。
@@ -1449,6 +1453,21 @@ function main() {
                 !!rc4.ok && !!setItem4 && setItem4.disabled === true
                     && setItem4.text.includes('未报相对高度'),
                 JSON.stringify({ rc4, items4 }));
+            // ①′ Item B —— 置灰必须是**看得见的**置灰（spec §3.2）。只设
+            // disabled 属性而样式不上，操作员看到的禁用行会与可用行一样，
+            // 鼠标划过时甚至更亮。同一张菜单里的可用项（二维视图总带
+            // 「在此设置原点」）就是现成的对照：按计算样式比具体属性值，
+            // 只看 CSS 与布局，不碰任何三维场景。
+            const originItem4 = items4.find((i) => i.act === 'origin');
+            check('the disabled datum action is visibly greyed out',
+                !!setItem4 && setItem4.disabled === true
+                    && !!originItem4 && originItem4.disabled === false
+                    && setItem4.opacity === '0.5'
+                    && setItem4.cursor === 'not-allowed'
+                    && originItem4.opacity === '1'
+                    && originItem4.cursor === 'pointer'
+                    && setItem4.opacity !== originItem4.opacity,
+                JSON.stringify({ disabled: setItem4, enabled: originItem4 }));
             await closePop();
 
             // ② 右键真机：给出该机三个数 + 定位类型；此时还没有基准面，

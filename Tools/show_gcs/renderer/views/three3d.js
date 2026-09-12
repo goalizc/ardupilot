@@ -22,7 +22,7 @@ import { toggle as togglePlacementLayer } from '../core/placement.js';
 import { registerViewBar } from '../core/viewbar.js';
 import { alertColor } from './points.js';
 import * as vehicle from '../panels/vehicle.js';
-import { gridStepM, designToScene, originAmslKnown, horizontalDeviationM,
+import { gridStepM, designToScene, horizontalDeviationM,
     verticalDeviationM, altScaleText, cameraPresets, sphericalToPosition,
     fitBounds, ndcToScreen, pickRadiusWorld, vehicleAltM,
     impliedSiteAmsl, resolveDatum, manualAmslOf } from './three_math.js';

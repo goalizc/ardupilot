@@ -312,6 +312,12 @@ tbody tr:last-child td { border-bottom: 0; }
     background: transparent; color: var(--text-dim);
     font-size: var(--fs-note); text-align: left; cursor: pointer; }
 .pop .item:hover { background: var(--bg-panel); color: var(--text); }
+/* 禁用项要**看得见**地禁用：spec §3.2 要求缺 relAlt 时置灰并说明原因。
+   只设 disabled 属性不够——这里配色的自定义程度让浏览器对 button 的默认
+   置灰不生效，禁用行会和可用行长得一样；:hover 也要压掉，否则鼠标划过
+   禁用行时它比可用行还亮。只用不透明度与光标，颜色仍全部来自 token。 */
+.pop .item:disabled { opacity: 0.5; cursor: not-allowed; }
+.pop .item:disabled:hover { background: transparent; color: var(--text-dim); }
 .pop .item.active { color: var(--text);
     box-shadow: inset 0 0 0 1px var(--accent); }
 .pop .item .swatch { width: 12px; height: 12px; border-radius: 50%;

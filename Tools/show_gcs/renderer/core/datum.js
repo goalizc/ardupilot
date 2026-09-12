@@ -18,6 +18,10 @@ import { datumFromVehicle, manualAmslOf } from '../views/three_math.js';
 const FIX_LABEL = { 0: '无定位', 1: '无定位', 2: '2D 定位', 3: '3D 定位',
     4: 'DGPS', 5: 'RTK 浮动', 6: 'RTK 固定' };
 export function fixLabel(fix) {
+    // 没报 gpsFix 的机：`Number(undefined)` 是 NaN，落到下面那句会渲染成
+    // 面向操作员的「定位类型 undefined」。宁可说「未知」，不要让操作员对着
+    // 一个内部值做「这架机可不可信」的判断。
+    if (fix === undefined || fix === null) return '定位未知';
     return FIX_LABEL[Number(fix)] || `定位类型 ${fix}`;
 }
 
@@ -111,9 +115,15 @@ export function openMenu({ anchor, x, y, sysid = null, onSetOrigin = null }) {
         const act = b.dataset.datumAct;
         b.addEventListener('click', () => {
             close();
-            if (act === 'set') setFromVehicle(v);
-            else if (act === 'clear') clear();
-            else if (act === 'origin') onSetOrigin();
+            // 落盘失败有两种：服务端回 ok:false（函数内部已提示），以及
+            // 传输层抛错。后者若没人接就是 renderer 里的 unhandled
+            // rejection、而且操作员看不到任何提示——与 origin.js 的
+            // warnOrientationWriteFailed 同一个理由，这里用 catch 兜住。
+            if (act === 'set') {
+                setFromVehicle(v).catch(() => toast.show('基准面保存失败'));
+            } else if (act === 'clear') {
+                clear().catch(() => toast.show('基准面清除失败'));
+            } else if (act === 'origin') onSetOrigin();
         });
     }
     return pl;
