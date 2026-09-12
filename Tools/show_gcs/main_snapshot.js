@@ -55,6 +55,7 @@ function snapshot(fleet, origin) {
             }
         }
         if (typeof t.altM === 'number') item.alt = t.altM;
+        if (typeof t.relAltM === 'number') item.relAlt = t.relAltM;
         vehicles.push(item);
     }
     // Show datum: the firmware's SHOW_ORIGIN_AMSL (millimetres, 0 = unset).

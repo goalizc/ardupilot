@@ -103,6 +103,27 @@ export function fitBounds(points) {
     return { center, radiusM: radius * 1.25 };
 }
 
+// impliedSiteAmsl - the ground height under the fleet, derived from what the
+// aircraft themselves report: each one's AMSL altitude minus its height above
+// its own home gives the elevation of the ground it launched from, and the
+// median of those is the site's implied AMSL.  Used only when the firmware's
+// SHOW_ORIGIN_AMSL is unset, and only for display - nothing is written to the
+// aircraft, so a wrong derivation can never become a trusted flight datum.
+// The median (not the mean) keeps one odd aircraft from dragging the site.
+// Fewer than two usable samples returns null: better to draw no height at all
+// than to invent a datum from a single aircraft.
+export function impliedSiteAmsl(samples) {
+    const vals = (samples || [])
+        .filter((s) => s && Number.isFinite(s.alt) && Number.isFinite(s.relAlt))
+        .map((s) => s.alt - s.relAlt);
+    if (vals.length < 2) return null;
+    vals.sort((a, b) => a - b);
+    const mid = vals.length >> 1;
+    const amsl = vals.length % 2 ? vals[mid]
+        : (vals[mid - 1] + vals[mid]) / 2;
+    return { amsl, count: vals.length };
+}
+
 // gridStepM - the 2D ladder (plane2d.gridStep), expressed in metres per
 // screen pixel.  test/renderer_three.test.js locks the two together.
 const LADDER = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000];

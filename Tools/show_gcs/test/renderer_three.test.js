@@ -114,3 +114,27 @@ test('pickRadiusWorld grows with distance and shrinks with viewport height',
         assert.ok(tall < near);
         assert.ok(near > 0);
     });
+
+test('impliedSiteAmsl is the median of alt - relAlt', async () => {
+    const { impliedSiteAmsl } = await load();
+    // three drones on ground at 600/601/602 m AMSL reporting 0 above home
+    assert.deepStrictEqual(
+        impliedSiteAmsl([{ alt: 600, relAlt: 0 }, { alt: 601, relAlt: 1 },
+            { alt: 602, relAlt: 2 }]), { amsl: 600, count: 3 });
+    // a drone already airborne contributes its own (alt - relAlt) too
+    assert.deepStrictEqual(
+        impliedSiteAmsl([{ alt: 600, relAlt: 0 }, { alt: 612, relAlt: 12 }]),
+        { amsl: 600, count: 2 });
+});
+
+test('impliedSiteAmsl drops unusable samples and refuses to guess', async () => {
+    const { impliedSiteAmsl } = await load();
+    assert.strictEqual(impliedSiteAmsl([]), null);
+    assert.strictEqual(impliedSiteAmsl([{ alt: 600, relAlt: 0 }]), null);
+    assert.strictEqual(impliedSiteAmsl([{ alt: 600 }, { relAlt: 0 }]), null);
+    assert.strictEqual(impliedSiteAmsl(null), null);
+    // non-finite values are excluded, not coerced
+    const r = impliedSiteAmsl([{ alt: NaN, relAlt: 0 }, { alt: 600, relAlt: 0 },
+        { alt: 620, relAlt: 0 }]);
+    assert.deepStrictEqual(r, { amsl: 610, count: 2 });
+});

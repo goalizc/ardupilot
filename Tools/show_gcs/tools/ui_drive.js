@@ -1026,6 +1026,60 @@ function main() {
                 !!(pl && pl.on && pl.lines > 0),
                 `showlib=${loaded.ok} ${JSON.stringify(pl)}`);
 
+            // 基准未设置但机队给出了可推算的地面高度：必须用推算值画，而不是
+            // 让两端落在不同基准里（飞控默认 SHOW_ORIGIN_AMSL=0，曾经差 597 m）。
+            //
+            // 三点顺序/位置约束（都是实测出来的，不是推的）：
+            // ① 既有那条 `an unset datum is reported...`（期望 unknown）跑在**注入
+            //    relAlt 之前**——那时机队没有可推算样本，所以它仍然成立；本段才注入
+            //    relAlt 让 derived 生效。
+            // ② 样本必须走**真实数据通路**（管理器遥测 → 快照 → state.vehicles）：
+            //    快照定时器每 200 ms 用快照对象整体替换 state.vehicles，直接往
+            //    state.vehicles 上写 relAlt 的样本一个快照周期后就没了（照抄
+            //    计划里的写法实测 FAIL：`debugState().datum` 仍为 unknown）。
+            // ③ 几何断言量的是对位连线，所以放在对位层已经有真实 plan 的这一段
+            //    之后：此前 plan 为 null、drawRange.count 为 0，循环 0 次会让
+            //    "两端同框" 恒真（一条永远为绿的断言什么也证明不了）。
+            for (const s of [1, 2, 3]) {
+                M3.onParamValue(s, 'SHOW_ORIGIN_AMSL', 0, now3);
+                M3.onTelemetry(s, { relAltM: 0 }, now3);
+            }
+            await sleep(400);
+            check('an unset datum falls back to the fleet-derived one',
+                await js(win, `(async () => {
+                    const m = await import('./views/three3d.js');
+                    return m.debugState().datum === 'derived'; })()`));
+            const derivedFrame = await js(win, `(async () => {
+                const m = await import('./views/three3d.js');
+                const d = m._debug();
+                // 没有 WebGL 就没有场景：记 FAIL，别 dereference 中断整轮
+                if (!d.scene) return { ok: false, why: 'no scene (no WebGL)' };
+                // 排除 GridHelper（它也是 LineSegments，且 drawRange 为 Infinity）
+                const lines = d.scene.children.find((o) =>
+                    o.isLineSegments && o !== d.scene._grid);
+                if (!lines) return { ok: false, why: 'no line layer' };
+                const span = lines.geometry.drawRange.count;
+                // 没有线段可量 = 没有可比较的高度关系：记 FAIL，不让 0 次循环
+                // 恒真（GridHelper 的 Infinity 也必须在这里被挡住）
+                if (!Number.isFinite(span) || span < 2) {
+                    return { ok: false, why: 'no line segment to measure',
+                        span: String(span) };
+                }
+                const pos = lines.geometry.getAttribute('position');
+                let worst = 0;
+                for (let i = 0; i < span / 2; i++) {
+                    worst = Math.max(worst,
+                        Math.abs(pos.getZ(i * 2) - pos.getZ(i * 2 + 1)));
+                }
+                return { ok: worst < 50, worst, segs: span / 2 }; })()`);
+            check('the derived datum keeps the two ends in one frame',
+                !!(derivedFrame && derivedFrame.ok),
+                JSON.stringify(derivedFrame));
+            for (const s of [1, 2, 3]) {
+                M3.onParamValue(s, 'SHOW_ORIGIN_AMSL', 600000, now3);
+            }
+            await sleep(300);
+
             // 连线颜色必须是主题 token，而不是散落的字面量。 三档（ok / warn /
             // danger）与二维层 colFor() 同一判据。 比较在渲染器的色彩空间里
             // 做：three 把 CSS 颜色换算成线性值再写进 color attribute

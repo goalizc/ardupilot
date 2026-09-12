@@ -49,6 +49,7 @@ const TELEMETRY_ALIAS = {
     roll: 'roll', pitch: 'pitch', yaw: 'yaw',
     batt: 'battVolt', volt: 'battVolt', battpct: 'battPct',
     rssi: 'rssi', gpsfix: 'gpsFix', rtkfix: 'rtkFix', alt: 'altM',
+    relalt: 'relAltM',
 };
 
 // numericField - compare a telemetry field against a value; vehicles

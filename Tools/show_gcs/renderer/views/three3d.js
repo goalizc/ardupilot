@@ -23,7 +23,8 @@ import { alertColor } from './points.js';
 import * as vehicle from '../panels/vehicle.js';
 import { gridStepM, designToScene, originAmslKnown, horizontalDeviationM,
     verticalDeviationM, altScaleText, cameraPresets, sphericalToPosition,
-    fitBounds, ndcToScreen, pickRadiusWorld, vehicleAltM } from './three_math.js';
+    fitBounds, ndcToScreen, pickRadiusWorld, vehicleAltM,
+    impliedSiteAmsl } from './three_math.js';
 
 const canvas = document.getElementById('three');
 const labelHost = document.getElementById('three-labels');
@@ -378,25 +379,69 @@ function designPoints() {
     return lib.files.map((f) => f.designed).filter(Boolean);
 }
 
-// fleetOriginAmsl - the fleet-wide datum, from the snapshot (Task 8 wires
-// state.showDatum; until then it is null and every height stays relative).
-// A datum the vehicles disagree on is treated as ABSENT: a fleet split across
-// two origins has no meaningful vertical reference, and reporting a deviation
-// against one of them would be a fabricated number.
+// derivedSiteAmsl - the fallback datum when the firmware has none set: the
+// elevation the fleet's own altitude reports imply (see impliedSiteAmsl).
+// Display only - this value is never written back to an aircraft.
+function derivedSiteAmsl() {
+    const out = impliedSiteAmsl(state.vehicles.map((v) => ({
+        alt: typeof v.alt === 'number' ? v.alt : NaN,
+        relAlt: typeof v.relAlt === 'number' ? v.relAlt : NaN,
+    })));
+    return out ? out.amsl : null;
+}
+
+// fleetOriginAmsl - the fleet-wide datum.  The firmware's SHOW_ORIGIN_AMSL
+// wins while it is set and the fleet agrees on it; with no datum at all the
+// fleet is asked what ground it is standing on (derivedSiteAmsl).  A datum the
+// vehicles disagree on is deliberately NOT replaced by the derivation: an
+// operator has a parameter to fix there, and covering it with a computed value
+// would hide that from them (see datumState).
 function fleetOriginAmsl() {
     const d = state.showDatum;
-    if (!d || !originAmslKnown(d.amsl) || d.consistent === false) return null;
-    return d.amsl;
+    if (d && originAmslKnown(d.amsl) && d.consistent !== false) return d.amsl;
+    return derivedSiteAmsl();
 }
 
 function datumState() {
     const d = state.showDatum;
-    if (!d || !originAmslKnown(d.amsl)) return 'unknown';
-    return d.consistent === false ? 'inconsistent' : 'known';
+    if (d && originAmslKnown(d.amsl)) {
+        return d.consistent === false ? 'inconsistent' : 'known';
+    }
+    return derivedSiteAmsl() === null ? 'unknown' : 'derived';
+}
+
+// heightsComparable - true only while the height difference between an aircraft
+// and its design point means something: a firmware datum, or one the fleet
+// itself implies.  `unknown` and `inconsistent` must not draw it (see
+// datumForScene and updateLines).
+function heightsComparable() {
+    const d = datumState();
+    return d === 'known' || d === 'derived';
+}
+
+// fleetMedianAlt - the middle of the altitudes the fleet actually reported.
+// The degraded datum states anchor the design layer here rather than on a
+// datum: the markers land among the aircraft, the choreography's own height
+// layers keep their shape, and nothing claims an absolute height.
+function fleetMedianAlt() {
+    const alts = drawableVehicles().map((v) => zOf(v)).sort((a, b) => a - b);
+    if (!alts.length) return null;
+    const mid = alts.length >> 1;
+    return alts.length % 2 ? alts[mid] : (alts[mid - 1] + alts[mid]) / 2;
+}
+
+// datumForScene - the z the design layer is anchored to.  With a usable datum
+// that is the datum itself (the two ends then share ONE real reference, which
+// is the whole point of this resolution); in the degraded states it is the
+// fleet's own median altitude, so the 3D picture can never show the two ends
+// hundreds of metres apart on two different references.
+function datumForScene() {
+    if (heightsComparable()) return fleetOriginAmsl();
+    return fleetMedianAlt();
 }
 
 function scenePoints() {
-    const amsl = fleetOriginAmsl();
+    const amsl = datumForScene();
     const pts = drawableVehicles().map((v) => ({ x: v.x, y: v.y, z: zOf(v) }));
     for (const d of designPoints()) pts.push(designToScene(d, amsl));
     return pts;
@@ -435,7 +480,9 @@ export function draw() {
     // exposes the truncation instead.
     const truncated = all.length > MAX_FLEET;
     const fleet = truncated ? all.slice(0, MAX_FLEET) : all;
-    const amsl = fleetOriginAmsl();
+    // The design layer's anchor: the real datum in known/derived, the fleet's
+    // own median altitude in unknown/inconsistent (datumForScene).
+    const amsl = datumForScene();
     // A theme switch must reach the BAKED pieces too: GridHelper writes its two
     // colours into vertex colours and the design material bakes its colour, so
     // both are rebuilt/recoloured when the tokens change.  The clear colour is
@@ -547,12 +594,18 @@ export function draw() {
 // by the horizontal deviation - the same criterion the 2D layer colours by -
 // while the two deviations are reported as separate numbers by updateHud()
 // (Task 8); they are deliberately never summed into one figure.
+//
+// The line is a HEIGHT claim as much as a positional one, so it is drawn only
+// while the heights are comparable (heightsComparable): in the degraded datum
+// states the design markers sit at the fleet's median altitude and no line is
+// drawn at all, leaving the horizontal alignment to the markers themselves
+// rather than asserting a vertical relationship the data does not support.
 export function updateLines(fleet, amsl) {
     const geo = lineMesh.geometry;
     const pos = geo.getAttribute('position');
     const col = geo.getAttribute('color');
     const layer = state.showPlacementLayer;
-    const plan = layer && layer.on ? layer.plan : null;
+    const plan = layer && layer.on && heightsComparable() ? layer.plan : null;
     let n = 0;
     const maxSeg = pos.count / 2;
     if (plan) {
@@ -638,7 +691,19 @@ function updateHud() {
             sel.alt);
         text = `平面偏差 ${dh.toFixed(2)} m · 高度偏差 `
             + (dv === null ? '未知' : `${dv >= 0 ? '+' : ''}${dv.toFixed(2)} m`);
-    } else if (d !== 'known' && designPoints().length > 0) {
+    } else if (d === 'derived' && sel && entry) {
+        // Same two numbers: derived means the two ends really do share one
+        // reference, so the difference is a measurement, not a guess.  The
+        // provenance is stated because the operator has to know the datum was
+        // computed here and not configured on the aircraft.
+        const dh = horizontalDeviationM(sel,
+            { x: entry.siteEast, y: entry.siteNorth });
+        const dv = verticalDeviationM({ z: designZFor(entry.file) },
+            fleetOriginAmsl(), sel.alt);
+        text = `平面偏差 ${dh.toFixed(2)} m · 高度偏差 `
+            + (dv === null ? '未知' : `${dv >= 0 ? '+' : ''}${dv.toFixed(2)} m`)
+            + '（基准由机队推算）';
+    } else if (d !== 'known' && d !== 'derived' && designPoints().length > 0) {
         text = d === 'inconsistent'
             ? '高度基准各机不一致，未比较高度'
             : '未取到高度基准（SHOW_ORIGIN_AMSL），未比较高度';

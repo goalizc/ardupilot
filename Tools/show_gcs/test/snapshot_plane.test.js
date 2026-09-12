@@ -96,6 +96,17 @@ test('originAmsl treats the firmware default 0 as no datum', () => {
     assert.strictEqual(snap.originAmslConsistent, false);
 });
 
+test('the snapshot carries the relative altitude too', () => {
+    const M = new FleetManager();
+    M.addVehicle(1, 'U1');
+    M.onHeartbeat(1, false, 0, Date.now());
+    M.onTelemetry(1, { lat: -35.353, lon: 149.175, altM: 610.5, relAltM: 10.5 },
+        Date.now());
+    const snap = snapshot(M, { lat: -35.353261, lng: 149.175230, orientation: 0 });
+    assert.strictEqual(snap.vehicles[0].alt, 610.5);
+    assert.strictEqual(snap.vehicles[0].relAlt, 10.5);
+});
+
 test('originAmslConsistent is false when the fleet disagrees', () => {
     const M = new FleetManager();
     for (const s of [1, 2]) {
