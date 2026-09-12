@@ -3,12 +3,14 @@
 // testing the show-gcs dance functions (load / display / placement).
 //
 //   node tools/make_showset.js [--out DIR] [--n COUNT] [--layout l|v|grid]
+//                              [--alt-m METRES]
 //
 // Each show file is a minimal but valid firmware SHOW file (magic + 28B
 // header + position keyframes).  show-init.json records each file's design
 // position in the design frame (x=东, y=北, metres) — the authoritative
 // source for the designed location (parseShow's first frame is the
-// fallback).
+// fallback).  --alt-m sets one uniform design height for every drone
+// (up positive); the height lives only in the files, not in the init.
 const fs = require('fs');
 const path = require('path');
 
@@ -83,13 +85,17 @@ function main() {
     const n = Number(opt('n') || 3);
     const kind = opt('layout') || 'l';
     const durationMs = 30000;
+    let altM = 0;                                   // design height, up positive
+    if (args.includes('--alt-m')) {
+        altM = Number(args[args.indexOf('--alt-m') + 1]);
+    }
     fs.mkdirSync(out, { recursive: true });
     const pts = layout(n, kind);
     const entries = [];
     for (let i = 0; i < n; i++) {
         const name = `show-${String(i + 1).padStart(2, '0')}.show`;
         const p = pts[i];
-        const buf = buildShow(p.x, p.y, i + 1, durationMs, 8);
+        const buf = buildShow(p.x, p.y, i + 1, durationMs, 8, { zM: altM });
         fs.writeFileSync(path.join(out, name), buf);
         entries.push({ file: name, x: p.x, y: p.y });
     }

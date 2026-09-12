@@ -1,7 +1,7 @@
 // showlib - parse firmware SHOW files into a GCS show library.
 const test = require('node:test');
 const assert = require('node:assert');
-const { parseShow } = require('../fleet/showlib.js');
+const { parseShow, loadShowset } = require('../fleet/showlib.js');
 
 // Construct a minimal SHOW fixture: magic + 28B header + 1 position frame.
 function makeShow() {
@@ -104,4 +104,17 @@ test('an unknown version is still rejected', () => {
     const r = parseShow(buf);
     assert.strictEqual(r.ok, false);
     assert.match(r.reason, /UNSUPPORTED_VERSION/);
+});
+
+test('loadShowset keeps the height the file carries', () => {
+    const buf = buildShow(12, -7, 3, 1000, 2, { zM: 8 });
+    const r = loadShowset('demo', {
+        files: [{ name: 'show-01.show', buf }],
+        initText: JSON.stringify({ origin_required: true, units: 'm',
+            entries: [{ file: 'show-01.show', x: 0, y: 12 }] }),
+    });
+    assert.strictEqual(r.ok, true, r.reason);
+    assert.strictEqual(r.showset.files[0].designed.x, 0);    // meta wins x
+    assert.strictEqual(r.showset.files[0].designed.y, 12);   // meta wins y
+    assert.strictEqual(r.showset.files[0].designed.z, 8);    // file wins z
 });

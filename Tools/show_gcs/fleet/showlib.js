@@ -78,7 +78,16 @@ function loadShowset(dir, { files, initText }) {
         const r = parseShow(buf);
         if (!r.ok) return { ok: false, reason: r.reason + ':' + f.name };
         const meta = byFile[f.name];
-        const designed = meta ? { x: +meta.x, y: +meta.y } : r.info.designed;
+        // x/y come from the show-init metadata (the assigned formation slot -
+        // gen_show.py files hover at the origin for their first frames, so the
+        // first position frame is NOT the slot), but the HEIGHT only exists in
+        // the file.  Taking the meta wholesale dropped z and flattened every
+        // design point onto the ground, which is the one thing the 3D view is
+        // for; a future init that carries its own z still wins.
+        const designed = meta
+            ? { x: +meta.x, y: +meta.y,
+                z: meta.z !== undefined ? +meta.z : r.info.designed.z }
+            : r.info.designed;
         out.push({ name: f.name, droneId: r.info.droneId,
                    durationMs: r.info.durationMs, designed, crc: r.info.crc });
     }
