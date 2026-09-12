@@ -47,3 +47,11 @@ test('state actions update the store and notify subscribers', async () => {
     actions.setVehicles([]);
     assert.strictEqual(notified, n, 'unsubscribed listeners not called');
 });
+
+test('setShowDatum stores the datum and clears it', async () => {
+    const { state, actions } = await import('../renderer/core/state.js');
+    actions.setShowDatum({ amsl: 612.5, consistent: true });
+    assert.deepStrictEqual(state.showDatum, { amsl: 612.5, consistent: true });
+    actions.setShowDatum(null);
+    assert.strictEqual(state.showDatum, null);
+});

@@ -12,6 +12,7 @@ export const state = {
     groups: null,            // {n: {name, sysids}} loaded on settings open
     showPlacementLayer: null,  // {on, plan} placement overlay for the 2D view
     showlib: null,           // current show set {name, files:[{designed:{x,y}}]}
+    showDatum: null,         // {amsl, consistent} from the snapshot (3D view)
 };
 
 const listeners = new Set();
@@ -81,6 +82,13 @@ export const actions = {
     // current show set (its files' designed positions are drawn on the 2D)
     setShowlib(lib) {
         state.showlib = lib || null;
+        changed();
+    },
+    // show datum: the firmware SHOW_ORIGIN_AMSL (mm -> m, null = unset) plus
+    // whether every reporting vehicle agreed on it.  The 3D view must not draw
+    // a height comparison when this is unset or inconsistent.
+    setShowDatum(d) {
+        state.showDatum = d || null;
         changed();
     },
 };

@@ -696,6 +696,10 @@ let _thetaSeeded = false;               // 只从服务端快照播种一次 θ
 let refreshDials = () => {};            // buildViewBar() 装配后覆盖
 ipc.onSnapshot((snap) => {
     actions.setVehicles(snap.vehicles);
+    actions.setShowDatum(snap.originAmsl
+        ? { amsl: snap.originAmsl,
+            consistent: snap.originAmslConsistent !== false }
+        : null);
     // 快照带来服务端权威 origin：据此初始化舞步旋转角，避免表盘显示 0
     // 而服务端是 30 的不一致。
     if (snap.planeOrigin) {

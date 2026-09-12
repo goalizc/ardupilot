@@ -20,8 +20,8 @@ import { getVar } from '../core/theme.js';
 import { alertColor } from './points.js';
 import * as vehicle from '../panels/vehicle.js';
 import { gridStepM, designToScene, originAmslKnown, horizontalDeviationM,
-    cameraPresets, sphericalToPosition, fitBounds, ndcToScreen,
-    pickRadiusWorld } from './three_math.js';
+    verticalDeviationM, altScaleText, cameraPresets, sphericalToPosition,
+    fitBounds, ndcToScreen, pickRadiusWorld } from './three_math.js';
 
 const canvas = document.getElementById('three');
 const labelHost = document.getElementById('three-labels');
@@ -136,7 +136,24 @@ export function resize() {
     camera.updateProjectionMatrix();
     if (labelRenderer) labelRenderer.setSize(w, h);
     updateGrid();
+    updateScale();
     renderSoon();
+}
+
+// updateScale - the ONE scale readout for this view, bottom-left, in the same
+// wording as the 2D view's (no second readout anywhere else in the chrome).
+function updateScale() {
+    const el = document.getElementById('three-scale');
+    if (!el) return;
+    const visible = glStatus === 'ok' && state.view === 'three3d';
+    el.classList.toggle('hidden', !visible);
+    if (!visible) return;
+    const dist = camera.position.distanceTo(controls.target);
+    const spanM = 2 * Math.tan(FOV * Math.PI / 360) * dist;
+    const mpp = spanM / (canvas.clientHeight || 800);
+    const step = gridStepM(mpp);
+    el.textContent = `1 像素 ≈ ${mpp.toFixed(2)} m · 网格 ≈ `
+        + `${altScaleText(step)}`;
 }
 
 export function onEnter() {
@@ -429,6 +446,7 @@ export function draw() {
     renderer.setClearColor(fog, 1);
     renderer.render(scene, camera);
     if (labelRenderer) labelRenderer.render(scene, camera);
+    updateHud();
     return fleet.length + dn;
 }
 
@@ -481,6 +499,45 @@ function designZFor(file) {
     const hit = lib.files.find((f) => f.name === file);
     return hit && hit.designed && Number(hit.designed.z)
         ? Number(hit.designed.z) : 0;
+}
+
+// updateHud - two contracts in one line of HUD text.
+//
+// (1) 平面偏差 and 高度偏差 are reported as TWO numbers and never summed: a
+//     3 m height mismatch behind a 0.2 m horizontal offset is a different
+//     problem from a 3.2 m horizontal one, and a single number hides which one
+//     the operator has to fix.
+// (2) When no usable datum arrived the height comparison is NOT made at all,
+//     and the operator is told why instead of reading a silently relative
+//     picture.
+function updateHud() {
+    const el = document.getElementById('three-note');
+    if (!el) return;
+    const d = datumState();
+    const amsl = fleetOriginAmsl();
+    el.dataset.datum = d;
+    const sel = state.vehicles.find((v) => v.sysid === state.selected);
+    const plan = state.showPlacementLayer && state.showPlacementLayer.on
+        ? state.showPlacementLayer.plan : null;
+    const entry = sel && plan
+        ? [...(plan.match || []), ...(plan.overDev || [])]
+            .find((e) => e.sysid === sel.sysid)
+        : null;
+    let text = '';
+    if (sel && entry && d === 'known') {
+        const dh = horizontalDeviationM(sel,
+            { x: entry.siteEast, y: entry.siteNorth });
+        const dv = verticalDeviationM({ z: designZFor(entry.file) }, amsl,
+            sel.alt);
+        text = `平面偏差 ${dh.toFixed(2)} m · 高度偏差 `
+            + (dv === null ? '未知' : `${dv >= 0 ? '+' : ''}${dv.toFixed(2)} m`);
+    } else if (d !== 'known' && designPoints().length > 0) {
+        text = d === 'inconsistent'
+            ? '高度基准各机不一致，未比较高度'
+            : '未取到高度基准（SHOW_ORIGIN_AMSL），未比较高度';
+    }
+    el.classList.toggle('hidden', text === '');
+    if (text) el.textContent = text;
 }
 
 // updateLabels - DOM labels only for the interesting subset: 1000 CSS2D nodes
