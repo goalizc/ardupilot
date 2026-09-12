@@ -136,7 +136,6 @@ export function resize() {
     camera.updateProjectionMatrix();
     if (labelRenderer) labelRenderer.setSize(w, h);
     updateGrid();
-    updateScale();
     renderSoon();
 }
 
@@ -174,7 +173,17 @@ function showStatusNote() {
     el.classList.remove('hidden');
 }
 
-export function onLeave() { removeBar(); }
+// onLeave - drop the toolbar AND both DOM readouts.  They live outside the
+// canvas registry, so nothing else hides them, and a stale HUD would sit on top
+// of the 2D view's own scale readout at the same corner - breaking the project's
+// "one scale readout" rule (app.js) and spec 3.6.
+export function onLeave() {
+    removeBar();
+    for (const id of ['three-note', 'three-scale']) {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+    }
+}
 
 // fitView - frame the fleet plus the design points.
 export function fitView() {
@@ -447,6 +456,7 @@ export function draw() {
     renderer.render(scene, camera);
     if (labelRenderer) labelRenderer.render(scene, camera);
     updateHud();
+    updateScale();
     return fleet.length + dn;
 }
 
