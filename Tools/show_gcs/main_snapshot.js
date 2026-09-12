@@ -54,9 +54,22 @@ function snapshot(fleet, origin) {
                 item.heading = planeHeading(yaw);
             }
         }
+        if (typeof t.altM === 'number') item.alt = t.altM;
         vehicles.push(item);
     }
-    return { ts: Date.now(), vehicles, planeOrigin: useOrigin };
+    // Show datum: the firmware's SHOW_ORIGIN_AMSL (millimetres, 0 = unset).
+    // It is the ONE vertical reference the 3D view may compare against; when
+    // the fleet disagrees the caller must not draw a vertical deviation.
+    const amsls = [];
+    for (const v of fleet.vehicles().values()) {
+        const raw = v.params ? v.params.SHOW_ORIGIN_AMSL : undefined;
+        if (typeof raw === 'number' && raw !== 0) amsls.push(raw / 1000);
+    }
+    const originAmsl = amsls.length ? amsls[0] : null;
+    const originAmslConsistent = amsls.length > 0
+        && amsls.every((a) => Math.abs(a - amsls[0]) <= 0.5);
+    return { ts: Date.now(), vehicles, planeOrigin: useOrigin,
+             originAmsl, originAmslConsistent };
 }
 
 // vehicleDetail - full per-vehicle record for the detail panel.

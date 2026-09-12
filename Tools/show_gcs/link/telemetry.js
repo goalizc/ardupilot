@@ -53,6 +53,11 @@ function fromMessage(m) {
             t.lon = m.lon / 1e7;
         }
         if (typeof m.cog === 'number') t.cog = m.cog / 100;
+        // mm -> m.  altM is AMSL (the show datum SHOW_ORIGIN_AMSL is AMSL);
+        // relAltM is above home and is kept for the degradation path where the
+        // datum is unknown and only a relative picture is honest.
+        if (typeof m.alt === 'number') t.altM = m.alt / 1000;
+        if (typeof m.relative_alt === 'number') t.relAltM = m.relative_alt / 1000;
         return t;
     }
     case 'RADIO_STATUS':

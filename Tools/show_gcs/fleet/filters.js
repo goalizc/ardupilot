@@ -48,7 +48,7 @@ function parseToken(tok) {
 const TELEMETRY_ALIAS = {
     roll: 'roll', pitch: 'pitch', yaw: 'yaw',
     batt: 'battVolt', volt: 'battVolt', battpct: 'battPct',
-    rssi: 'rssi', gpsfix: 'gpsFix', rtkfix: 'rtkFix',
+    rssi: 'rssi', gpsfix: 'gpsFix', rtkfix: 'rtkFix', alt: 'altM',
 };
 
 // numericField - compare a telemetry field against a value; vehicles

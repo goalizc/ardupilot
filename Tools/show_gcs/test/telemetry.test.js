@@ -62,3 +62,19 @@ test('EKF_STATUS_REPORT healthy when core estimates valid', () => {
 test('unknown messages translate to null', () => {
     assert.strictEqual(fromMessage({ name: 'HEARTBEAT' }), null);
 });
+
+test('GPS_RAW_INT carries AMSL and relative altitude in metres', () => {
+    const t = fromMessage({ name: 'GPS_RAW_INT', fix_type: 6,
+        satellites_visible: 18, lat: -353532610, lon: 1491752300,
+        cog: 12345, alt: 612345, relative_alt: 12345 });
+    assert.strictEqual(t.altM, 612.345);
+    assert.strictEqual(t.relAltM, 12.345);
+    assert.strictEqual(t.lat, -35.353261);
+});
+
+test('GPS_RAW_INT without alt leaves the fields undefined', () => {
+    const t = fromMessage({ name: 'GPS_RAW_INT', fix_type: 3,
+        satellites_visible: 9, lat: 1, lon: 2 });
+    assert.strictEqual(t.altM, undefined);
+    assert.strictEqual(t.relAltM, undefined);
+});

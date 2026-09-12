@@ -62,3 +62,24 @@ test('snapshot planeOrigin is null with no origin and no GPS', () => {
     const snap = snapshot(fm, null);
     assert.strictEqual(snap.planeOrigin, null);
 });
+
+test('snapshot carries the measured altitude and the show datum', () => {
+    const M = new FleetManager();
+    M.addVehicle(1, 'U1');
+    M.onHeartbeat(1, false, 0, Date.now());
+    M.onTelemetry(1, { lat: -35.353, lon: 149.175, altM: 610.5 }, Date.now());
+    M.onParamValue(1, 'SHOW_ORIGIN_AMSL', 600000, Date.now());   // mm
+    const snap = snapshot(M, { lat: -35.353261, lng: 149.175230, orientation: 0 });
+    assert.strictEqual(snap.vehicles[0].alt, 610.5);
+    assert.strictEqual(snap.originAmsl, 600);       // mm -> m
+    assert.strictEqual(snap.originAmslConsistent, true);
+});
+
+test('originAmsl is null while no vehicle reported the parameter', () => {
+    const M = new FleetManager();
+    M.addVehicle(1, 'U1');
+    M.onHeartbeat(1, false, 0, Date.now());
+    const snap = snapshot(M, { lat: -35.35, lng: 149.17, orientation: 0 });
+    assert.strictEqual(snap.originAmsl, null);
+    assert.strictEqual(snap.originAmslConsistent, false);
+});
