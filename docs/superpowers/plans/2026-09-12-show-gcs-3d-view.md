@@ -1662,15 +1662,28 @@ git commit -m "Tools: show_gcs add the three.js 3D view module"
 const { buildShow } = require('../tools/make_showset.js');
 
 test('a version 2 file is accepted and its z is kept', () => {
-    // zM is the design height, up positive; the file stores NED pos_z
-    // (down positive), so 8 m up is written as -8000 mm and must come back
-    // out as +8 in the design frame.
+    // zM is the design height, up positive, and the file frame is the design
+    // frame (x=east, y=north, z=up) - so it round-trips unchanged.
     const buf = buildShow(12, -7, 3, 1000, 2, { zM: 8 });
     const r = parseShow(buf);
     assert.strictEqual(r.ok, true, r.reason);
     assert.strictEqual(r.info.designed.x, 12);
     assert.strictEqual(r.info.designed.y, -7);
     assert.strictEqual(r.info.designed.z, 8);
+});
+
+test('the on-disk axes follow the firmware contract', () => {
+    // Read the raw int32s of the first position frame, independently of BOTH
+    // the generator and the parser.  This is the guard against the two bugs
+    // cancelling again: the old generator wrote north into pos_x and the old
+    // parser read pos_x back as north, so a round-trip test passed while the
+    // files were mirrored for the firmware.
+    const buf = buildShow(12, -7, 3, 1000, 2, { zM: 8 });
+    const off = 4 + 28;                          // magic + header
+    assert.strictEqual(buf.readUInt8(off), 1);           // EVENT_POSITION
+    assert.strictEqual(buf.readInt32LE(off + 5), 12000);  // pos_x_mm = 东 east
+    assert.strictEqual(buf.readInt32LE(off + 9), -7000);  // pos_y_mm = 北 north
+    assert.strictEqual(buf.readInt32LE(off + 13), 8000);  // pos_z_mm = 上正 up
 });
 
 test('a version 1 file still parses (backwards compatibility)', () => {
@@ -1712,21 +1725,25 @@ function buildShow(xe, yn, droneId, durationMs, count, opts = {}) {
     hdr.writeUInt8(0, 20);           // segment_count
     // bytes 21..27 reserved / crc
     const events = Buffer.alloc(count * EVENT_POS_SIZE);
-    const dtn = Math.round(yn * 1000);        // pos_y_mm (北) -> int32
+    // FIRMWARE CONTRACT (ShowFile.h:60-62 + AC_ShowManager.cpp:563,572):
+    // pos_x = 东/east, pos_y = 北/north, pos_z = 上正/up-positive.  The design
+    // frame C_g is the SAME frame, so this is a straight copy with no axis swap
+    // and no sign flip.
     const dte = Math.round(xe * 1000);        // pos_x_mm (东) -> int32
-    const dtz = Math.round(-zM * 1000);       // pos_z_mm (NED 下正)
+    const dtn = Math.round(yn * 1000);        // pos_y_mm (北) -> int32
+    const dtz = Math.round(zM * 1000);        // pos_z_mm (上正)
     for (let i = 0; i < count; i++) {
         const off = i * EVENT_POS_SIZE;
         const t = Math.round((durationMs * i) / (count - 1 || 1));
         events.writeUInt8(EVENT_POSITION, off);        // type=1
         events.writeUInt32LE(t, off + 1);               // t_ms
-        events.writeInt32LE(dtn, off + 5);              // pos_x_mm (北)
-        events.writeInt32LE(dte, off + 9);              // pos_y_mm (东)
-        events.writeInt32LE(dtz, off + 13);             // pos_z_mm
+        events.writeInt32LE(dte, off + 5);              // pos_x_mm (东)
+        events.writeInt32LE(dtn, off + 9);              // pos_y_mm (北)
+        events.writeInt32LE(dtz, off + 13);             // pos_z_mm (上正)
         events.writeInt16LE(0, off + 17);               // vel_x_mms
 ```
 
-（上面到 `vel_x_mms` 为止是替换范围：函数头、`dtn/dte` 的取整方式与循环内的 z 写入。
+（上面到 `vel_x_mms` 为止是替换范围：函数头、三个轴的取整与循环内的写入。
 原函数循环里 `vel_x_mms` 之后的 `vel_y_mms`/`vel_z_mms`/`yaw` 三行**保持原样不动**。）
 
 并在文件末尾把 CLI 入口加上守卫、补上导出（**这一步是必需的**：该文件现在末尾是裸 `main();`，
@@ -1757,18 +1774,24 @@ module.exports = { buildShow };
 首个位置帧的解析替换为：
 
 ```js
-            const px = buf.readInt32LE(p + 5);   // pos_x_mm (north)
-            const py = buf.readInt32LE(p + 9);   // pos_y_mm (east)
-            const pz = buf.readInt32LE(p + 13);  // pos_z_mm (down positive)
-            const d = nedToDesign(px / 1000, py / 1000, pz / 1000);
-            designed = { x: d.x, y: d.y, z: d.z };   // design frame, z up
+            // FIRMWARE CONTRACT (see make_showset.js): the file frame IS the
+            // design frame C_g - pos_x = east, pos_y = north, pos_z = up.
+            // A straight read; the old nedToDesign() call swapped x/y and would
+            // have negated z, which mirrored real firmware v2 files.
+            const px = buf.readInt32LE(p + 5);   // pos_x_mm = 东 (east)
+            const py = buf.readInt32LE(p + 9);   // pos_y_mm = 北 (north)
+            const pz = buf.readInt32LE(p + 13);  // pos_z_mm = 上正 (up)
+            designed = { x: px / 1000, y: py / 1000, z: pz / 1000 };
             break;
 ```
+
+`fleet/showlib.js` 顶部 `const { nedToDesign } = require('./geo.js');` 若因此不再被本文件使用，
+一并删掉该 require（不要留下未使用的导入）。
 
 - [ ] **Step 5: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/showlib.test.js && node --test test/ 2>&1 | tail -3`
-Expected: showlib 全绿；总数 `pass 209`（206 + 3）
+Expected: showlib 全绿；总数 `pass 210`（206 + 4）
 
 - [ ] **Step 6: 提交**
 
@@ -1907,7 +1930,7 @@ Expected: FAIL —— `t.altM` 为 undefined、`snap.originAmsl` 为 undefined
 - [ ] **Step 6: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/ 2>&1 | tail -3`
-Expected: `pass 213`（209 + 4）
+Expected: `pass 214`（210 + 4）
 
 - [ ] **Step 7: 提交**
 
@@ -1981,7 +2004,7 @@ Expected: FAIL —— `expected one datum read, got 0`
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/fleet_link.test.js && node --test test/ 2>&1 | tail -3`
-Expected: `pass 214`（213 + 1）
+Expected: `pass 215`（214 + 1）
 
 - [ ] **Step 5: 提交**
 
@@ -2142,7 +2165,7 @@ cd Tools/show_gcs && node --test test/ 2>&1 | tail -3
 WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
   --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland 2>&1 | tail -3
 ```
-Expected: `pass 215`（214 + 本任务 1 条）；`ui_drive: 56/56 passed`
+Expected: `pass 216`（215 + 本任务 1 条）；`ui_drive: 56/56 passed`
 
 - [ ] **Step 8: 提交**
 

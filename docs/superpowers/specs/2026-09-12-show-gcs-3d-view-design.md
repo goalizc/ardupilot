@@ -176,12 +176,28 @@ OrbitControls 的阻尼/平移/触屏手感不是 120 行能补齐的；而 vend
 
 ### 3.5 数据通路（三条，全部为主进程改动）
 
-**(a) 舞步设计点 z + 版本兼容（`fleet/showlib.js`、`tools/make_showset.js`）**
+**(a) 舞步设计点 z + 版本兼容 + **轴向/符号对齐固件契约**（`fleet/showlib.js`、`tools/make_showset.js`）**
 
-- 版本判定放宽为接受 `2`（并保留 v1 读取能力，见 §4.1 兼容矩阵）；`designed` 增加 `z`：
-  取首帧 `pos_z_mm` 经 `nedToDesign(px, py, pz)` → design 帧 **z 向上为正**。
-- `tools/make_showset.js` 改写 `version = 2`，消除"GCS 上传的文件固件拒收"。
+> **2026-09-12 追补（实现期发现，已与用户确认按此收口）**：本 spec 初稿写的"取 `pos_z_mm`
+> 经 `nedToDesign`"是错的。固件契约是 **x=东、y=北、z=上正**，三处源码一致：
+> `ShowFile.h:60-62` 的字段注释、以及读取端 `AC_ShowManager.cpp:563`（`show_xy_to_north_east(...,
+> kf.pos_x_mm, kf.pos_y_mm, ...)`）与 `:572`（`alt_m = kf.pos_z_mm * 0.001f; // up-positive`）。
+> 也就是说 show 文件帧与项目 design 帧 C_g **完全一致**，既不该换轴也不该取负。
+> 而 GCS 生成端 `tools/make_showset.js` 三个轴**全反**（`pos_x` 写北、`pos_y` 写东、`pos_z` 写下正），
+> `fleet/showlib.js` 又把 `pos_x` 当北读再换轴——两者互相抵消，于是 GCS 自洽、与固件不一致。
+> **这有安全含义**：`fleet/gcs_core.js:showlibUpload` 会把 `.show` 字节经 MAVLink FTP 写到机上
+> `/show/show.bin`；今天固件因版本号拒收（静默的运气），一旦只修版本号而不修轴向，固件就会
+> **接受并飞一套镜像编排**。故版本号与轴向必须同批修。
+> 另记（**不在本 spec 范围**）：固件侧 `Tools/autotest/show_multi/gen_show.py` 也写 `alt_mm =
+> -alt_m*1000`（下正），与固件读取端的上正约定同样矛盾，留待固件侧处理。
+
+- 版本判定放宽为接受 `2`（并保留 v1 读取能力，见 §4.1 兼容矩阵）。
+- `designed` 改为**直读**首帧：`{x: pos_x_mm/1000, y: pos_y_mm/1000, z: pos_z_mm/1000}`
+  （不换轴、不取负；z 天然上正，与 design 帧一致）。
+- `tools/make_showset.js`：`version = 2`；并写正确的轴与符号——`xe → pos_x`、`yn → pos_y`、
+  `zM → pos_z`（zM 为上正设计高度）。消除"GCS 上传的文件固件拒收"与"上传镜像编排"两个缺陷。
 - 影响面：既有 `test/showlib.test.js` 与其它使用 v1 夹具的测试需同步（见 §4.1）。
+  磁盘夹具（`Tools/show_gcs/build/`）不入仓（根 `.gitignore:83`），无需重建提交。
 
 **(b) 机队实测高度（`link/telemetry.js` → `main_snapshot.js`）**
 
