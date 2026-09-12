@@ -20,9 +20,11 @@ const EVENT_POS_SIZE = 25;
 // buildShow(pos_east_m, pos_north_m, droneId, durationMs, count) -> Buffer
 // A position track from the design position, with a short outward drift so
 // the file has several keyframes (and a real duration).
-function buildShow(xe, yn, droneId, durationMs, count) {
+function buildShow(xe, yn, droneId, durationMs, count, opts = {}) {
+    const version = opts.version === undefined ? 2 : opts.version;
+    const zM = opts.zM === undefined ? 0 : opts.zM;      // design z, up positive
     const hdr = Buffer.alloc(HEADER_SIZE);
-    hdr.writeUInt8(1, 0);            // version
+    hdr.writeUInt8(version, 0);
     hdr.writeUInt8(0, 1);            // flags
     hdr.writeUInt16LE(droneId, 2);   // drone_id
     hdr.writeUInt32LE(durationMs, 4);
@@ -30,10 +32,11 @@ function buildShow(xe, yn, droneId, durationMs, count) {
     hdr.writeUInt32LE(count, 12);    // keyframe_count
     hdr.writeUInt32LE(0, 16);        // light_count
     hdr.writeUInt8(0, 20);           // segment_count
-    // bytes 21..27 reserved
+    // bytes 21..27 reserved / crc
     const events = Buffer.alloc(count * EVENT_POS_SIZE);
-    const dtn = (yn * 1000) | 0;     // pos_y_mm (北) -> int32
-    const dte = (xe * 1000) | 0;     // pos_x_mm (东) -> int32
+    const dtn = Math.round(yn * 1000);        // pos_y_mm (北) -> int32
+    const dte = Math.round(xe * 1000);        // pos_x_mm (东) -> int32
+    const dtz = Math.round(-zM * 1000);       // pos_z_mm (NED 下正)
     for (let i = 0; i < count; i++) {
         const off = i * EVENT_POS_SIZE;
         const t = Math.round((durationMs * i) / (count - 1 || 1));
@@ -41,7 +44,7 @@ function buildShow(xe, yn, droneId, durationMs, count) {
         events.writeUInt32LE(t, off + 1);               // t_ms
         events.writeInt32LE(dtn, off + 5);              // pos_x_mm (北)
         events.writeInt32LE(dte, off + 9);              // pos_y_mm (东)
-        events.writeInt32LE(0, off + 13);               // pos_z_mm
+        events.writeInt32LE(dtz, off + 13);             // pos_z_mm
         events.writeInt16LE(0, off + 17);               // vel_x_mms
         events.writeInt16LE(0, off + 19);               // vel_y_mms
         events.writeInt16LE(0, off + 21);               // vel_z_mms
@@ -96,4 +99,8 @@ function main() {
     }
 }
 
-main();
+// Only run the CLI when invoked directly: the parser unit tests require()
+// buildShow, and an unguarded main() made that require write show files.
+if (require.main === module) main();
+
+module.exports = { buildShow };

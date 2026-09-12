@@ -7,9 +7,9 @@ const EVENT_POSITION = 1;
 const EVENT_POS_SIZE = 25;   // type(1)+t_ms(4)+pos_x/y/z(12)+vel_x/y/z(6)+yaw(2)=25
 
 // parseShow - parse one firmware SHOW file.  Returns
-//   { ok: true, info: { droneId, durationMs, designed:{x,y}, crc } }
+//   { ok: true, info: { droneId, durationMs, designed:{x,y,z}, crc } }
 //   { ok: false, reason }
-// `designed` is the design-frame C_g position (x=east, y=north, metres)
+// `designed` is the design-frame C_g position (x=east, y=north, z=up, metres)
 // of the show's first position frame, from the show's own coordinates.
 function parseShow(buf) {
     if (!buf || buf.length < 4 + HEADER_SIZE
@@ -17,7 +17,12 @@ function parseShow(buf) {
         return { ok: false, reason: 'INVALID_MAGIC' };
     }
     const version = buf.readUInt8(4);
-    if (version !== 1) return { ok: false, reason: 'UNSUPPORTED_VERSION' };
+    // v1 and v2 share this 28-byte header layout (see AC_ShowManager/ShowFile.h);
+    // the firmware requires 2, older GCS-made sets say 1.  Accept both, reject
+    // anything else.
+    if (version !== 1 && version !== 2) {
+        return { ok: false, reason: 'UNSUPPORTED_VERSION' };
+    }
     const droneId = buf.readUInt16LE(6);
     const durationMs = buf.readUInt32LE(8);
     const eventCount = buf.readUInt32LE(12);
@@ -34,8 +39,11 @@ function parseShow(buf) {
         if (type === EVENT_POSITION) {
             const px = buf.readInt32LE(p + 5);   // pos_x_mm (north)
             const py = buf.readInt32LE(p + 9);   // pos_y_mm (east)
-            const d = nedToDesign(px / 1000, py / 1000, 0);   // NED -> C_g
-            designed = { x: d.x, y: d.y };
+            const pz = buf.readInt32LE(p + 13);  // pos_z_mm (down positive)
+            const d = nedToDesign(px / 1000, py / 1000, pz / 1000);
+            // nedToDesign negates z, so a zero height comes back as -0 and
+            // fails strictEqual(z, 0); normalise it to +0.
+            designed = { x: d.x, y: d.y, z: d.z === 0 ? 0 : d.z };
             break;
         }
         // skip to the next event (type1=25 bytes, type2=9 bytes)

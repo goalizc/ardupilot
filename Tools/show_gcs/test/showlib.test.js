@@ -63,3 +63,31 @@ test('loadShowset prefers show-init positions over first-frame', () => {
     assert.strictEqual(showset.showset.files[0].designed.x, 5);
     assert.strictEqual(showset.showset.files[0].designed.y, 6);
 });
+
+const { buildShow } = require('../tools/make_showset.js');
+
+test('a version 2 file is accepted and its z is kept', () => {
+    // zM is the design height, up positive; the file stores NED pos_z
+    // (down positive), so 8 m up is written as -8000 mm and must come back
+    // out as +8 in the design frame.
+    const buf = buildShow(12, -7, 3, 1000, 2, { zM: 8 });
+    const r = parseShow(buf);
+    assert.strictEqual(r.ok, true, r.reason);
+    assert.strictEqual(r.info.designed.x, 12);
+    assert.strictEqual(r.info.designed.y, -7);
+    assert.strictEqual(r.info.designed.z, 8);
+});
+
+test('a version 1 file still parses (backwards compatibility)', () => {
+    const buf = buildShow(1, 2, 4, 500, 2, { version: 1 });
+    const r = parseShow(buf);
+    assert.strictEqual(r.ok, true, r.reason);
+    assert.strictEqual(r.info.designed.z, 0);
+});
+
+test('an unknown version is still rejected', () => {
+    const buf = buildShow(1, 2, 4, 500, 2, { version: 9 });
+    const r = parseShow(buf);
+    assert.strictEqual(r.ok, false);
+    assert.match(r.reason, /UNSUPPORTED_VERSION/);
+});
