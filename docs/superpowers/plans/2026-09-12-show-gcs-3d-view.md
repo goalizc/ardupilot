@@ -545,7 +545,7 @@ git commit -m "Tools: show_gcs add the 3D view maths layer"
 
 **Interfaces:**
 - Consumes: `views/three3d.js` 的 `mount/unmount/resize/onEnter/onLeave/draw/hit/status`（Task 4 已实现并提交）
-- Produces: `viewModes` 第三项 `three3d`；`caps = { marquee, pan, wheel, contextmenu, originDrag, viewbar, ownsPointer }`
+- Produces: `viewModes` 第三项 `three3d`；`caps = { marquee, pan, wheel, contextmenu, originDrag, viewbar, placement, ownsPointer }`
 
 - [ ] **Step 1: 注册表与 import**
 
@@ -554,6 +554,27 @@ git commit -m "Tools: show_gcs add the 3D view maths layer"
 ```js
 import * as three3d from './views/three3d.js';
 ```
+
+> **修正（最终修复波，2026-09-12）**：这一行**不能是静态 import**。静态 import 在解析期
+> 就执行 `three.module.js` 与 addons；vendor 缺失/损坏时整个模块图 reject，`mount()` 的
+> `catch` 永远跑不到，spec §3 的 `no-vendor` 降级行与 `statusText()` 都不可达 —— 页面
+> 直接白屏。改为在 try 里动态 import，失败时注册一个降级视图（导出接口与注册表消费的
+> 一致：`status/statusText/mount/unmount/resize/onEnter/onLeave/draw/hit`，并写
+> `canvas.dataset.threeStatus = 'no-vendor'` 与 `#three-note` 的方向性文案）：
+>
+> ```js
+> let three3d;
+> try {
+>     three3d = await import('./views/three3d.js');
+> } catch (e) {
+>     console.error('three3d: vendor import failed', e);
+>     three3d = degradedThree3d();      // app.js 内定义，见最终代码
+> }
+> ```
+>
+> 代价是 `ui_drive` 里那句静态 shell 断言之后必须等 `app.js` 真正启动完成再点切换器
+> （`waitFor('#filterbar [data-view="plane2d"]')`）——静态 id 立即可见，多出来的 await
+> 会让「点 null」抛 `Script failed to execute` 而中断整轮。
 
 `app.js:22` 之后加：
 
@@ -576,6 +597,8 @@ const activeCaps = () => (viewModes[state.view] || {}).caps || {};
 //   contextmenu - view wants the contextmenu event
 //   originDrag  - left-drag on the origin cross moves the show origin
 //   viewbar     - the 2D viewbar is shown for this view
+//   placement   - the view draws the 舞步对位 layer, so the shared placement
+//                 toggle/refresh keeps it computed while this view is active
 //   ownsPointer - the view installs its own pointer handling on its own
 //                 canvas; app.js must ignore events while it is active
 const viewModes = {
@@ -583,7 +606,8 @@ const viewModes = {
         label: '点阵',
         canvas,
         caps: { marquee: true, pan: false, wheel: false, contextmenu: false,
-                originDrag: false, viewbar: false, ownsPointer: false },
+                originDrag: false, viewbar: false, placement: false,
+                ownsPointer: false },
         draw: (live) => pointsView.draw(ctx, live),
         hit: (x, y) => pointsView.hit(x, y),
     },
@@ -591,7 +615,8 @@ const viewModes = {
         label: '二维',
         canvas,
         caps: { marquee: true, pan: true, wheel: true, contextmenu: true,
-                originDrag: true, viewbar: true, ownsPointer: false },
+                originDrag: true, viewbar: true, placement: true,
+                ownsPointer: false },
         draw: (live) => plane2d.draw(ctx, live),
         hit: (x, y) => plane2d.hit(x, y),
     },
@@ -599,7 +624,8 @@ const viewModes = {
         label: '三维',
         canvas: threeCanvas,
         caps: { marquee: false, pan: false, wheel: false, contextmenu: false,
-                originDrag: false, viewbar: false, ownsPointer: true },
+                originDrag: false, viewbar: false, placement: true,
+                ownsPointer: true },
         mount: () => three3d.mount(),
         unmount: () => three3d.unmount(),
         resize: () => three3d.resize(),
@@ -813,6 +839,9 @@ subscribe(() => {
     if (state.view !== lastView) {
         const prev = viewModes[lastView];
         if (prev && prev.onLeave) prev.onLeave();
+        // 注册表声明了 unmount；不接线时 `mounted` 永远回不到 false，renderSoon()
+        // 已经排进 rAF 的那一帧仍会画进（此时已隐藏的）三维画布。
+        if (prev && prev.unmount) prev.unmount();
         const next = viewModes[state.view];
         if (next && next.mount) next.mount();
         lastView = state.view;
@@ -913,7 +942,7 @@ git commit -m "Tools: show_gcs declare view capabilities instead of naming views
 **Interfaces:**
 - Consumes: `three_math.js`（全部 11 个函数）、`plane2d.js` 的 `alertColor`、`core/state.js` 的 `state`/`actions`、`core/theme.js` 的 `getVar`、`panels/vehicle.js` 的 `open`、vendor 的 `three.module.js` + `addons/OrbitControls.js` + `addons/CSS2DRenderer.js`
 - Consumes（由 Task 8 交付）: `state.showDatum = {amsl, consistent} | null`。本任务按"读不到就是 null"处理，所以 Task 8 之前三维仍可用，只是 `datum === 'unknown'`、不比较高度。
-- Produces: `mount()`, `unmount()`, `resize()`, `onEnter()`, `onLeave()`, `fitView()`, `setPreset(name, radiusM)`, `draw(live) -> number`, `hit(x,y) -> sysid|null`, `status() -> 'ok'|'no-webgl'|'no-vendor'`, `statusText() -> string`, `screenPointForSysid(sysid) -> {x,y}|null`, `debugState() -> {azDeg,elDeg,distM,target,counts,datum}`, `_debug()`
+- Produces: `mount()`, `unmount()`, `resize()`, `onEnter()`, `onLeave()`, `fitView()`, `setPreset(name, radiusM)`, `draw(live) -> number`, `hit(x,y) -> sysid|null`, `status() -> 'ok'|'no-webgl'|'no-vendor'`, `statusText() -> string`, `screenPointForSysid(sysid) -> {x,y}|null`, `debugState() -> {azDeg,elDeg,distM,target,counts,truncated,noAlt,theme,datum}`, `_debug() -> {…, mounted}`
 
 **两条实现取舍（与 spec §3.3 的差异，理由写在这里）**
 
@@ -976,7 +1005,7 @@ flex:1; min-height:0`），那条规则正是 V1 修复（画布高度溢出被 
 在 `renderer/styles/tokens.css` 的结构 token 区加：
 
 ```css
-  /* 三维场景（结构层固定；accent 由主题给） */
+  /* 三维场景：深色默认值；浅色主题在下面各自覆盖（spec 3.9 要求三令牌同步） */
   --grid3d: #1B2430;
   --grid3d-major: #26313F;
   --fade3d: #0A0E13;
@@ -987,6 +1016,16 @@ flex:1; min-height:0`），那条规则正是 V1 修复（画布高度溢出被 
 ```css
   --design3d: var(--accent);       /* 设计点菱形：图例承诺的 accent 色 */
 ```
+
+> **修正（最终修复波，2026-09-12）**：spec §3.9 的「三主题同步」不只指三个**深色**
+> 主题。`light-day` / `light-paper` / `light-frost` 是后来加的主题，没有覆盖
+> `--grid3d` / `--grid3d-major` / `--fade3d`，于是浅色界面下三维仍是一片深蓝
+> （实测 `data-theme='light-day'` 时 `--fade3d` 仍是 `#0A0E13`；`--design3d` 因为
+> 派生自 `--accent` 反而是对的）。三个浅色主题各自补上三令牌，取值来自该主题自己的
+> 页面底色与内嵌色阶。渲染层也必须**真的重读**：`GridHelper` 把两个颜色烘焙进顶点色、
+> 设计点材质也烘焙颜色，所以新增 `core/theme.js` 的 `onThemeChange()` 通知 +
+> `draw()` 里的令牌比对，令牌变化时 `updateGrid(true)` 重建网格、重设设计点颜色并重读
+> clear 色 —— 三维激活期间切主题不需要刷新页面。
 
 - [ ] **Step 2: 视图模块骨架（GL 生命周期 + 状态）**
 
@@ -1047,6 +1086,9 @@ let bar = null;
 let suppressClick = false;
 let downAt = null;
 let lastCounts = { fleet: 0, design: 0, lines: 0 };
+let lastTruncated = false;      // draw() saw more vehicles than MAX_FLEET
+let lastNoAlt = 0;              // positioned vehicles with no reported altitude
+let themeState = { clear: null, grid: null, gridMajor: null, design: null };
 let _target = { x: 0, y: 0, z: 0 };
 let _radius = 50;
 
@@ -1191,7 +1233,9 @@ export function setPreset(name, radiusM) {
 // is z-up.
 export function debugState() {
     const out = { azDeg: 0, elDeg: 0, distM: 0,
-        target: { x: 0, y: 0, z: 0 }, counts: lastCounts, datum: datumState() };
+        target: { x: 0, y: 0, z: 0 }, counts: lastCounts,
+        truncated: lastTruncated, noAlt: lastNoAlt, theme: { ...themeState },
+        datum: datumState() };
     if (!camera || !controls) return out;
     const off = new THREE.Vector3().subVectors(camera.position, controls.target);
     const dist = off.length() || 1;
@@ -1204,7 +1248,7 @@ export function debugState() {
 }
 
 export function _debug() {
-    return { renderer, scene, camera, controls, status: glStatus };
+    return { renderer, scene, camera, controls, status: glStatus, mounted };
 }
 
 function glReady() { return glStatus === 'ok' && mounted && renderer; }
@@ -1338,15 +1382,26 @@ function datumState() {
 
 function scenePoints() {
     const amsl = fleetOriginAmsl();
-    const pts = vehicles().map((v) => ({ x: v.x, y: v.y, z: zOf(v) }));
+    const pts = drawableVehicles().map((v) => ({ x: v.x, y: v.y, z: zOf(v) }));
     for (const d of designPoints()) pts.push(designToScene(d, amsl));
     return pts;
 }
 
+// zOf - the reported AMSL altitude, or NULL when none has been reported.
 function zOf(v) {
-    return typeof v.alt === 'number' && Number.isFinite(v.alt) ? v.alt : 0;
+    return vehicleAltM(v);          // three_math.js: number | null
 }
 ```
+
+> **修正（最终修复波，2026-09-12）**：此处原写
+> `return typeof v.alt === 'number' && Number.isFinite(v.alt) ? v.alt : 0;`。
+> 那让「没报高度」与「高度 0」不可区分：一架还没收到 `GLOBAL_POSITION_INT` 的飞机被画在
+> 地面，它的对位连线从地面拉到 `originAmsl + designed.z`，等于断言「这架低了 600 m」——
+> 与 `three_math.designToScene` 对缺失基准的规则（"drawing it at sea level would be a
+> fabricated altitude"）和 HUD 的 `未知` 处理直接矛盾。现在 `vehicleAltM()` 返回 `null`，
+> `drawableVehicles()` 把这类机排除出三维绘制（不画、不标、不拾取、不产生对位线），
+> `draw()` 把数量以 `noAlt` 暴露给 `debugState()`，HUD 追加
+> `N 架未报高度，未画入三维`，而不是静默省略。
 
 - [ ] **Step 4: `draw()` —— 刷新缓冲、落标、画一帧**
 
@@ -1363,9 +1418,27 @@ export function draw() {
         // needs in that state; the note (showStatusNote) carries the reason.
         return vehicles().length + designPoints().length;
     }
-    const fleet = vehicles();
+    const positioned = vehicles();
+    // 只画报过高度的机；noAlt 报告被排除的数量（见 Step 3 的修正说明）。
+    const all = drawableVehicles();
+    const noAlt = positioned.length - all.length;
+    const truncated = all.length > MAX_FLEET;
+    const fleet = truncated ? all.slice(0, MAX_FLEET) : all;
     const amsl = fleetOriginAmsl();
-    const fog = new THREE.Color(getVar('--fade3d') || '#0A0E13');
+    // 主题切换必须到达「烘焙」的部分：GridHelper 的两个颜色写进了顶点色、设计点材质
+    // 也烘焙了颜色，所以令牌变化时重建/重新上色；clear 色每帧重读。
+    const th = themeColors();
+    if (th.clear !== themeState.clear || th.grid !== themeState.grid
+        || th.gridMajor !== themeState.gridMajor) {
+        themeState = { ...themeState, clear: th.clear, grid: th.grid,
+            gridMajor: th.gridMajor };
+        updateGrid(true);
+    }
+    if (th.design !== themeState.design) {
+        themeState.design = th.design;
+        designMesh.material.color.set(th.design);
+    }
+    const fog = new THREE.Color(th.clear);
 
     const pos = fleetPoints.geometry.getAttribute('position');
     const col = fleetPoints.geometry.getAttribute('color');
@@ -1442,10 +1515,13 @@ export function draw() {
     const segs = updateLines(fleet, amsl);
     updateLabels(fleet);
     lastCounts = { fleet: fleet.length, design: dn, lines: segs };
+    lastNoAlt = noAlt;
     renderer.setClearColor(fog, 1);
     renderer.render(scene, camera);
     if (labelRenderer) labelRenderer.render(scene, camera);
-    return fleet.length + dn;
+    // 没报高度的机仍然匹配过滤条件，#emptystate 不能因此显示；按「有位置」的机计数，
+    // 未报高度的数量由 noAlt / HUD 承担。
+    return positioned.length + dn;
 }
 
 // updateLines - the placement layer, in three dimensions.  Each assigned pair
@@ -1626,27 +1702,44 @@ function ensureBar() {
         const act = b.dataset.cam;
         if (act === 'fit') { fitView(); return; }
         if (act === 'placement') {
-            // the SAME store flag the 2D view uses - one source of truth
-            if (state.showPlacementLayer && state.showPlacementLayer.on) {
-                actions.setShowPlacementLayer(null);
-            } else {
-                actions.setShowPlacementLayer({ on: true,
-                    plan: (state.showPlacementLayer || {}).plan || null });
-            }
+            // 与二维工具条同一个 toggle（core/placement.js）：它会读服务端算一份
+            // plan 并保持刷新。
+            togglePlacementLayer();
             renderSoon();
             return;
         }
         setPreset(act, _radius);
     });
     document.getElementById('stage').appendChild(bar);
+    // 与二维条同一条摆放规则（core/viewbar.js）。
+    unregisterBar = registerViewBar(bar);
 }
 
 function removeBar() {
     if (!bar) return;
+    if (unregisterBar) { unregisterBar(); unregisterBar = null; }
     bar.remove();
     bar = null;
 }
 ```
+
+> **修正（最终修复波，2026-09-12）**：上面两个缺陷都出在这个块里。
+>
+> **① 三维 viewbar 没有 top 偏移。** 原 `ensureBar()` 只 `appendChild(bar)`；
+> `.viewbar` 的 CSS 兜底是 `top: var(--sp-3)`，所以三维条压在 `#filterbar` 上，
+> 正好盖住 点阵/二维/三维 切换器。1280×800 实测：切换器盒 `[839,77,154,36]`，
+> `.viewbar-3d` `[695,81,297,34]`，`document.elementFromPoint`（切换器中心）返回
+> `<button data-cam="fit">框住</button>` —— 三维激活期间切换器完全点不到
+> （`ui_drive` 按选择器派发事件、绕过命中测试，所以没发现）。现在与二维条走同一条
+> 摆放规则 `core/viewbar.js`（filterbar 高 + 12px），并在 window resize 上由该模块
+> 统一重摆；注册返回的注销函数在 `removeBar()` 里调用。
+>
+> **④ 三维「对位」按钮只翻标志、不算 plan。** 原处理器直接
+> `actions.setShowPlacementLayer({on: true, plan: (cur||{}).plan || null})`：会话里第一次
+> 点击只会把按钮点亮、什么都不画，之后也不会刷新。现在与二维入口共用
+> `core/placement.js` 的 `toggle()`（算 plan、缓存、`scheduleRefresh()`）；
+> 视图是否画这一层由注册表的 `caps.placement` 声明，快照处理器读 caps 而不是写
+> 「如果是某个视图」的分支。
 
 - [ ] **Step 6: 跑单测与既有回归**
 
@@ -2598,7 +2691,15 @@ cd Tools/show_gcs && WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.
   --no-sandbox --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland \
   --enable-unsafe-swiftshader 2>&1 | tail -12
 ```
-Expected: 全部 PASS，末行 `ui_drive: 75/75 passed`（56 + 19 条新增）
+Expected: 全部 PASS，末行 `ui_drive: 80/80 passed`（56 + 24 条新增）
+> **修正（最终修复波，2026-09-12）**：75 → 80。本轮新增 5 条断言（全部先跑红再修绿）：
+> `while 3D is active the view switcher is hit-testable`（缺陷 1 的 `elementFromPoint`
+> 断言，正是它的缺失让压住切换器的三维条 shipped）、
+> `a vehicle with no reported altitude is excluded, not drawn at z=0`（缺陷 2，读
+> `debugState().noAlt`）、`clicking 对位 computes a plan and draws 3D placement lines`
+> （缺陷 4，真实舞步集 + 真实按钮点击）、
+> `the light themes re-skin the live 3D scene without a reload`（缺陷 3，读
+> `debugState().theme`）、`leaving 3D unmounts the view`（缺陷 5）。实测数字见证据文档。
 
 - [ ] **Step 3: 无 WebGL 降级路径（同一文件，不带 swiftshader）**
 
@@ -2610,6 +2711,13 @@ cd Tools/show_gcs && WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.
 Expected: 三维相关断言中 `the 3D view reports a usable WebGL context` **FAIL**（这是预期的：无 WebGL），
 其余三维断言同样 FAIL 但**必须优雅失败**——不得抛异常中断整轮、不得白屏。
 把这一条**预期失败**写进 README（下下步），以带 `--enable-unsafe-swiftshader` 的那一轮为准。
+
+> **实测（最终修复波，2026-09-12）**：`ui_drive: 66/80 passed`，`grep -c '^FAIL'` = 14、
+> `grep -c 'ui_drive ERROR'` = **0**（整轮跑完），退出码 1（驱动对 FAIL 的既定约定）。
+> 66 = 56 条既有 + 10 条与环境无关的三维断言（三维块里不依赖真实 WebGL2 的那些）。
+> **三维工具条的点击必须加守卫**（`const b = querySelector(...); if (b) b.click();`）：
+> 无 WebGL 时根本没有 `.viewbar-3d`，无守卫的 `b.click()` 会以
+> `Script failed to execute` 中断整轮 —— 与相机预设那几处同样的写法。
 
 - [ ] **Step 4: 负向对照（证明断言不是空转）**
 

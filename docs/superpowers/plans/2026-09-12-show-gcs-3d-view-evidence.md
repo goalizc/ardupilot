@@ -12,7 +12,8 @@
 命令输出与探针 stdout。
 
 > §1.2、§1.3 与 §2 的截图在修掉 §4 那条标签层缺陷的提交之后重跑/重拍；§1.1 是同一次
-> 复跑的结果。
+> 复跑的结果。**§1.1–§1.3 与 §7 在最终修复波（whole-branch review 的 6 条）之后又整体
+> 重跑了一次**，是同一棵最终树上的数字；§2 的五张截图没有再重拍（说明见 §2.2 末尾）。
 
 ## 1. 回归门（本次实测）
 
@@ -30,10 +31,11 @@ cd Tools/show_gcs && node --test test/
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 15834.224711
+ℹ duration_ms 15675.033006
 ```
 
-退出码 0。**220 pass / 0 fail**（Task 9 冻结时的同名命令也是 220；本次为新一次运行）。
+退出码 0。**220 pass / 0 fail**（Task 9 冻结时的同名命令也是 220；本次为最终修复波
+（§7）之后的新一次运行，数字与 §1.2/§1.3 同一棵树）。
 
 ### 1.2 UI 驱动回归（带 `--enable-unsafe-swiftshader`）
 
@@ -49,29 +51,35 @@ cd Tools/show_gcs && WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.
 ```text
 PASS  三维 view switcher appears and activates
 PASS  the 3D canvas replaces the point canvas
+PASS  while 3D is active the view switcher is hit-testable  -- hit=BUTTON[three3d] barTop=65px barY=134 switchY=80
 PASS  the 3D view reports a usable WebGL context  -- ok
 PASS  the 3D view either renders or explains the missing WebGL
-PASS  the 3D scene holds the fleet and the design points  -- {"azDeg":-45.00000000000001,"elDeg":44.999999999999986,"distM":28.124999999999993,"target":{"x":5,"y":5,"z":7.5},"counts":{"fleet":3,"design":3,"lines":0},"truncated":false,"datum":"known"}
+PASS  the 3D scene holds the fleet and the design points  -- {"azDeg":-45.00000000000001,"elDeg":44.999999999999986,"distM":28.124999999999993,"target":{"x":5,"y":5,"z":7.5},"counts":{"fleet":3,"design":3,"lines":0},"truncated":false,"noAlt":0,"theme":{"clear":"#0A0E13","grid":"#1B2430","gridMajor":"#26313F","design":"#35C4F0"},"datum":"known"}
 PASS  a 3D camera preset moves the camera  -- el 44.999999999999986 -> 89.8999999999998
-PASS  the 3D view projects a vehicle to a screen point  -- {"x":493.2838277919275,"y":171.7488926122754}
+PASS  the 3D view projects a vehicle to a screen point  -- {"x":440.87887607995725,"y":382.33378192576987}
 PASS  clicking a 3D marker opens the vehicle modal
 PASS  an unset datum is reported, not silently treated as 0
 PASS  the degradation note is visible while the datum is unset
 PASS  the degradation note clears once the fleet agrees on a datum
 PASS  a datum the fleet disagrees on is reported as inconsistent
 PASS  the note names the disagreement, not a generic failure
+PASS  a vehicle with no reported altitude is excluded, not drawn at z=0  -- {"noAlt":1,"fleet":2,"lines":0}
 PASS  the placement layer drives 3D lines too
 PASS  the HUD reports the horizontal and vertical deviations apart  -- 平面偏差 0.00 m · 高度偏差 +0.00 m
 PASS  the label layer is visible while the 3D view is active
 PASS  clearing the placement layer clears the 3D lines
+PASS  clicking 对位 computes a plan and draws 3D placement lines  -- showlib=true {"on":true,"lines":3}
+PASS  the light themes re-skin the live 3D scene without a reload  -- {"theme":"light-day","want":"#F4F7FB","clear":"#F4F7FB","grid":"#DCE3EC"}
 PASS  the 3D viewbar is removed once 3D is left
 PASS  the 3D readouts are hidden once 3D is left
+PASS  leaving 3D unmounts the view
 
-ui_drive: 75/75 passed
+ui_drive: 80/80 passed
 ```
 
-退出码 0；`grep -c '^PASS'` = 75、`grep -c '^FAIL'` = 0。**75/75**（56 条既有 + 19 条
-三维新增）。本轮与 §1.3 都在修掉 §4 那条标签层缺陷的提交之后重跑。
+退出码 0；`grep -c '^PASS'` = 80、`grep -c '^FAIL'` = 0、`grep -c 'ui_drive ERROR'` = 0。
+**80/80**（56 条既有 + 24 条三维新增；最终修复波 §7 又加 5 条，分母 75 → 80）。本轮是
+最终修复波之后的最终树。
 
 ### 1.3 同一驱动**不带**该参数（降级路径，按设计失败）
 
@@ -80,55 +88,55 @@ cd Tools/show_gcs && WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.
   --no-sandbox --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland
 ```
 
-三维块原文（行号即原始日志行号）：
+三维块原文：
 
 ```text
-152:PASS  Esc closes the readiness modal
-153:PASS  三维 view switcher appears and activates
-154:PASS  the 3D canvas replaces the point canvas
-155:FAIL  the 3D view reports a usable WebGL context  -- no-webgl
-156:PASS  the 3D view either renders or explains the missing WebGL
-157:FAIL  the 3D scene holds the fleet and the design points  -- {"azDeg":0,"elDeg":0,"distM":0,"target":{"x":0,"y":0,"z":0},"counts":{"fleet":0,"design":0,"lines":0},"truncated":false,"datum":"unknown"}
-158:FAIL  a 3D camera preset moves the camera  -- el 0 -> 0
-160:FAIL  the 3D view projects a vehicle to a screen point  -- null
-161:FAIL  clicking a 3D marker opens the vehicle modal
-162:PASS  an unset datum is reported, not silently treated as 0
-163:FAIL  the degradation note is visible while the datum is unset
-164:FAIL  the degradation note clears once the fleet agrees on a datum
-165:PASS  a datum the fleet disagrees on is reported as inconsistent
-166:FAIL  the note names the disagreement, not a generic failure
-167:FAIL  the placement layer drives 3D lines too
-169:FAIL  the HUD reports the horizontal and vertical deviations apart  -- 当前环境不支持 WebGL，三维视图不可用；请用带硬件加速的浏览器，或给 Electron 加 --enable-unsafe-swiftshader
-170:FAIL  the label layer is visible while the 3D view is active
-171:PASS  clearing the placement layer clears the 3D lines
-172:PASS  the 3D viewbar is removed once 3D is left
-173:PASS  the 3D readouts are hidden once 3D is left
+PASS  三维 view switcher appears and activates
+PASS  the 3D canvas replaces the point canvas
+PASS  while 3D is active the view switcher is hit-testable  -- hit=BUTTON[three3d] barTop=null barY=null switchY=80
+FAIL  the 3D view reports a usable WebGL context  -- no-webgl
+PASS  the 3D view either renders or explains the missing WebGL
+FAIL  the 3D scene holds the fleet and the design points  -- {"azDeg":0,"elDeg":0,"distM":0,"target":{"x":0,"y":0,"z":0},"counts":{"fleet":0,"design":0,"lines":0},"truncated":false,"noAlt":0,"theme":{"clear":null,"grid":null,"gridMajor":null,"design":null},"datum":"unknown"}
+FAIL  a 3D camera preset moves the camera  -- el 0 -> 0
+FAIL  the 3D view projects a vehicle to a screen point  -- null
+FAIL  clicking a 3D marker opens the vehicle modal
+PASS  an unset datum is reported, not silently treated as 0
+FAIL  the degradation note is visible while the datum is unset
+FAIL  the degradation note clears once the fleet agrees on a datum
+PASS  a datum the fleet disagrees on is reported as inconsistent
+FAIL  the note names the disagreement, not a generic failure
+FAIL  a vehicle with no reported altitude is excluded, not drawn at z=0  -- {"noAlt":0,"fleet":0,"lines":0}
+FAIL  the placement layer drives 3D lines too
+FAIL  the HUD reports the horizontal and vertical deviations apart  -- 当前环境不支持 WebGL，三维视图不可用；请用带硬件加速的浏览器，或给 Electron 加 --enable-unsafe-swiftshader
+FAIL  the label layer is visible while the 3D view is active
+PASS  clearing the placement layer clears the 3D lines
+FAIL  clicking 对位 computes a plan and draws 3D placement lines  -- showlib=true {"on":false,"lines":0}
+FAIL  the light themes re-skin the live 3D scene without a reload  -- {"theme":"light-day","want":"#F4F7FB","clear":null,"grid":null}
+PASS  the 3D viewbar is removed once 3D is left
+PASS  the 3D readouts are hidden once 3D is left
+PASS  leaving 3D unmounts the view
 
-ui_drive: 64/75 passed
+ui_drive: 66/80 passed
 ```
 
-（159、168 两行是 Electron 的 `handshake failed` stderr，与判定无关；行号即原始日志行号，
-故不连续。）
+（`drmGetDevices2() has not found any devices`、Electron 的 `handshake failed` 等 stderr 与判定
+无关，此处按 PASS/FAIL 行照抄。）
 
-`grep -c '^PASS'` = 64、`grep -c '^FAIL'` = 11、`grep -c 'ui_drive ERROR'` = **0**：
+`grep -c '^PASS'` = 66、`grep -c '^FAIL'` = 14、`grep -c 'ui_drive ERROR'` = **0**：
 **这一轮没有中断**，照常打印汇总（旧版本会在第 2 个 FAIL 处抛异常终止；Task 9 加的守卫
 让它走完全程）。退出码 1（`failed.length` 非零，符合驱动约定）。
 
-按设计失败的 11 条（全部依赖真实 WebGL2 上下文）：WebGL 上下文可用、场景持有
+按设计失败的 14 条（全部依赖真实 WebGL2 上下文）：WebGL 上下文可用、场景持有
 机队与设计点、相机预设改变相机、机位投影到屏幕点、点选 3D 标记开详情、基准未设置
 提示可见、基准恢复后提示消失、基准不一致文案、对位图层驱动 3D 连线、HUD 分开报两个偏差、
-标签层在三维激活期间可见。
+标签层在三维激活期间可见、**未报高度计数（§7 缺陷 2）**、**对位按钮算 plan（§7 缺陷 4）**、
+**浅色主题重读（§7 缺陷 3，CSS 那半通过、渲染层那半读不到 WebGL 场景）**。
 
-**为什么通过数仍是 64（而不是 65）**：新增的标签层断言只有在三维真的挂载起来
-（WebGL2 可用）时才能成立——`three3d.js` 的 `onEnter()` 在 `mount()` 探测失败时
-先 `showStatusNote()` 再 `return`，标签宿主此时按设计保持隐藏（该状态下场景里没有
-任何 CSS2D 对象）。所以它是**环境相关**的一条，加入的是"按设计失败"的那一组：
-分母 74→75、通过数 64 不变、失败数 10→11。
-
-其余 64 条 = 56 条既有断言 + 8 条与环境无关的三维断言。后 8 条在无 WebGL 时也必须通过，
-它们证明的正是降级路径本身：视图切换按钮出现并激活、`#three` 换下 `#points`、
+**为什么通过数是 66**：56 条既有断言 + **10 条与环境无关的三维断言**。后 10 条在无 WebGL
+时也必须通过，它们证明的正是降级路径本身：视图切换按钮出现并激活、`#three` 换下 `#points`、
+**三维激活期间切换器仍可命中（§7 缺陷 1；无 WebGL 时没有三维工具条，所以天然不被压住）**、
 "要么渲染要么说明 WebGL 缺失"、基准未设置/不一致仍被如实上报、收起对位图层后连线为 0、
-离开三维后 viewbar 移除、读数隐藏。
+离开三维后 viewbar 移除、读数隐藏、**离开三维后 `mounted === false`（§7 缺陷 5）**。
 
 ## 2. 截图（人工证据）
 
@@ -196,6 +204,12 @@ labels[5-datum-unset.png]        = {"cls":"","kids":1,"display":"block","visible
 ```
 
 （修复前同一探针测到的是 `{"cls":"hidden","kids":1,"display":"none"}`——见 §4。）
+
+> **说明（最终修复波，§7）**：这五张图摄于最终修复波之前，所以图里的三维工具条仍停在
+> 旧偏移（压在切换器上，缺陷 1），浅色主题也不在图里（五张都是深色主题）。场景内容
+> （机队/设计点/对位线/基准降级）与表中 `debugState()` 的字段仍然成立；`debugState()`
+> 之后新增了 `noAlt` 与 `theme` 两个字段，不影响表里列出的旧字段。本轮**没有**重拍
+> 截图。
 
 ## 3. 本子项目查出并修掉的四个既有缺陷
 
@@ -338,4 +352,68 @@ labels[5-datum-unset.png]        = {"cls":"","kids":1,"display":"block","visible
 - 提交信息：`docs: add the 3D view S1 evidence`（首次入库，5 张截图 + 本文档）。
 - 标签层缺陷修复后重拍五张截图并更新本文档：提交
   `docs: re-capture the 3D evidence with the label layer visible`。
+- 最终修复波（§7）分两个提交，一个子系统一个：
+  `Tools: show_gcs fix the 3D viewbar, altitude, theme and placement`（产品 + 驱动）
+  与 `docs: correct the 3D view plan for the final fix wave`（计划 + 本文档）。
 - 截图目录：`docs/superpowers/plans/2026-09-12-show-gcs-3d-view-evidence/`（5 张）。
+
+## 7. 最终修复波（2026-09-12，whole-branch review 的 6 条）
+
+六条缺陷都由 reviewer 在真实渲染器里量到；下表是**本轮修复后**的实测，并给出修复前同一
+测量的对照（RED）。新增断言全部先跑红、再修绿。
+
+| # | 缺陷 | 修复前（RED） | 修复后（GREEN） |
+|---|---|---|---|
+| 1 | 三维 viewbar 压住 点阵/二维/三维 切换器 | `elementFromPoint`（切换器中心）= `<button data-cam="placement">`，`barTop=12px barY=81 switchY=80` | `elementFromPoint` = 切换器按钮，`barTop=65px barY=134 switchY=80` |
+| 2 | 没报高度的机被画在 z=0 并伪造偏差 | `{"fleet":3,"lines":1}`（被剥掉 `alt` 的机仍计入、仍画出连线） | `{"noAlt":1,"fleet":2,"lines":0}` |
+| 3 | 浅色主题不重刷三维场景 | `data-theme='light-day'` 时 `--fade3d` 仍 `#0A0E13` | `{"theme":"light-day","want":"#F4F7FB","clear":"#F4F7FB","grid":"#DCE3EC"}` |
+| 4 | 三维「对位」只翻标志、不算 plan | `showlib=true {"on":true,"lines":0}` | `showlib=true {"on":true,"lines":3}` |
+| 5 | `unmount` 是死代码 | `_debug().mounted` 恒 `true` → 断言 FAIL | `PASS leaving 3D unmounts the view`（`mounted === false`） |
+| 6 | `no-vendor` 降级路径不可达 | 静态 import：vendor 缺失 → 整个模块图 reject → 白屏 | `{"status":"no-vendor","noteHidden":false,"noteDatum":"unavailable","noteText":"three.js 资源加载失败，三维视图不可用","emptystate":false,"active":true}` |
+
+实现落点：
+
+- **1**：新增 `renderer/core/viewbar.js` —— 二维/三维共用一条摆放规则（filterbar 高 +
+  12px）与单一 resize 处理器；三维条在 `removeBar()` 里注销注册，不再各自加监听。
+- **2**：`renderer/views/three_math.js` 新增 `vehicleAltM()`（`null` = 未报高度）；
+  `three3d.js` 的 `zOf()` 返回 `null`、新增 `drawableVehicles()`：未报高度的机不画、不标、
+  不拾取、不产生对位线，`debugState().noAlt` 与 HUD 的 `N 架未报高度，未画入三维`
+  如实给出数量。
+- **3**：`tokens.css` 的 `light-day`/`light-paper`/`light-frost` 各补
+  `--grid3d`/`--grid3d-major`/`--fade3d`（取自本主题的页面底色与内嵌色阶）；
+  `core/theme.js` 新增 `onThemeChange()`；`three3d.draw()` 比对令牌，变化时
+  `updateGrid(true)` 重建网格、重设设计点颜色，clear 色每帧重读。
+- **4**：新增 `renderer/core/placement.js`（唯一的 toggle/refresh 实现），二维条与三维
+  「对位」都调它的 `toggle()`；视图是否画这一层由注册表的 `caps.placement` 声明，
+  快照处理器读 caps，没有「如果是某个视图」的分支。
+- **5**：`app.js` 切换视图时调用离开视图的 `unmount()`。**选择接线而不是删钩子**：注册表
+  已经声明它，且 `mounted = false` 还能挡住已经排进 rAF 的那一帧画进隐藏的三维画布。
+- **6**：`app.js` 的 `three3d` 改成 try 内的动态 `import()`，失败时注册降级视图
+  （`status/statusText/mount/unmount/resize/onEnter/onLeave/draw/hit`，写
+  `canvas.dataset.threeStatus='no-vendor'` 与 `#three-note` 的方向性文案）。
+
+缺陷 6 用一次性探针在**真实应用**里验证：把 `renderer/vendor/three/three.module.js`
+临时移开，跑隐藏 offscreen 窗口 + 与 `ui_drive` 相同参数的探针，点「三维」后读到上表的
+`status/noteText`；探针与临时改名都已还原/删除。这条路径**不进 `ui_drive`**：它需要破坏
+vendor 树，不适合当常驻回归门。
+
+驱动侧的两处必要配套（都不是放宽断言）：
+
+- 三维机队 fixture 现在给三架机都发 `altM`。旧 fixture 里 2、3 号没报高度，等于把
+  「机队」和「可画子集」混为一谈；修复 2 之后 `counts.fleet` 只剩 1，旧断言随之变红。
+  未报高度的场景改由**单独一条**断言覆盖（同步剥掉一架的 `alt` 后读 `noAlt`）。
+- `ui_drive` 在点第一个切换器之前 `waitFor('#filterbar [data-view="plane2d"]')`：静态
+  shell id 立即可见，而 `app.js` 多了动态 import 的 await，抢跑会在 `null` 上 click，
+  以 `Script failed to execute` 中断整轮。
+
+门（本轮最终树，原文见 §1）：
+
+- `cd Tools/show_gcs && node --test test/` → **220 pass / 0 fail**，退出码 0。
+- `ui_drive --enable-unsafe-swiftshader` → **80/80**，`^FAIL` = 0、`ui_drive ERROR` = 0，退出码 0。
+- 同一命令不带该参数 → **66/80**，`^FAIL` = 14、`ui_drive ERROR` = **0**（整轮跑完），退出码 1。
+
+新增的 5 条断言：`while 3D is active the view switcher is hit-testable`、
+`a vehicle with no reported altitude is excluded, not drawn at z=0`、
+`clicking 对位 computes a plan and draws 3D placement lines`、
+`the light themes re-skin the live 3D scene without a reload`、
+`leaving 3D unmounts the view`。
