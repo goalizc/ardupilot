@@ -968,6 +968,41 @@ function main() {
             check('the label layer is visible while the 3D view is active',
                 await js(win, `!document.getElementById('three-labels')
                     .classList.contains('hidden')`));
+            // 标签底片也必须取自主题 token：写死的 rgba(8,11,15,.7) 在任何主题
+            // 下都是同一个深色，而颜色是 --text 的——light-day 的 --text 是
+            // #182230，于是深字压深底（按两个颜色算约 2:1），第⑥张证据图里就是
+            // 这种低对比。判据取"随主题变"：同一个 .lbl3d 元素在 night-cyan 与
+            // light-day 下读到不同的 background-color，字面量（与主题无关）
+            // 必然相等而变红，token 化必然不等而变绿。断言绝不能因为"没有元素"
+            // 静默通过：本段之前已 actions.select(1)，先等 updateLabels() 真的把
+            // .lbl3d 建出来；万一（无 WebGL 时场景根本没建）没有，就照标签层
+            // 的写法补一个同 class 的元素读 CSS，读完移除以不留痕迹。
+            await waitFor(win, `${exists('#three-labels .lbl3d')}`, 1500,
+                '3D label element').catch(() => null);
+            const chipColour = await js(win, `(() => {
+                const host = document.getElementById('three-labels');
+                let el = host.querySelector('.lbl3d');
+                const real = !!el;
+                if (!el) {
+                    el = document.createElement('div');
+                    el.className = 'lbl3d';
+                    el.textContent = 'probe';
+                    host.appendChild(el);
+                }
+                const html = document.documentElement;
+                const theme = html.dataset.theme;
+                const bg = () => getComputedStyle(el).backgroundColor;
+                html.dataset.theme = 'night-cyan';
+                const night = bg();
+                html.dataset.theme = 'light-day';
+                const light = bg();
+                html.dataset.theme = theme;
+                if (!real) el.remove();
+                return { real, night, light }; })()`);
+            check('the 3D label chip background comes from the theme tokens',
+                !!(chipColour && chipColour.night && chipColour.light
+                    && chipColour.night !== chipColour.light),
+                JSON.stringify(chipColour));
             await js(win, `(async () => {
                 const { actions } = await import('./core/state.js');
                 actions.clearSelection(); return true; })()`);

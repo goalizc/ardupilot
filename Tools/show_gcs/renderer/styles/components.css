@@ -431,7 +431,7 @@ tbody tr:last-child td { border-bottom: 0; }
   pointer-events: none; }
 #three-labels.hidden { display: none; }
 #three-labels .lbl3d { position: absolute; font: 11px var(--font-mono);
-  color: var(--text); background: rgba(8, 11, 15, 0.7); padding: 1px 4px;
+  color: var(--text); background: var(--bg-inset); padding: 1px 4px;
   border-radius: 3px; white-space: nowrap; }
 /* 三维提示/读数：状态提示与偏差读数共用一条 HUD。 */
 #three-note { position: absolute; left: 50%; bottom: 16px;
