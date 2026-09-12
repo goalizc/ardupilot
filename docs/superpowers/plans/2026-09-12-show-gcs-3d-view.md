@@ -1757,6 +1757,27 @@ if (require.main === module) main();
 module.exports = { buildShow };
 ```
 
+- [ ] **Step 3b: 让生成器 CLI 能产出高度（否则 Task 10 的证据图无法演示分层）**
+
+现在 `main()` 调的是 `buildShow(p.x, p.y, i + 1, durationMs, 8)`，没有 `opts.zM`，`layout()` 也没有
+高度概念——于是 `zM` 只被单测覆盖，**仓库里没有任何一条端到端数据带非零设计高度**，三维视图最该
+展示的"设计点在离地某高度悬浮"就没法在证据图里出现。给 CLI 加一个统一高度选项：
+
+```js
+    let altM = 0;                                   // design height, up positive
+    if ('--alt-m' in args) {
+        altM = Float64(args[args.indexOf('--alt-m') + 1]);
+    }
+```
+
+并把文件生成循环里的调用改为：
+
+```js
+        const buf = buildShow(p.x, p.y, i + 1, durationMs, 8, { zM: altM });
+```
+
+（`--alt-m` 只给统一高度就够演示；分层排布属编排工具的职责，不在本计划范围。）
+
 - [ ] **Step 4: 改 `showlib.js`：接受 v1/v2、提取 z**
 
 `fleet/showlib.js` 中版本判定与首帧解析替换为：
@@ -1788,10 +1809,52 @@ module.exports = { buildShow };
 `fleet/showlib.js` 顶部 `const { nedToDesign } = require('./geo.js');` 若因此不再被本文件使用，
 一并删掉该 require（不要留下未使用的导入）。
 
+- [ ] **Step 4b: `loadShowset` 必须保留解析出来的 z（否则本功能端到端不可见）**
+
+`fleet/showlib.js` 的 `loadShowset` 现在按元数据**整体替换** `designed`，而 `show-init.json` 的
+entries 只有 `x`/`y`（`make_showset.js` 写的就是 `{file, x, y}`），于是 z 被丢掉——**任何带 init 的
+真实舞步集，三维设计点都会平铺在零高度**，正是本功能要展示的东西。`loadShowset` 的两个调用点
+（`fleet/gcs_core.js` 的 `showlibLoadSet` 与 zip 路径）都走这条分支。
+
+替换为（z 取解析值；若将来 init 里带 z，则以 init 为准）：
+
+```js
+        const meta = byFile[f.name];
+        // x/y come from the show-init metadata (the assigned formation slot -
+        // gen_show.py files hover at the origin for their first frames, so the
+        // first position frame is NOT the slot), but the HEIGHT only exists in
+        // the file.  Taking the meta wholesale dropped z and flattened every
+        // design point onto the ground, which is the one thing the 3D view is
+        // for; a future init that carries its own z still wins.
+        const designed = meta
+            ? { x: +meta.x, y: +meta.y,
+                z: meta.z !== undefined ? +meta.z : r.info.designed.z }
+            : r.info.designed;
+```
+
+并在 `test/showlib.test.js` 追加一条断言（**当前必须失败**）：
+
+```js
+test('loadShowset keeps the height the file carries', () => {
+    const buf = buildShow(12, -7, 3, 1000, 2, { zM: 8 });
+    const r = loadShowset('demo', {
+        files: [{ name: 'show-01.show', buf }],
+        initText: JSON.stringify({ origin_required: true, units: 'm',
+            entries: [{ file: 'show-01.show', x: 0, y: 12 }] }),
+    });
+    assert.strictEqual(r.ok, true, r.reason);
+    assert.strictEqual(r.showset.files[0].designed.x, 0);    // meta wins x
+    assert.strictEqual(r.showset.files[0].designed.y, 12);   // meta wins y
+    assert.strictEqual(r.showset.files[0].designed.z, 8);    // file wins z
+});
+```
+
+（`loadShowset` 已在该测试文件顶部导入；若没有，补进 require 列表。）
+
 - [ ] **Step 5: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/showlib.test.js && node --test test/ 2>&1 | tail -3`
-Expected: showlib 全绿；总数 `pass 210`（206 + 4）
+Expected: showlib 全绿；总数 `pass 211`（206 + 5）
 
 - [ ] **Step 6: 提交**
 
@@ -1930,7 +1993,7 @@ Expected: FAIL —— `t.altM` 为 undefined、`snap.originAmsl` 为 undefined
 - [ ] **Step 6: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/ 2>&1 | tail -3`
-Expected: `pass 214`（210 + 4）
+Expected: `pass 215`（211 + 4）
 
 - [ ] **Step 7: 提交**
 
@@ -2004,7 +2067,7 @@ Expected: FAIL —— `expected one datum read, got 0`
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/fleet_link.test.js && node --test test/ 2>&1 | tail -3`
-Expected: `pass 215`（214 + 1）
+Expected: `pass 216`（215 + 1）
 
 - [ ] **Step 5: 提交**
 
@@ -2165,7 +2228,7 @@ cd Tools/show_gcs && node --test test/ 2>&1 | tail -3
 WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
   --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland 2>&1 | tail -3
 ```
-Expected: `pass 216`（215 + 本任务 1 条）；`ui_drive: 56/56 passed`
+Expected: `pass 217`（216 + 本任务 1 条）；`ui_drive: 56/56 passed`
 
 - [ ] **Step 8: 提交**
 
@@ -2498,5 +2561,6 @@ git commit -m "docs: add the 3D view S1 evidence"
 - **`verticalDeviationM` 的符号是跨任务契约**：`(amsl + designed.z) − alt`（spec §3.7），**正 = 设计点在飞机之上（飞机偏低）**。Task 8 的 HUD 直接格式化它，不得再翻符号。
 - `state.showDatum` 在 Task 8 定义；Task 4 的 `fleetOriginAmsl`/`datumState` 按 `state.showDatum || null` 读取，因此 **Task 8 之前三维仍可用**（`datum === 'unknown'`，只是不比较高度）。
 - `filters.js` 的 `alt → altM` 与 `telemetry.js` 产出的 `altM` 一致；快照车辆字段是 `alt`（Task 6），Task 4 的 `zOf()` 读 `v.alt`。
-- `make_showset.buildShow(xe, yn, droneId, durationMs, count, opts)` 的 `opts.{version, zM}` 与 Task 5 的测试调用一致；`parseShow` 返回 `designed.{x,y,z}`，其中 `z` 向上为正（`nedToDesign` 内已翻符号）。
+- `make_showset.buildShow(xe, yn, droneId, durationMs, count, opts)` 的 `opts.{version, zM}` 与 Task 5 的测试调用一致；`parseShow` 返回 `designed.{x,y,z}`，**直读文件帧**：`pos_x=东, pos_y=北, pos_z=上正`（`ShowFile.h:60-62` + `AC_ShowManager.cpp:563,572`），既不换轴也不取负。
+- `loadShowset` 的 x/y 取 `show-init.json`、**z 取文件解析值**（init 里没有 z）；三维的 `designZFor` 依赖这条，Step 4b 有对应断言。
 - Task 4 的 `ensureBar()/removeBar()` 用 `data-cam` 命名空间，与二维 viewbar 的 `data-act`/`data-zb` 不重叠；`.viewbar-3d` 只在三维激活期间存在，既有 `#stage .viewbar button[data-act=...]` 断言始终只匹配到二维那一个。
