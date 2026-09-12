@@ -699,6 +699,213 @@ function main() {
             await waitFor(win, `!(${modalOpen})`, 3000, 'readiness closed');
             check('Esc closes the readiness modal', true);
 
+            // ---- 三维 viewMode ---------------------------------- //
+            // WebGL only exists here with --enable-unsafe-swiftshader; this
+            // block asserts the wiring, never pixels or frame rate.
+            const now3 = Date.now();
+            const M3 = inst.manager;
+            // three vehicles on a 600 m datum; #1 sits 5 m above it, so the
+            // height comparison has something to compare
+            M3.onTelemetry(1, { lat: -35.353261, lon: 149.175230, altM: 605.0 },
+                now3);
+            M3.onTelemetry(2, { lat: -35.353351, lon: 149.175230 }, now3);
+            M3.onTelemetry(3, { lat: -35.353261, lon: 149.175320 }, now3);
+            for (const s of [1, 2, 3]) {
+                M3.onParamValue(s, 'SHOW_ORIGIN_AMSL', 600000, now3);
+            }
+            inst.planeOrigin = { lat: -35.353261, lng: 149.175230,
+                orientation: 0 };
+            // a show set in the store, so the design layer and the datum
+            // degradation both have something to draw
+            await js(win, `(async () => {
+                const { actions } = await import('./core/state.js');
+                actions.setShowlib({ name: 'ui-drive', files: [
+                    { name: 'show-01.show', designed: { x: 0, y: 0, z: 5 } },
+                    { name: 'show-02.show', designed: { x: 0, y: 10, z: 5 } },
+                    { name: 'show-03.show', designed: { x: 10, y: 0, z: 10 } },
+                ] });
+                return true; })()`);
+            await js(win, `document.querySelector(
+                '#filterbar [data-view="three3d"]').click()`);
+            await waitFor(win, `document.querySelector(
+                '#filterbar [data-view="three3d"]')
+                .classList.contains('active')`, 3000, '3D view active');
+            check('三维 view switcher appears and activates', true);
+            check('the 3D canvas replaces the point canvas',
+                await js(win, `!document.getElementById('three').classList
+                    .contains('hidden')
+                    && document.getElementById('points').classList
+                    .contains('hidden')`));
+            check('the 3D view reports a usable WebGL context',
+                await js(win, `document.getElementById('three')
+                    .dataset.threeStatus === 'ok'`),
+                await js(win, `document.getElementById('three')
+                    .dataset.threeStatus`));
+            // environment-agnostic: passes in the swiftshader run (nothing to
+            // explain) AND in the no-WebGL run (the note must say why)
+            check('the 3D view either renders or explains the missing WebGL',
+                await js(win, `(() => {
+                    const cv = document.getElementById('three');
+                    const note = document.getElementById('three-note');
+                    if (cv.dataset.threeStatus === 'ok') return true;
+                    return !note.classList.contains('hidden')
+                        && note.dataset.datum === 'unavailable'
+                        && note.textContent.includes('WebGL'); })()`));
+            check('the 3D scene holds the fleet and the design points',
+                await js(win, `(async () => {
+                    const m = await import('./views/three3d.js');
+                    const d = m.debugState();
+                    return d.counts.fleet === 3 && d.counts.design === 3
+                        && d.datum === 'known';
+                })()`), await js(win, `(async () => {
+                    const m = await import('./views/three3d.js');
+                    return JSON.stringify(m.debugState()); })()`));
+
+            // camera preset actually moves the camera (read state, not pixels).
+            // Without WebGL there is no viewbar to click and no camera to move:
+            // the click is guarded rather than dereferenced so the run records
+            // FAILs for the rest of the block instead of aborting the round.
+            const before3d = await js(win, `(async () => {
+                const m = await import('./views/three3d.js');
+                return m.debugState().elDeg; })()`);
+            await js(win, `(() => {
+                const b = document.querySelector(
+                    '.viewbar-3d [data-cam="top"]');
+                if (b) b.click();
+                return !!b; })()`);
+            const after3d = await js(win, `(async () => {
+                const m = await import('./views/three3d.js');
+                return m.debugState().elDeg; })()`);
+            check('a 3D camera preset moves the camera',
+                Math.abs(after3d - before3d) > 20,
+                `el ${before3d} -> ${after3d}`);
+
+            // picking.  Three preconditions, each of which the first draft of
+            // this block got wrong: the fleet must have REACHED the renderer
+            // (a projection before that is null), the camera must be framing it
+            // (onEnter ran before the data arrived), and a null projection is a
+            // FAIL to record - never a dereference that aborts the round.
+            await waitFor(win, `(async () => {
+                const m = await import('./views/three3d.js');
+                return m.debugState().counts.fleet === 3; })()`, 6000,
+                '3D fleet count').catch(() => null);
+            await js(win, `(() => {
+                const b = document.querySelector(
+                    '.viewbar-3d [data-cam="fit"]');
+                if (b) b.click();
+                return !!b; })()`);
+            await sleep(250);
+            const pickPoint = await js(win, `(async () => {
+                const m = await import('./views/three3d.js');
+                return m.screenPointForSysid(1) || null; })()`);
+            check('the 3D view projects a vehicle to a screen point',
+                !!pickPoint, JSON.stringify(pickPoint));
+            const isModal = `!!document.querySelector('#modal-root .modal')`;
+            if (pickPoint) {
+                await js(win, `(() => {
+                    const cv = document.getElementById('three');
+                    const r = cv.getBoundingClientRect();
+                    const base = { bubbles: true, button: 0,
+                        clientX: r.left + ${pickPoint.x},
+                        clientY: r.top + ${pickPoint.y} };
+                    cv.dispatchEvent(new MouseEvent('mousedown', base));
+                    cv.dispatchEvent(new MouseEvent('click', base));
+                    return true; })()`);
+                await waitFor(win, isModal, 4000, '3D pick opens the modal')
+                    .catch(() => null);
+            }
+            check('clicking a 3D marker opens the vehicle modal',
+                await js(win, `${textOf('#modal-root')}.includes('Unit-1')`));
+            await js(win, `(async () => {
+                const { actions } = await import('./core/state.js');
+                actions.clearSelection(); return true; })()`);
+
+            // datum degradation: 0 mm means "unset" and must not be drawn as
+            // a sea-level origin
+            for (const s of [1, 2, 3]) {
+                M3.onParamValue(s, 'SHOW_ORIGIN_AMSL', 0, now3);
+            }
+            await sleep(400);
+            check('an unset datum is reported, not silently treated as 0',
+                await js(win, `(async () => {
+                    const m = await import('./views/three3d.js');
+                    return m.debugState().datum === 'unknown'; })()`));
+            check('the degradation note is visible while the datum is unset',
+                await js(win, `(() => {
+                    const n = document.getElementById('three-note');
+                    return !!n && !n.classList.contains('hidden')
+                        && n.dataset.datum === 'unknown'
+                        && n.textContent.includes('未比较高度'); })()`));
+            for (const s of [1, 2, 3]) {
+                M3.onParamValue(s, 'SHOW_ORIGIN_AMSL', 600000, now3);
+            }
+            await sleep(400);
+            check('the degradation note clears once the fleet agrees on a datum',
+                await js(win, `document.getElementById('three-note')
+                    .classList.contains('hidden')`));
+            M3.onParamValue(3, 'SHOW_ORIGIN_AMSL', 640000, now3);
+            await sleep(400);
+            check('a datum the fleet disagrees on is reported as inconsistent',
+                await js(win, `(async () => {
+                    const m = await import('./views/three3d.js');
+                    return m.debugState().datum === 'inconsistent'; })()`));
+            check('the note names the disagreement, not a generic failure',
+                await js(win, `(() => {
+                    const n = document.getElementById('three-note');
+                    return !!n && !n.classList.contains('hidden')
+                        && n.dataset.datum === 'inconsistent'; })()`));
+            M3.onParamValue(3, 'SHOW_ORIGIN_AMSL', 600000, now3);
+            await sleep(200);
+
+            // placement layer is the SAME toggle as the 2D view
+            await js(win, `(async () => {
+                const { actions } = await import('./core/state.js');
+                actions.setShowPlacementLayer({ on: true, plan: {
+                    orientation: 0, match: [{ file: 'show-01.show', sysid: 1,
+                        dev: 0.4, siteEast: 0, siteNorth: 0 }],
+                    overDev: [], missingFiles: [], conflicts: [],
+                    devThreshold: 1 } });
+                return true; })()`);
+            await sleep(300);
+            check('the placement layer drives 3D lines too',
+                await js(win, `(async () => {
+                    const m = await import('./views/three3d.js');
+                    return m.debugState().counts.lines >= 1; })()`));
+            // both deviations reported as separate numbers, never summed
+            await js(win, `(async () => {
+                const { actions } = await import('./core/state.js');
+                actions.select(1); return true; })()`);
+            await sleep(300);
+            check('the HUD reports the horizontal and vertical deviations apart',
+                await js(win, `(() => {
+                    const t = document.getElementById('three-note').textContent;
+                    return t.includes('平面偏差') && t.includes('高度偏差'); })()`),
+                await js(win, `document.getElementById('three-note').textContent`));
+            await js(win, `(async () => {
+                const { actions } = await import('./core/state.js');
+                actions.clearSelection(); return true; })()`);
+            check('clearing the placement layer clears the 3D lines',
+                await js(win, `(async () => {
+                    const { actions } = await import('./core/state.js');
+                    actions.setShowPlacementLayer(null);
+                    await new Promise((r) => setTimeout(r, 250));
+                    const m = await import('./views/three3d.js');
+                    return m.debugState().counts.lines === 0; })()`));
+
+            await js(win, `document.querySelector(
+                '#filterbar [data-view="plane2d"]').click()`);
+            await waitFor(win, `document.querySelector(
+                '#filterbar [data-view="plane2d"]')
+                .classList.contains('active')`, 3000, 'back to 2D');
+            check('the 3D viewbar is removed once 3D is left',
+                await js(win, `!document.querySelector('.viewbar-3d')`));
+            // the DOM readouts live outside the canvas registry, so nothing but
+            // onLeave() hides them; a stale one lands exactly on the 2D view's
+            // own scale-readout corner (the project's one-readout rule)
+            check('the 3D readouts are hidden once 3D is left', await js(win,
+                `['three-note', 'three-scale'].every((id) =>
+                    document.getElementById(id).classList.contains('hidden'))`));
+
             const failed = results.filter((r) => !r.pass);
             console.log(`\nui_drive: ${results.length - failed.length}/${results.length} passed`);
             if (failed.length) exitCode = 1;

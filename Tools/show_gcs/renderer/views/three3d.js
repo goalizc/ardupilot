@@ -405,6 +405,12 @@ export function draw() {
     for (let i = fleet.length; i < MAX_FLEET; i++) pos.setXYZ(i, 0, PARKED_M, 0);
     pos.needsUpdate = true;
     col.needsUpdate = true;
+    // three's Points raycast computes boundingSphere once and then caches it,
+    // so the FIRST raycast decides the sphere forever: one that lands while
+    // every slot is still parked caches r=0 at PARKED_M and hit() rejects every
+    // later ray before it tests a single point, killing click-to-select.  Keep
+    // the sphere in step with the writes above.
+    fleetPoints.geometry.computeBoundingSphere();
 
     // shaped markers only for the subset that must stand out
     const shaped = { circle: [], diamond: [], square: [] };

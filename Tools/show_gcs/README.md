@@ -106,6 +106,10 @@ WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
 node tools/bench.js --count 1000 --seconds 30   # 千车消息管线基准
 ```
 
+三维视图需要 WebGL：本机（WSL，无 GPU）跑 `ui_drive` 的三维断言**必须**
+加 `--enable-unsafe-swiftshader`，否则 WebGL2 不可用（属预期失败，见该节说明）。
+真实使用走浏览器模式（硬件加速），性能以浏览器实测为准。
+
 分层：纯逻辑必单测（`node --test`）、UI 交互必驱动回归（`tools/ui_drive.js`）、
 patch 必验证（改 HTML/CSS/JS 后核对 id/类并跑回归）——见 DESIGN.md。
 
