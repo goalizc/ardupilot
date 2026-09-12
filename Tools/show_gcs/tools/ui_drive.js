@@ -1528,6 +1528,85 @@ function main() {
             await closePop();
             await switchView('plane2d');
 
+            // ---- 基准面五态：视图按解析结果画，并说明来源 ------------- //
+            // 接在上一段之后：此时基准面已清除、固件值仍是 0（未设置），机队
+            // 可推算 600 m。
+            const datumStateNow = () => js(win, `(async () => {
+                const m = await import('./views/three3d.js');
+                return m.debugState().datum; })()`);
+
+            // ① 操作员指定 615 m：必须报 manual（既不是固件的 known，也不是
+            //    推算的 derived）。这一条不需要 WebGL。
+            await rightClick2d(1);
+            const setOK2 = await clickItem('set');
+            await sleep(400);
+            check('an operator datum is reported as manual',
+                setOK2 === true && (await datumStateNow()) === 'manual',
+                `${setOK2} ${await datumStateNow()}`);
+
+            // ② 网格平面落在操作员指定的 615，而不是推算的 600（两者可区分，
+            //    见上一段的取样注释）
+            await switchView('three3d');
+            await sleep(300);          // 等这次进入三维的 resize/栅格重建落地
+            const gridManual = await js(win, `(async () => {
+                const m = await import('./views/three3d.js');
+                const d = m._debug();
+                if (!d.scene || !d.scene._grid) {
+                    return { ok: false, why: 'no scene (no WebGL)' };
+                }
+                return { ok: true, z: d.scene._grid.position.z }; })()`);
+            check('the 3D grid sits on the operator datum',
+                !!(gridManual && gridManual.ok)
+                    && Math.abs(gridManual.z - 615) < 1,
+                JSON.stringify(gridManual));
+
+            // ③ 机上基准 608 与操作员的 615 差 7 m：飞机是按固件值飞的，必须
+            //    持续提示（不是一次性 toast，也不阻断操作）
+            for (const s of [1, 2, 3, 4]) {
+                M3.onParamValue(s, 'SHOW_ORIGIN_AMSL', 608000, now3);
+            }
+            await sleep(500);
+            check('a manual datum that disagrees with the fleet is called out',
+                await js(win, `(() => {
+                    const n = document.getElementById('three-note');
+                    return !!n && !n.classList.contains('hidden')
+                        && n.textContent.includes('不一致')
+                        && n.textContent.includes('7.0')
+                        && n.dataset.datumWarn === 'manual-differs'; })()`),
+                await js(win, `document.getElementById('three-note')
+                    .textContent`));
+
+            // ④ 固件值回 0 + 清除手动值 -> 回到推算基准 600；网格必须跟着走
+            //    （615 -> 600 两个值可区分，见上一段的取样注释）
+            for (const s of [1, 2, 3, 4]) {
+                M3.onParamValue(s, 'SHOW_ORIGIN_AMSL', 0, now3);
+            }
+            await switchView('plane2d');
+            await rightClick2d(1);
+            const clearOK2 = await clickItem('clear');
+            await sleep(400);
+            // setOK2/clearOK2 一起判：没有它们，RED 那轮（基准面从未设上）
+            // 会因为"本来就是 derived"而假绿。
+            check('clearing the operator datum falls back to the derived one',
+                setOK2 === true && clearOK2 === true
+                    && (await datumStateNow()) === 'derived',
+                `${setOK2} ${clearOK2} ${await datumStateNow()}`);
+            await switchView('three3d');
+            await sleep(300);          // 同上：栅格重建落在这之后的帧里
+            const gridDerived = await js(win, `(async () => {
+                const m = await import('./views/three3d.js');
+                const d = m._debug();
+                if (!d.scene || !d.scene._grid) {
+                    return { ok: false, why: 'no scene (no WebGL)' };
+                }
+                return { ok: true, z: d.scene._grid.position.z }; })()`);
+            check('the grid follows the datum back to the derived one',
+                setOK2 === true && clearOK2 === true
+                    && !!(gridDerived && gridDerived.ok)
+                    && Math.abs(gridDerived.z - 600) < 1,
+                JSON.stringify(gridDerived));
+            await switchView('plane2d');
+
             const failed = results.filter((r) => !r.pass);
             console.log(`\nui_drive: ${results.length - failed.length}/${results.length} passed`);
             if (failed.length) exitCode = 1;

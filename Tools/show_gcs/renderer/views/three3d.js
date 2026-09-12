@@ -25,7 +25,7 @@ import * as vehicle from '../panels/vehicle.js';
 import { gridStepM, designToScene, originAmslKnown, horizontalDeviationM,
     verticalDeviationM, altScaleText, cameraPresets, sphericalToPosition,
     fitBounds, ndcToScreen, pickRadiusWorld, vehicleAltM,
-    impliedSiteAmsl } from './three_math.js';
+    impliedSiteAmsl, resolveDatum, manualAmslOf } from './three_math.js';
 
 const canvas = document.getElementById('three');
 const labelHost = document.getElementById('three-labels');
@@ -404,27 +404,21 @@ function derivedSiteAmsl() {
     return out ? out.amsl : null;
 }
 
-// fleetOriginAmsl - the firmware's fleet-wide datum, and nothing else: non-null
-// only while SHOW_ORIGIN_AMSL is set AND the fleet agrees on it.  A datum the
-// vehicles disagree on is deliberately NOT replaced by the derivation: an
-// operator has a parameter to fix there, and covering it with a computed value
-// would hide that from them (see datumState).  Deciding what stands in for a
-// missing datum is datumForScene()'s job alone, so this helper carries no
-// fallback of its own and returns null for every state without a usable
-// firmware datum.
-function fleetOriginAmsl() {
-    const d = state.showDatum;
-    if (d && originAmslKnown(d.amsl) && d.consistent !== false) return d.amsl;
-    return null;
+// resolveNow - 所有基准面消费者共用的唯一一次判定，这样"状态词/取值/提示"
+// 三者不可能互相矛盾。
+function resolveNow() {
+    return resolveDatum({ firmware: state.showDatum,
+        manual: manualAmslOf(state.planeOrigin),
+        derived: derivedSiteAmsl() });
 }
 
-function datumState() {
-    const d = state.showDatum;
-    if (d && originAmslKnown(d.amsl)) {
-        return d.consistent === false ? 'inconsistent' : 'known';
-    }
-    return derivedSiteAmsl() === null ? 'unknown' : 'derived';
-}
+// fleetOriginAmsl - 解析出来的基准面取值，没有则为 null（见 resolveDatum）。
+// 单独留一个函数，因为 updateHud() 要把它用过的那个数跟来源一起报出来。
+function fleetOriginAmsl() { return resolveNow().amsl; }
+
+// datumState - 视图此刻真正画在哪个参照上：known | manual | inconsistent |
+// derived | unknown。
+function datumState() { return resolveNow().state; }
 
 // heightsComparable - true only while the height difference between an aircraft
 // and its design point means something: a firmware datum, or one the fleet
@@ -432,7 +426,7 @@ function datumState() {
 // datumForScene and updateLines).
 function heightsComparable() {
     const d = datumState();
-    return d === 'known' || d === 'derived';
+    return d === 'known' || d === 'manual' || d === 'derived';
 }
 
 // fleetMedianAlt - the middle of the altitudes the fleet actually reported.
@@ -452,13 +446,8 @@ function fleetMedianAlt() {
 // fleet's own median altitude, so the 3D picture can never show the two ends
 // hundreds of metres apart on two different references.
 function datumForScene() {
-    if (!heightsComparable()) return fleetMedianAlt();
-    // The one place the fallback is chosen: the firmware datum when the fleet
-    // has one (known), otherwise the fleet's own derivation (derived).
-    // fleetOriginAmsl() returns null for every state without a usable firmware
-    // datum, `inconsistent` included.
-    const firmware = fleetOriginAmsl();
-    return firmware !== null ? firmware : derivedSiteAmsl();
+    const amsl = fleetOriginAmsl();
+    return amsl !== null ? amsl : fleetMedianAlt();
 }
 
 function scenePoints() {
@@ -694,9 +683,11 @@ function updateHud() {
     // click that follows - and without this the note would reappear over the
     // 2D view that onLeave() had just cleared.
     if (state.view !== 'three3d') return;
-    const d = datumState();
-    const amsl = fleetOriginAmsl();
+    const r = resolveNow();
+    const d = r.state;
+    const amsl = r.amsl;
     el.dataset.datum = d;
+    el.dataset.datumWarn = r.warn || '';
     const sel = state.vehicles.find((v) => v.sysid === state.selected);
     const plan = state.showPlacementLayer && state.showPlacementLayer.on
         ? state.showPlacementLayer.plan : null;
@@ -705,31 +696,40 @@ function updateHud() {
             .find((e) => e.sysid === sel.sysid)
         : null;
     let text = '';
-    if (sel && entry && d === 'known') {
+    if (sel && entry && (d === 'known' || d === 'manual')) {
         const dh = horizontalDeviationM(sel,
             { x: entry.siteEast, y: entry.siteNorth });
         const dv = verticalDeviationM({ z: designZFor(entry.file) }, amsl,
             sel.alt);
         text = `平面偏差 ${dh.toFixed(2)} m · 高度偏差 `
-            + (dv === null ? '未知' : `${dv >= 0 ? '+' : ''}${dv.toFixed(2)} m`);
+            + (dv === null ? '未知' : `${dv >= 0 ? '+' : ''}${dv.toFixed(2)} m`)
+            + (d === 'manual' ? '（基准由你指定）' : '');
+        if (r.warn === 'firmware-inconsistent') {
+            text += ' · 机上基准各机不一致，当前用你指定的值';
+        }
     } else if (d === 'derived' && sel && entry) {
-        // Same two numbers: derived means the two ends really do share one
-        // reference, so the difference is a measurement, not a guess.  The
-        // provenance is stated because the operator has to know the datum was
-        // computed here and not configured on the aircraft.  The reference is
-        // the derivation itself: datumState() has already said there is no
-        // usable firmware datum (fleetOriginAmsl is null here).
+        // 同样是两个数：derived 表示两端确实共用一个参照，差值是测量值而
+        // 不是猜测；来源要写明，因为操作员必须知道这个基准是这里算出来的，
+        // 不是机上配置的。
         const dh = horizontalDeviationM(sel,
             { x: entry.siteEast, y: entry.siteNorth });
-        const dv = verticalDeviationM({ z: designZFor(entry.file) },
-            derivedSiteAmsl(), sel.alt);
+        const dv = verticalDeviationM({ z: designZFor(entry.file) }, amsl,
+            sel.alt);
         text = `平面偏差 ${dh.toFixed(2)} m · 高度偏差 `
             + (dv === null ? '未知' : `${dv >= 0 ? '+' : ''}${dv.toFixed(2)} m`)
             + '（基准由机队推算）';
-    } else if (d !== 'known' && d !== 'derived' && designPoints().length > 0) {
+    } else if (d !== 'known' && d !== 'manual' && d !== 'derived'
+               && designPoints().length > 0) {
         text = d === 'inconsistent'
             ? '高度基准各机不一致，未比较高度'
             : '未取到高度基准（SHOW_ORIGIN_AMSL），未比较高度';
+    }
+    // 操作员的基准与飞机实际飞的固件值可以不同：飞机按固件值飞，所以这个
+    // 差异必须一直看得见，且不能因为"没选中哪架机"就消失。
+    if (r.warn === 'manual-differs') {
+        const w = `你看到的基准与机上不一致（差 ${
+            r.mismatchM.toFixed(1)} m）`;
+        text = text ? `${text} · ${w}` : w;
     }
     if (lastNoAlt > 0) {
         const t = `${lastNoAlt} 架未报高度，未画入三维`;
