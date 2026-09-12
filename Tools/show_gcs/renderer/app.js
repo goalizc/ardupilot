@@ -80,6 +80,12 @@ function fitCanvas() {
     // canvas the same way, through the registry's optional resize().
     const vm = viewModes[state.view];
     if (vm && vm.resize) vm.resize();
+    // Size the point-field buffer ONLY when the active view draws on it.  While
+    // the 3D view is active #points is display:none, so measuring it would set a
+    // 300x200 backing store whose drawing space no longer matches the full-size
+    // hit-testing space - returning to the 2D/point view then clipped the
+    // drawing and selected the wrong vehicles until the next resize.
+    if (vm && vm.canvas !== canvas) return;
     const w = canvas.clientWidth || 300;
     const h = canvas.clientHeight || 200;
     const dpr = window.devicePixelRatio || 1;
@@ -227,6 +233,10 @@ canvas.addEventListener('mousedown', (e) => {
         suppressClick = false;
         return;
     }
+    // The marquee channel is DECLARED, not implied: without this gate a view
+    // with {marquee:false, pan:false, ownsPointer:false} would still get box
+    // selection, which is exactly the "caps is the one place" contract broken.
+    if (!caps.marquee) return;
     if (e.button !== 0) return;
     const p = canvasPos(e);
     gesture = { x0: p.x, y0: p.y, active: false, live: null };
@@ -765,6 +775,7 @@ subscribe(() => {
         lastView = state.view;
         syncViewChrome();                       // un-hide first
         if (next && next.onEnter) next.onEnter();   // then measure + fit
+        fitCanvas();                            // and size the now-visible canvas
         return;
     }
     syncViewChrome();

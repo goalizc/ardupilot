@@ -340,9 +340,15 @@ function zOf(v) {
 }
 
 // draw - refresh the scene from the store and render one frame.  Returns the
-// number of markers actually drawn so app.js can drive #emptystate.
+// number of markers the view WOULD show, so app.js can drive #emptystate.
 export function draw() {
-    if (!glReady()) return 0;
+    if (!glReady()) {
+        // #emptystate means "no vehicle matches the filter", NOT "the GPU is
+        // missing".  Returning 0 here put 没有匹配的无人机 on top of the
+        // WebGL-unavailable note, contradicting the one message the operator
+        // needs in that state; the note (showStatusNote) carries the reason.
+        return vehicles().length + designPoints().length;
+    }
     const all = vehicles();
     // The Points buffer has MAX_FLEET slots and setXYZ past the end is a silent
     // no-op on a typed array, so past the cap the extra vehicles must not be
