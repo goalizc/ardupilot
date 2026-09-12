@@ -15,15 +15,31 @@ const { snapshot, vehicleDetail } = require('../main_snapshot.js');
 
 const SNAPSHOT_MS = 200;
 
+// usableAmsl - "一个 GCS 会认的基准面"的唯一定义：有限、非 0 的 AMSL 高程。
+// 排除 0 是因为固件拿它表示"未设置"（SHOW_ORIGIN_AMSL 默认 0），三维视图绝
+// 不能因此画出一个没人设过的海平面基准。负值合法（海平面以下的场地）。
+function usableAmsl(v) {
+    return typeof v === 'number' && Number.isFinite(v) && v !== 0 ? v : null;
+}
+
 // loadPlaneOrigin - the single show-space origin from display settings.
 function loadPlaneOrigin() {
     try {
         const { load } = require('../settings.js');
         const o = load().display.planeOrigin;
-        return (o && typeof o.lat === 'number' && typeof o.lng === 'number')
-            ? { lat: o.lat, lng: o.lng,
-                orientation: Number(o.orientation) || 0 }
-            : null;
+        if (!o || typeof o.lat !== 'number' || typeof o.lng !== 'number') {
+            return null;
+        }
+        const out = { lat: o.lat, lng: o.lng,
+            orientation: Number(o.orientation) || 0 };
+        const amsl = usableAmsl(o.amsl);
+        if (amsl !== null) {
+            out.amsl = amsl;
+            if (o.amslFrom && typeof o.amslFrom === 'object') {
+                out.amslFrom = o.amslFrom;
+            }
+        }
+        return out;
     } catch (e) { return null; }
 }
 
@@ -231,20 +247,36 @@ function actions(inst) {
             return { ...r, ts: Date.now() };
         },
         // planeOriginSet - store the single show-space origin and push
-        // snapshots carrying plane x/y/heading.
+        // snapshots carrying plane x/y/heading.  The VERTICAL datum (amsl,
+        // set by right-clicking an aircraft) rides the same record but has
+        // its own lifecycle: an ABSENT amsl means "keep" - dragging the origin
+        // cross or auto-aligning must not discard the datum the operator
+        // picked - and only an explicit null clears it.
         planeOriginSet(origin) {
             const { load, save } = require('../settings.js');
             const cfg = load();
-            const o = (origin && typeof origin.lat === 'number'
+            const cur = inst.planeOrigin || {};
+            const has = (k) => !!origin
+                && Object.prototype.hasOwnProperty.call(origin, k);
+            const base = (origin && typeof origin.lat === 'number'
                 && typeof origin.lng === 'number')
                 ? { lat: origin.lat, lng: origin.lng,
                     orientation: Number(origin.orientation) || 0 }
                 : null;
-            cfg.display = { ...(cfg.display || {}), planeOrigin: o };
+            if (base) {
+                const amsl = usableAmsl(has('amsl') ? origin.amsl : cur.amsl);
+                if (amsl !== null) {
+                    base.amsl = amsl;
+                    const from = has('amslFrom') ? origin.amslFrom
+                        : cur.amslFrom;
+                    if (from && typeof from === 'object') base.amslFrom = from;
+                }
+            }
+            cfg.display = { ...(cfg.display || {}), planeOrigin: base };
             const ok = save(cfg);
-            inst.planeOrigin = o;
+            inst.planeOrigin = base;
             inst._pushSnapshot();
-            return { ok, planeOrigin: o };
+            return { ok, planeOrigin: base };
         },
         // screenToOrigin - convert a design-frame point (x=east, y=north in
         // metres) to a lat/lng via the current origin with planeToGPS,

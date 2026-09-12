@@ -119,3 +119,25 @@ test('originAmslConsistent is false when the fleet disagrees', () => {
     assert.strictEqual(snap.originAmsl, 600);
     assert.strictEqual(snap.originAmslConsistent, false);
 });
+
+test('the snapshot carries the vehicle gps fix type', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 's1');
+    fm.onTelemetry(1, { lat: 0, lon: 0.0008983, gpsFix: 6 }, 1000);
+    assert.strictEqual(snapshot(fm, ORIGIN).vehicles[0].fix, 6);
+    // 没报定位类型的机不带这个键（快照只带 UI 真要用的字段）
+    const fm2 = new FleetManager();
+    fm2.addVehicle(1, 's1');
+    fm2.onTelemetry(1, { lat: 0, lon: 0 }, 1000);
+    assert.strictEqual(snapshot(fm2, ORIGIN).vehicles[0].fix, undefined);
+});
+
+test('the snapshot carries the operator datum on the origin', () => {
+    const fm = new FleetManager();
+    fm.addVehicle(1, 's1');
+    fm.onTelemetry(1, { lat: 0, lon: 0 }, 1000);
+    const snap = snapshot(fm, { ...ORIGIN, amsl: 615,
+        amslFrom: { sysid: 1, at: 1, alt: 620, relAlt: 5 } });
+    assert.strictEqual(snap.planeOrigin.amsl, 615);
+    assert.strictEqual(snap.planeOrigin.amslFrom.sysid, 1);
+});

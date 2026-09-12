@@ -56,6 +56,9 @@ function snapshot(fleet, origin) {
         }
         if (typeof t.altM === 'number') item.alt = t.altM;
         if (typeof t.relAltM === 'number') item.relAlt = t.relAltM;
+        // GPS 定位类型：右键基准面菜单要显示它，让操作员判断这架机自己的
+        // 高度偏置可信到什么程度（单点定位不是 RTK）。
+        if (typeof t.gpsFix === 'number') item.fix = t.gpsFix;
         vehicles.push(item);
     }
     // Show datum: the firmware's SHOW_ORIGIN_AMSL (millimetres, 0 = unset).
