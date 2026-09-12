@@ -1508,19 +1508,45 @@ function main() {
 
             // ⑤ 三维里右键真机打开同一张菜单（无 WebGL 时记 FAIL，不中断）
             await switchView('three3d');
-            const pick3 = await js(win, `(async () => {
-                const m = await import('./views/three3d.js');
-                const d = m._debug();
-                if (!d.scene) return { ok: false, why: 'no scene (no WebGL)' };
-                const p = m.screenPointForSysid(1);
-                if (!p) return { ok: false, why: 'marker not in view' };
-                const cv = document.getElementById('three');
-                const r = cv.getBoundingClientRect();
-                const base = { bubbles: true, button: 2,
-                    clientX: r.left + p.x, clientY: r.top + p.y };
-                cv.dispatchEvent(new MouseEvent('mousedown', base));
-                cv.dispatchEvent(new MouseEvent('contextmenu', base));
-                return { ok: true, p }; })()`);
+            // 第 4 架机是本段之前才交给 manager 的：进入三维后 draw() 还要按
+            // 新机队跑过一帧，取景才落定。早于这一帧取样时，
+            // screenPointForSysid 会把还没进新取景的标记判成「不在视锥内」
+            // 返回空，而同一个调用 22 ms 之后就正常（实测 2/4 次因此假红）。
+            // 所以先有界地等 debugState().counts.fleet 连续两遍不变、且投影
+            // 可用，再在同一次调用里派发事件：投影与派发之间没有时间差，取景
+            // 即便还在动，点到的也是此刻这个标记。机队本已就绪时只多一次
+            // 采样。超时仍按原来的方式记 FAIL，不抛异常、不中断本轮。
+            let pick3 = { ok: false, why: 'marker not in view' };
+            let fleetSettled = null;
+            const t3d = Date.now();
+            for (;;) {
+                pick3 = await js(win, `(async () => {
+                    const m = await import('./views/three3d.js');
+                    const d = m._debug();
+                    if (!d.scene) {
+                        return { ok: false, why: 'no scene (no WebGL)' };
+                    }
+                    const fleet = (m.debugState().counts || {}).fleet;
+                    const p = m.screenPointForSysid(1);
+                    if (!p) {
+                        return { ok: false, why: 'marker not in view', fleet };
+                    }
+                    if (fleet !== ${JSON.stringify(fleetSettled)}) {
+                        return { ok: false, why: 'scene not settled', fleet };
+                    }
+                    const cv = document.getElementById('three');
+                    const r = cv.getBoundingClientRect();
+                    const base = { bubbles: true, button: 2,
+                        clientX: r.left + p.x, clientY: r.top + p.y };
+                    cv.dispatchEvent(new MouseEvent('mousedown', base));
+                    cv.dispatchEvent(new MouseEvent('contextmenu', base));
+                    return { ok: true, p, fleet }; })()`);
+                // 无 WebGL 时没有场景可等：立刻记 FAIL，不进重试
+                if (pick3.ok || pick3.why === 'no scene (no WebGL)') break;
+                fleetSettled = pick3.fleet;
+                if (Date.now() - t3d > 2000) break;
+                await sleep(40);
+            }
             const items3d = await menuItems();
             check('a 3D right-click on an aircraft opens the same menu',
                 !!pick3.ok && items3d.some((i) => i.act === 'set'),
