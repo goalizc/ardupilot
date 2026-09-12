@@ -286,18 +286,33 @@ test('originAmslKnown treats 0 as unset', async () => {
     assert.strictEqual(originAmslKnown(-12.5), true);
 });
 
-test('verticalDeviationM is null without a datum, never a silent 0', async () => {
-    const { verticalDeviationM } = await load();
-    assert.strictEqual(verticalDeviationM({ z: 10 }, 600, 608), 2);
-    assert.strictEqual(verticalDeviationM({ z: 10 }, 600, 596), -6);
-    assert.strictEqual(verticalDeviationM({ z: 10 }, 0, 608), null);
-    assert.strictEqual(verticalDeviationM({ z: 10 }, 600, undefined), null);
-});
+test('verticalDeviationM is commanded minus measured, null without a datum',
+    async () => {
+        const { verticalDeviationM } = await load();
+        // sign follows spec 3.7: (originAmsl + designed.z) - alt, so POSITIVE
+        // means the commanded point is ABOVE the aircraft (the aircraft is low)
+        assert.strictEqual(verticalDeviationM({ z: 10 }, 600, 608), 2);
+        assert.strictEqual(verticalDeviationM({ z: 10 }, 600, 596), 14);
+        assert.strictEqual(verticalDeviationM({ z: 10 }, 0, 608), null);
+        assert.strictEqual(verticalDeviationM({ z: 10 }, 600, undefined), null);
+    });
 
-test('horizontalDeviationM ignores z', async () => {
+test('horizontalDeviationM ignores z and tolerates a missing side', async () => {
     const { horizontalDeviationM } = await load();
     assert.strictEqual(horizontalDeviationM({ x: 0, y: 0, z: 50 },
         { x: 3, y: 4, z: 0 }), 5);
+    // a vehicle that has not reported a position yet must not crash a draw
+    // frame: the siblings all guard, this one has to as well
+    assert.strictEqual(horizontalDeviationM(null, null), 0);
+    assert.strictEqual(horizontalDeviationM({ x: 3, y: 4 }, undefined), 5);
+});
+
+test('altScaleText switches unit at a kilometre', async () => {
+    const { altScaleText } = await load();
+    assert.strictEqual(altScaleText(50), '50 m');
+    assert.strictEqual(altScaleText(500), '500 m');
+    assert.strictEqual(altScaleText(1000), '1.0 km');
+    assert.strictEqual(altScaleText(5000), '5.0 km');
 });
 
 test('gridStepM matches the 2D ladder for the same metres-per-pixel', async () => {
@@ -393,17 +408,21 @@ export function originAmslKnown(amslM) {
     return typeof amslM === 'number' && Number.isFinite(amslM) && amslM !== 0;
 }
 
-// verticalDeviationM - measured minus commanded height.  null (not 0) when
-// either side is unknown, so callers cannot colour a missing datum as "ok".
+// verticalDeviationM - commanded altitude minus measured (spec 3.7).  POSITIVE
+// therefore means the commanded point is ABOVE the aircraft, i.e. the aircraft
+// is low.  null (not 0) when either side is unknown, so callers cannot colour a
+// missing datum as "ok".
 export function verticalDeviationM(designed, amslM, altM) {
     if (!originAmslKnown(amslM)) return null;
     if (typeof altM !== 'number' || !Number.isFinite(altM)) return null;
     const z = Number((designed || {}).z) || 0;
-    return altM - (amslM + z);
+    return (amslM + z) - altM;
 }
 
 export function horizontalDeviationM(a, b) {
-    return Math.hypot((a.x || 0) - (b.x || 0), (a.y || 0) - (b.y || 0));
+    const p = a || {};
+    const q = b || {};
+    return Math.hypot((p.x || 0) - (q.x || 0), (p.y || 0) - (q.y || 0));
 }
 
 // cameraPresets - azimuth/elevation/distance for the viewbar buttons.  The
@@ -489,7 +508,7 @@ export function altScaleText(stepM) {
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/renderer_three.test.js`
-Expected: `pass 10` / `fail 0`
+Expected: `pass 12` / `fail 0`
 
 - [ ] **Step 5: 提交**
 
@@ -855,7 +874,7 @@ cd Tools/show_gcs && node --test test/ 2>&1 | tail -5
 WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
   --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland 2>&1 | tail -3
 ```
-Expected: `pass 201`（基线 191 + Task 2 的 10 条；本任务无新增单测）；`ui_drive: 56/56 passed`。
+Expected: `pass 207`（基线 191 + Task 2 的 12 条；本任务无新增单测）；`ui_drive: 56/56 passed`。
 **这一步必须绿**——本任务用 caps 重写了 8 处交互分支，回归是唯一证据。
 
 - [ ] **Step 8: 提交**
@@ -1559,7 +1578,7 @@ cd Tools/show_gcs && node --test test/ 2>&1 | tail -3
 WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
   --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland 2>&1 | tail -3
 ```
-Expected: `pass 201` / `fail 0`；`ui_drive: 56/56 passed`
+Expected: `pass 207` / `fail 0`；`ui_drive: 56/56 passed`
 （本任务无新增单测——`three3d.js` 需要 WebGL，只在 Task 9 的 Electron 断言里被驱动。）
 
 - [ ] **Step 7: 提交**
@@ -1696,7 +1715,7 @@ module.exports = { buildShow };
 - [ ] **Step 5: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/showlib.test.js && node --test test/ 2>&1 | tail -3`
-Expected: showlib 全绿；总数 `pass 204`（201 + 3）
+Expected: showlib 全绿；总数 `pass 210`（207 + 3）
 
 - [ ] **Step 6: 提交**
 
@@ -1835,7 +1854,7 @@ Expected: FAIL —— `t.altM` 为 undefined、`snap.originAmsl` 为 undefined
 - [ ] **Step 6: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/ 2>&1 | tail -3`
-Expected: `pass 208`（204 + 4）
+Expected: `pass 214`（210 + 4）
 
 - [ ] **Step 7: 提交**
 
@@ -1909,7 +1928,7 @@ Expected: FAIL —— `expected one datum read, got 0`
 - [ ] **Step 4: 跑测试确认通过**
 
 Run: `cd Tools/show_gcs && node --test test/fleet_link.test.js && node --test test/ 2>&1 | tail -3`
-Expected: `pass 209`（208 + 1）
+Expected: `pass 215`（214 + 1）
 
 - [ ] **Step 5: 提交**
 
@@ -2087,7 +2106,7 @@ cd Tools/show_gcs && node --test test/ 2>&1 | tail -3
 WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
   --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland 2>&1 | tail -3
 ```
-Expected: `pass 210`（209 + 本任务 1 条）；`ui_drive: 56/56 passed`
+Expected: `pass 216`（215 + 本任务 1 条）；`ui_drive: 56/56 passed`
 
 - [ ] **Step 8: 提交**
 
@@ -2416,7 +2435,8 @@ git commit -m "docs: add the 3D view S1 evidence"
 
 **类型一致性检查**
 
-- `three_math` 的 11 个函数在 Task 2 定义；Task 4 用 `designToScene`/`originAmslKnown`/`horizontalDeviationM`/`cameraPresets`/`sphericalToPosition`/`fitBounds`/`ndcToScreen`/`pickRadiusWorld`/`gridStepM`；Task 8 的 `updateHud` 再用 `verticalDeviationM`。`altScaleText` 本计划只在单测里覆盖（S2 的高度刻度要用）。名称与签名一致。
+- `three_math` 的 12 个函数在 Task 2 定义；Task 4 用 `designToScene`/`originAmslKnown`/`horizontalDeviationM`/`cameraPresets`/`sphericalToPosition`/`fitBounds`/`ndcToScreen`/`pickRadiusWorld`/`gridStepM`；Task 8 的 `updateHud` 用 `verticalDeviationM`、`updateScale` 用 `gridStepM`/`altScaleText`。名称与签名一致。
+- **`verticalDeviationM` 的符号是跨任务契约**：`(amsl + designed.z) − alt`（spec §3.7），**正 = 设计点在飞机之上（飞机偏低）**。Task 8 的 HUD 直接格式化它，不得再翻符号。
 - `state.showDatum` 在 Task 8 定义；Task 4 的 `fleetOriginAmsl`/`datumState` 按 `state.showDatum || null` 读取，因此 **Task 8 之前三维仍可用**（`datum === 'unknown'`，只是不比较高度）。
 - `filters.js` 的 `alt → altM` 与 `telemetry.js` 产出的 `altM` 一致；快照车辆字段是 `alt`（Task 6），Task 4 的 `zOf()` 读 `v.alt`。
 - `make_showset.buildShow(xe, yn, droneId, durationMs, count, opts)` 的 `opts.{version, zM}` 与 Task 5 的测试调用一致；`parseShow` 返回 `designed.{x,y,z}`，其中 `z` 向上为正（`nedToDesign` 内已翻符号）。
