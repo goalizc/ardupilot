@@ -1144,7 +1144,17 @@ function showStatusNote() {
     el.classList.remove('hidden');
 }
 
-export function onLeave() { removeBar(); }
+// onLeave - drop the toolbar AND both DOM readouts.  They live outside the
+// canvas registry, so nothing else hides them, and a stale HUD would sit on top
+// of the 2D view's own scale readout at the same corner - breaking the project's
+// "one scale readout" rule (app.js) and spec 3.6.
+export function onLeave() {
+    removeBar();
+    for (const id of ['three-note', 'three-scale']) {
+        const el = document.getElementById(id);
+        if (el) el.classList.add('hidden');
+    }
+}
 
 // fitView - frame the fleet plus the design points.
 export function fitView() {
@@ -2282,7 +2292,9 @@ function updateHud() {
 spec 要求"比例尺只有一处、放画布左下角"。`#three-scale` 元素与样式已在 Task 4 Step 1 建好
 （在那里的本步只用 `altScaleText()`，但元素一次建齐，避免两个任务各改一次同一段 HTML/CSS）。
 
-`renderer/views/three3d.js` 加 `updateScale()`，在 `resize()` 末尾调用：
+`renderer/views/three3d.js` 加 `updateScale()`，**在 `draw()` 末尾调用**（与 `updateHud()` 一起），
+不要只在 `resize()` 里调：orbit/缩放/视角预设只触发 `renderSoon() -> draw()`，只在 resize 里更新会让
+读数与已经重算过的网格互相矛盾（二维那边是每帧重画的）：
 
 ```js
 import { altScaleText } from './three_math.js';   // 补进 import 列表
@@ -2514,6 +2526,12 @@ git commit -m "Tools: show_gcs consume the show datum and report a missing one"
                 .classList.contains('active')`, 3000, 'back to 2D');
             check('the 3D viewbar is removed once 3D is left',
                 await js(win, `!document.querySelector('.viewbar-3d')`));
+            // the DOM readouts live outside the canvas registry, so nothing but
+            // onLeave() hides them; a stale one lands exactly on the 2D view's
+            // own scale-readout corner (the project's one-readout rule)
+            check('the 3D readouts are hidden once 3D is left', await js(win,
+                `['three-note', 'three-scale'].every((id) =>
+                    document.getElementById(id).classList.contains('hidden'))`));
 ```
 
 - [ ] **Step 2: 跑新断言（本机必须带 swiftshader）**
@@ -2524,7 +2542,7 @@ cd Tools/show_gcs && WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.
   --no-sandbox --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland \
   --enable-unsafe-swiftshader 2>&1 | tail -12
 ```
-Expected: 全部 PASS，末行 `ui_drive: 72/72 passed`（56 + 16 条新增）
+Expected: 全部 PASS，末行 `ui_drive: 73/73 passed`（56 + 17 条新增）
 
 - [ ] **Step 3: 无 WebGL 降级路径（同一文件，不带 swiftshader）**
 
