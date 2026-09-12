@@ -6,6 +6,7 @@
 import * as ipc from './core/ipc.js';
 import { state, actions, subscribe } from './core/state.js';
 import * as theme from './core/theme.js';
+import * as three3d from './views/three3d.js';
 import * as pointsView from './views/points.js';
 import * as plane2d from './views/plane2d.js';
 import * as vehicle from './panels/vehicle.js';
@@ -20,30 +21,65 @@ import * as themeMenu from './widgets/theme_menu.js';
 import * as popover from './components/popover.js';
 
 const canvas = document.getElementById('points');
+const threeCanvas = document.getElementById('three');
+const activeCaps = () => (viewModes[state.view] || {}).caps || {};
 const ctx = canvas.getContext('2d');
 const emptyState = document.getElementById('emptystate');
 
-// viewMode registry: add card/GPS/3D renderers here later.  A view is
-// { label, draw(ctx), hit(x, y) }.
+// viewMode registry.  A view is {label, caps, draw, hit} plus optional
+// mount/unmount/onEnter/onLeave/resize.  `caps` is the ONE place that says
+// which interaction channels a view wants: app.js's canvas handlers consult
+// it instead of naming views, so registering a view does not mean editing
+// eight if-statements.
+//   marquee     - drag box selection on the shared #points canvas
+//   pan         - middle-button pan delegated to the view
+//   wheel       - mouse wheel delegated to the view
+//   contextmenu - view wants the contextmenu event
+//   originDrag  - left-drag on the origin cross moves the show origin
+//   viewbar     - the 2D viewbar is shown for this view
+//   ownsPointer - the view installs its own pointer handling on its own
+//                 canvas; app.js must ignore events while it is active
 const viewModes = {
     points: {
         label: '点阵',
-        draw: () => pointsView.draw(ctx),
+        canvas,
+        caps: { marquee: true, pan: false, wheel: false, contextmenu: false,
+                originDrag: false, viewbar: false, ownsPointer: false },
+        draw: (live) => pointsView.draw(ctx, live),
         hit: (x, y) => pointsView.hit(x, y),
     },
     plane2d: {
         label: '二维',
+        canvas,
+        caps: { marquee: true, pan: true, wheel: true, contextmenu: true,
+                originDrag: true, viewbar: true, ownsPointer: false },
         draw: (live) => plane2d.draw(ctx, live),
         hit: (x, y) => plane2d.hit(x, y),
+    },
+    three3d: {
+        label: '三维',
+        canvas: threeCanvas,
+        caps: { marquee: false, pan: false, wheel: false, contextmenu: false,
+                originDrag: false, viewbar: false, ownsPointer: true },
+        mount: () => three3d.mount(),
+        unmount: () => three3d.unmount(),
+        resize: () => three3d.resize(),
+        onEnter: () => three3d.onEnter(),
+        onLeave: () => three3d.onLeave(),
+        draw: (live) => three3d.draw(live),
+        hit: (x, y) => three3d.hit(x, y),
     },
 };
 const registeredViews = () => Object.keys(viewModes);
 
 function fitCanvas() {
-    // size the drawing buffer from the CANVAS's own laid-out box.  Using the
+    // Sizes the drawing buffer from each CANVAS's own laid-out box.  Using the
     // parent's rect made the canvas claim the whole stage (the filterbar's
     // height too), so the bottom of the drawing - the placement legend - was
-    // clipped away by #stage's overflow:hidden.
+    // clipped away by #stage's overflow:hidden.  The 3D view sizes its own
+    // canvas the same way, through the registry's optional resize().
+    const vm = viewModes[state.view];
+    if (vm && vm.resize) vm.resize();
     const w = canvas.clientWidth || 300;
     const h = canvas.clientHeight || 200;
     const dpr = window.devicePixelRatio || 1;
@@ -131,9 +167,7 @@ function renderFrame() {
     const vm = viewModes[state.view];
     const live = (gesture && gesture.active && gesture.live) ? gesture.live
         : null;
-    const n = state.view === 'points'
-        ? pointsView.draw(ctx, live)
-        : vm.draw(live);
+    const n = vm && vm.draw ? vm.draw(live) : 0;
     emptyState.classList.toggle('hidden', n > 0);
     if (gesture && gesture.active) drawMarquee(gesture);
 }
@@ -173,14 +207,17 @@ async function finishOriginDrag() {
 }
 
 canvas.addEventListener('mousedown', (e) => {
-    if (state.view !== 'points') {
+    const caps = activeCaps();
+    if (caps.ownsPointer) return;            // the 3D view handles its own
+    if (caps.pan) {
         // 二维: middle-button drags to pan; left-button runs the same
         // marquee/select as the point-field view.
         if (e.button === 1) { plane2d.onDown(e); return; }
         if (e.button !== 0) return;
         const p = canvasPos(e);
-        if (plane2d.originHitTest(p.x, p.y, canvas.clientWidth,
-                                  canvas.clientHeight)) {
+        if (caps.originDrag
+            && plane2d.originHitTest(p.x, p.y, canvas.clientWidth,
+                                     canvas.clientHeight)) {
             originDrag = { start: plane2d.screenToWorld(p.x, p.y) };
             plane2d.beginOriginDrag();
             suppressClick = true;
@@ -197,6 +234,8 @@ canvas.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mousemove', (e) => {
+    const caps = activeCaps();
+    if (caps.ownsPointer) return;
     if (originDrag) {
         const p = canvasPos(e);
         const w = plane2d.screenToWorld(p.x, p.y);
@@ -204,23 +243,8 @@ window.addEventListener('mousemove', (e) => {
                                w.y - originDrag.start.y);
         return;
     }
-    if (state.view !== 'points') {
-        if (e.buttons === 4) { plane2d.onMove(e); return; }   // middle btn pan
-        if (!gesture) return;
-        const p = canvasPos(e);
-        if (!gesture.active
-            && (Math.abs(p.x - gesture.x0) > 4 || Math.abs(p.y - gesture.y0) > 4)) {
-            gesture.active = true;      // a drag, not a click
-            suppressClick = true;
-        }
-        if (gesture.active) {
-            gesture.x1 = p.x; gesture.y1 = p.y;
-            gesture.live = planePreview(gesture, p.x, p.y,
-                e.ctrlKey || e.metaKey, e.shiftKey);
-            queueFrame();
-        }
-        return;
-    }
+    const preview = caps.pan ? planePreview : computePreview;
+    if (caps.pan && e.buttons === 4) { plane2d.onMove(e); return; }
     if (!gesture) return;
     const p = canvasPos(e);
     if (!gesture.active
@@ -230,33 +254,33 @@ window.addEventListener('mousemove', (e) => {
     }
     if (gesture.active) {
         gesture.x1 = p.x; gesture.y1 = p.y;
-        gesture.live = computePreview(gesture, p.x, p.y,
+        gesture.live = preview(gesture, p.x, p.y,
             e.ctrlKey || e.metaKey, e.shiftKey);
         queueFrame();
     }
 });
 
 window.addEventListener('mouseup', (e) => {
+    const caps = activeCaps();
+    if (caps.ownsPointer) return;
     if (originDrag) { void finishOriginDrag(); return; }
-    if (state.view !== 'points' && e.button === 1) {
-        plane2d.onUp();
-        return;
-    }
+    if (caps.pan && e.button === 1) { plane2d.onUp(); return; }
     const g = gesture;
     if (!g) return;
     gesture = null;
     if (!g.active) return;          // a plain click; click handler runs
     suppressClick = true;           // drag release must not re-click
     const p = canvasPos(e);
-    const live = (state.view !== 'points')
-        ? planePreview(g, p.x, p.y, e.ctrlKey || e.metaKey, e.shiftKey)
-        : computePreview(g, p.x, p.y, e.ctrlKey || e.metaKey, e.shiftKey);
-    actions.setMultiSelect(live);
+    const preview = caps.pan ? planePreview : computePreview;
+    actions.setMultiSelect(preview(g, p.x, p.y, e.ctrlKey || e.metaKey,
+        e.shiftKey));
     renderFrame();
 });
 
 canvas.addEventListener('click', (e) => {
-    if (state.view !== 'points' && plane2d.consumedClick()) {
+    const caps = activeCaps();
+    if (caps.ownsPointer) return;
+    if (caps.pan && plane2d.consumedClick()) {
         plane2d.clearClick();
         return;
     }
@@ -274,17 +298,17 @@ canvas.addEventListener('click', (e) => {
 
 // ---- plane view wheel (zoom / shift+rotate) ----------------------- //
 canvas.addEventListener('mouseleave', () => {
-    if (state.view !== 'points') plane2d.onLeave();
+    if (activeCaps().pan) plane2d.onLeave();
 });
 canvas.addEventListener('wheel', (e) => {
-    if (state.view !== 'plane2d') return;
+    if (!activeCaps().wheel) return;
     e.preventDefault();
     plane2d.onWheel(e);
 }, { passive: false });
 
 // ---- right-click menu: set a vehicle as the show origin ----------- //
 canvas.addEventListener('contextmenu', (e) => {
-    if (state.view !== 'plane2d') return;   // the origin menu is 二维 only
+    if (!activeCaps().contextmenu) return;   // the origin menu is 二维 only
     e.preventDefault();
     const p = canvasPos(e);
     const menu = document.createElement('div');
@@ -619,10 +643,9 @@ function buildViewBar() {
     };
     place();
     window.addEventListener('resize', place);
-    // the plane controls only apply to the 二维 view: hide when the
-    // point-field view is active.
+    // the plane controls only apply to the 二维 view: hidden elsewhere.
     const sync = () => {
-        bar.style.display = state.view === 'plane2d' ? 'flex' : 'none';
+        bar.style.display = activeCaps().viewbar ? 'flex' : 'none';
     };
     sync();
     return { bar, sync };
@@ -690,7 +713,15 @@ await config.loadConfig();
 {
     const c = config.getConfig();
     theme.applyTheme(theme.resolveThemeName(c));
-    if (c.view && viewModes[c.view]) actions.setView(c.view);   // restore viewmode
+    // A persisted 三维 selection must not strand the operator on a view this
+    // machine cannot render (no GPU: WebGL needs --enable-unsafe-swiftshader).
+    // mount() is what actually probes for WebGL2 - the initial status is
+    // deliberately optimistic - so probe before trusting the saved view.
+    if (c.view === 'three3d' && three3d.mount() !== 'ok') {
+        actions.setView('plane2d');
+    } else if (c.view && viewModes[c.view]) {
+        actions.setView(c.view);
+    }
 }
 loadShowlibToState();          // draw dance design positions on the 2D view
 void registeredViews;                              // registry count hook
@@ -700,18 +731,54 @@ themeMenu.init();
 topbar.init();
 subscribe(renderFrame);          // canvas follows store + marquee
 plane2d.setRedraw(renderFrame);
-// auto-fit the fleet the first time the 二维 view becomes active
+let viewBar = null;
+// syncViewChrome - exactly one canvas visible at a time, plus the 2D viewbar
+// only where it applies.  Called from the view-change handler and once at boot.
+//
+// Keyed off the active view's canvas ELEMENT, never off the registry entry
+// name: `points` and `plane2d` share #points, so a name-based toggle let the
+// later entry re-hide the canvas the active view was drawing into
+// (`utilities.css` `.hidden` is `display:none !important`, so the point field
+// went blank and the marquee box degenerated to nothing).
+function syncViewChrome() {
+    const activeCanvas = (viewModes[state.view] || {}).canvas;
+    for (const vm of Object.values(viewModes)) {
+        if (!vm.canvas) continue;
+        vm.canvas.classList.toggle('hidden', vm.canvas !== activeCanvas);
+    }
+    if (viewBar) viewBar.sync();
+}
+// view switching: mount/unmount the 3D view and run each view's onEnter.
+//
+// ORDER MATTERS: syncViewChrome() must un-hide the target canvas BEFORE
+// onEnter() runs.  three3d.resize() skips a hidden canvas on purpose (three's
+// setSize writes inline width/height that would then override the stylesheet
+// and lock a 0x0 box), so entering while still hidden would leave the 3D canvas
+// at zero size until the next window resize.
 let lastView = state.view;
 subscribe(() => {
     if (state.view !== lastView) {
-        if (state.view === 'plane2d') plane2d.onEnter();
+        const prev = viewModes[lastView];
+        if (prev && prev.onLeave) prev.onLeave();
+        const next = viewModes[state.view];
+        if (next && next.mount) next.mount();
         lastView = state.view;
+        syncViewChrome();                       // un-hide first
+        if (next && next.onEnter) next.onEnter();   // then measure + fit
+        return;
     }
-    if (viewBar) viewBar.sync();
+    syncViewChrome();
 });
 filterbar.addViewSwitcher(Object.entries(viewModes)
     .map(([name, v]) => ({ name, label: v.label })));
 // the 二维 view is the default; fit the fleet once on startup.
 plane2d.onEnter();
-const viewBar = buildViewBar();
+viewBar = buildViewBar();
+// A restored 三维 view was seeded into lastView above, so the change handler
+// will NOT fire for it: mount, un-hide and enter it explicitly, in that order
+// (same hidden-canvas rule as above).
+const bootView = viewModes[state.view];
+if (bootView && bootView.mount) bootView.mount();
+syncViewChrome();
+if (bootView && bootView.onEnter) bootView.onEnter();
 fitCanvas();
