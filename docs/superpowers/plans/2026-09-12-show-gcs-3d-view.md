@@ -792,6 +792,12 @@ canvas.addEventListener('contextmenu', (e) => {
 
 ```js
 // view switching: mount/unmount the 3D view and run each view's onEnter.
+//
+// ORDER MATTERS: syncViewChrome() must un-hide the target canvas BEFORE
+// onEnter() runs.  three3d.resize() skips a hidden canvas on purpose (three's
+// setSize writes inline width/height that would then override the stylesheet
+// and lock a 0x0 box), so entering while still hidden would leave the 3D canvas
+// at zero size until the next window resize.
 let lastView = state.view;
 subscribe(() => {
     if (state.view !== lastView) {
@@ -799,8 +805,10 @@ subscribe(() => {
         if (prev && prev.onLeave) prev.onLeave();
         const next = viewModes[state.view];
         if (next && next.mount) next.mount();
-        if (next && next.onEnter) next.onEnter();
         lastView = state.view;
+        syncViewChrome();                       // un-hide first
+        if (next && next.onEnter) next.onEnter();   // then measure + fit
+        return;
     }
     syncViewChrome();
 });
@@ -810,12 +818,12 @@ filterbar.addViewSwitcher(Object.entries(viewModes)
 plane2d.onEnter();
 viewBar = buildViewBar();
 // A restored 三维 view was seeded into lastView above, so the change handler
-// will NOT fire for it: mount and enter it explicitly.  Without this the 3D
-// view is selected but never mounted, and #three stays hidden.
+// will NOT fire for it: mount, un-hide and enter it explicitly, in that order
+// (same hidden-canvas rule as above).
 const bootView = viewModes[state.view];
 if (bootView && bootView.mount) bootView.mount();
-if (bootView && bootView.onEnter) bootView.onEnter();
 syncViewChrome();
+if (bootView && bootView.onEnter) bootView.onEnter();
 fitCanvas();
 ```
 
