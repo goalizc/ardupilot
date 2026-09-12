@@ -94,6 +94,10 @@ html[data-theme='amber'] {
     --accent: #FF9500;
     --accent-hover: #FFAD33;
     --design3d: var(--accent);       /* 设计点菱形：图例承诺的 accent 色 */
+    /* 三维场景结构色：随 accent 族变化（A2），暗场暖调 */
+    --grid3d: #2A2114;
+    --grid3d-major: #3A2E1B;
+    --fade3d: #140F06;
     --accent-focus: rgba(255, 149, 0, 0.30);
     --accent-inverse: #1A0F00;
     --surface-hover: #3A2D1C;
@@ -112,6 +116,10 @@ html[data-theme='magenta'] {
     --accent: #E255C8;
     --accent-hover: #EC7BD6;
     --design3d: var(--accent);       /* 设计点菱形：图例承诺的 accent 色 */
+    /* 三维场景结构色：随 accent 族变化（A2），暗场品红 */
+    --grid3d: #2A1424;
+    --grid3d-major: #3A1C33;
+    --fade3d: #140610;
     --accent-focus: rgba(226, 85, 200, 0.30);
     --accent-inverse: #220A1D;
     --surface-hover: #38264A;

@@ -553,19 +553,26 @@ export function updateLines(fleet, amsl) {
     const col = geo.getAttribute('color');
     const layer = state.showPlacementLayer;
     const plan = layer && layer.on ? layer.plan : null;
-    const GREEN = new THREE.Color('#2FD98A');
-    const RED = new THREE.Color('#E5484D');
     let n = 0;
     const maxSeg = pos.count / 2;
     if (plan) {
         const thr = Number(plan.devThreshold) || 1;
+        // Theme tokens, never literals (DESIGN.md rule 1).  Three tiers, matching
+        // the 2D layer's colFor(), so both views read the same legend.
+        const tier = (dev) => (dev > 2 * thr ? 'danger'
+            : (dev > thr ? 'warn' : 'ok'));
+        const tok = (name) => new THREE.Color(getVar('--' + name) || '#35C4F0');
+        const OK = tok('ok');
+        const WARN = tok('warn');
+        const DANGER = tok('danger');
         for (const e of [...(plan.match || []), ...(plan.overDev || [])]) {
             if (n >= maxSeg) break;
             const v = fleet.find((x) => x.sysid === e.sysid);
             if (!v) continue;
             const dev = horizontalDeviationM(v,
                 { x: e.siteEast, y: e.siteNorth });
-            const c = dev > thr ? RED : GREEN;
+            const c = tier(dev) === 'danger' ? DANGER
+                : (tier(dev) === 'warn' ? WARN : OK);
             const p = designToScene({ x: e.siteEast, y: e.siteNorth,
                 z: designZFor(e.file) }, amsl);
             pos.setXYZ(n * 2, v.x, v.y, zOf(v));

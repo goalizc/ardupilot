@@ -1025,6 +1025,106 @@ function main() {
             check('clicking 对位 computes a plan and draws 3D placement lines',
                 !!(pl && pl.on && pl.lines > 0),
                 `showlib=${loaded.ok} ${JSON.stringify(pl)}`);
+
+            // 连线颜色必须是主题 token，而不是散落的字面量。 三档（ok / warn /
+            // danger）与二维层 colFor() 同一判据。 比较在渲染器的色彩空间里
+            // 做：three 把 CSS 颜色换算成线性值再写进 color attribute
+            // （new THREE.Color('#2FD98A') -> [0.0284, 0.6939, 0.2542]），所以
+            // 期望值也用 THREE.Color 解析 token，不能拿 sRGB 分量直接比。
+            // 只按当前主题比还不够：默认 night-cyan 的 --ok 与被替换掉的字面量
+            // #2FD98A 恰好同值，浅色主题才把字面量暴露出来，所以同一次断言里
+            // 再切到 light-day 读一遍——"取自 token" 就是"随主题变"。
+            // 顺带用一份三档各一的合成计划验证档位语义（dev 0.5/1.5/3.0 对
+            // thr=1 必须是 ok/warn/danger），跑完把对位层和主题都还原。
+            const lineColour = await js(win, `(async () => {
+                const THREE = await import('./vendor/three/three.module.js');
+                const { getVar } = await import('./core/theme.js');
+                const { state, actions } = await import('./core/state.js');
+                const m = await import('./views/three3d.js');
+                const d = m._debug();
+                // no WebGL: record a FAIL, never a dereference that aborts
+                if (!d.scene) return { ok: false, why: 'no scene (no WebGL)' };
+                // GridHelper is a LineSegments too; the placement layer is the
+                // other one
+                const lines = d.scene.children.find((o) => o.isLineSegments
+                    && o !== d.scene._grid);
+                if (!lines) return { ok: false, why: 'no line layer' };
+                const attr = lines.geometry.getAttribute('color');
+                const read = () => {
+                    const out = [];
+                    for (let i = 0; i < lines.geometry.drawRange.count; i++) {
+                        out.push([attr.getX(i), attr.getY(i), attr.getZ(i)]);
+                    }
+                    return out;
+                };
+                const isTok = (rgb, name) => {
+                    const c = new THREE.Color(getVar(name));
+                    return Math.abs(c.r - rgb[0]) < 0.02
+                        && Math.abs(c.g - rgb[1]) < 0.02
+                        && Math.abs(c.b - rgb[2]) < 0.02;
+                };
+                const allTok = (list) => list.length > 0
+                    && list.every((rgb) => ['--ok', '--warn', '--danger']
+                        .some((t) => isTok(rgb, t)));
+                const html = document.documentElement;
+                const theme = html.dataset.theme;
+                const dark = allTok(read());
+                html.dataset.theme = 'light-day';
+                m.draw();
+                const light = allTok(read());
+                html.dataset.theme = theme;
+                m.draw();
+                const saved = state.showPlacementLayer;
+                const vs = state.vehicles.filter((v) =>
+                    typeof v.x === 'number' && typeof v.alt === 'number');
+                let tiers = null;
+                if (vs.length >= 3) {
+                    const devs = [0.5, 1.5, 3.0];
+                    const want = ['--ok', '--warn', '--danger'];
+                    actions.setShowPlacementLayer({ on: true, plan: {
+                        orientation: 0, devThreshold: 1, missingFiles: [],
+                        conflicts: [], overDev: [],
+                        match: vs.slice(0, 3).map((v, i) => ({
+                            file: 'show-0' + (i + 1) + '.show',
+                            sysid: v.sysid, dev: devs[i],
+                            siteEast: v.x + devs[i], siteNorth: v.y })) } });
+                    m.draw();
+                    const got = read();
+                    tiers = got.length === 6 && want.every((t, i) =>
+                        isTok(got[i * 2], t) && isTok(got[i * 2 + 1], t));
+                    actions.setShowPlacementLayer(saved);
+                    m.draw();
+                }
+                return { ok: dark && light && tiers !== false, dark, light,
+                    tiers, segs: read().length / 2 }; })()`);
+            check('placement line colours come from the theme tokens',
+                !!(lineColour && lineColour.ok), JSON.stringify(lineColour));
+
+            // 深色 accent 主题必须有自己的场景结构色（不再只随 :root）
+            check('the dark accent themes define their own scene colours',
+                await js(win, `(async () => {
+                    const { getVar } = await import('./core/theme.js');
+                    const html = document.documentElement;
+                    const before = getVar('--fade3d');
+                    html.dataset.theme = 'amber';
+                    const amber = getVar('--fade3d');
+                    html.dataset.theme = 'magenta';
+                    const magenta = getVar('--fade3d');
+                    html.dataset.theme = 'night-cyan';
+                    return !!before && !!amber && !!magenta
+                        && (amber !== before || magenta !== before); })()`),
+                await js(win, `(async () => {
+                    const { getVar } = await import('./core/theme.js');
+                    const html = document.documentElement;
+                    const t = html.dataset.theme;
+                    const base = getVar('--fade3d');
+                    html.dataset.theme = 'amber';
+                    const amber = getVar('--fade3d');
+                    html.dataset.theme = 'magenta';
+                    const magenta = getVar('--fade3d');
+                    html.dataset.theme = t;
+                    return JSON.stringify({ base, amber, magenta }); })()`));
+
             // Without WebGL there is no 3D toolbar and no scene to draw into:
             // the click is GUARDED so the rest of the block records FAILs for
             // the WebGL-dependent assertions instead of aborting the round on a
