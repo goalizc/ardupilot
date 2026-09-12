@@ -442,3 +442,43 @@ vendor 树，不适合当常驻回归门。
 `clicking 对位 computes a plan and draws 3D placement lines`、
 `the light themes re-skin the live 3D scene without a reload`、
 `leaving 3D unmounts the view`。
+
+---
+
+## 追补 2026-09-13：主题化配色 + 机队推算基准
+
+> 本节是 S1 交付后用户报告两个问题、经 systematic-debugging Phase 1 取证并修复后的补充记录。
+> 上文（2026-09-12）的数字是**当时**的真实状态，不改写；下表是本轮结束时的状态。
+
+### 两个问题的根因（均为实测）
+
+| 报告 | 根因 | 证据 |
+|---|---|---|
+| 深色模式下三维颜色不随主题变 | `three3d.js` 的 `updateLines` 用**字面量** `'#2FD98A'/'#E5484D'`（违反 token 铁律，且分级只有两档）；两个深色 accent 主题只有 `--design3d`，结构色仍来自 `:root` | 二维参照实现是 `plane2d.js` 的 `color('ok'/'warn'/'danger')` 三档 token |
+| 舞步"跟真机这么远" | 固件基准 `SHOW_ORIGIN_AMSL` 默认 0=未设置**且 GCS 从不写它**，于是机位画在 AMSL（实测 605 m）、设计点画在相对高度（8 m）→ **垂直差 597.00 m** | 探针实测（`FAR` 探针，已删） |
+| —— 水平方向 | 项目 spec（`2026-09-10-...-placement-orientation-design.md` §2.6/§84）已把快照 `v.x/v.y` 与 plan 的 site 点同钉在场地帧；先前探针里的 5.18 m 是夹具自造的真实偏差 | 该 spec 原文 |
+
+### 本轮改动（提交）
+
+| 提交 | 内容 |
+|---|---|
+| `a96ac5f0f0` | 三维场景颜色取自主题：连线改走 `--ok/--warn/--danger` 三档（与二维同语义）；`amber`/`magenta` 各有自己的 `--grid3d/--grid3d-major/--fade3d` |
+| `63c5aa880e` | 基准未知时由机队推算：快照带 `relAlt`；纯逻辑 `impliedSiteAmsl()` = `median(alt − relAlt)`；四态 `known/derived/inconsistent/unknown` |
+| `a9d2ebc6f3` | 收尾两条评审 Minor：`fleetOriginAmsl()` 的契约与注释一致（行为中性，四态探针日志逐字节相同）；补 median-vs-mean 判别测试（变异为均值时只有该测试失败：698.33 vs 600） |
+
+**四态语义**：`known`（固件基准有效且一致）与 `derived`（固件基准缺失但机队可推算）**都画真实高度关系**；`inconsistent`（固件基准存在但各机不一致）与 `unknown`（无任何可用基准）把设计点放在**机队高度中位数**处、**不画**竖直连线——绝不画假高度。`inconsistent` 保持原义：不替操作员掩盖某台机参数写错。
+
+**明确不做**：把 AMSL 下发给机队（B3）——用户表示「暂时还没有一个好的取值办法」。写入无来源的基准比"基准未知"更危险（固件会当真）。`impliedSiteAmsl` 是它将来的天然候选值；届时应是一次显式、逐机 ACK 的动作，且需确认机队 disarmed。
+
+### 门禁（本轮结束时，控制器独立复跑）
+
+```
+ℹ tests 224     ℹ pass 224     ℹ fail 0          # node --test test/
+ui_drive: 84/84 passed                             # --enable-unsafe-swiftshader，退出码 0
+ui_drive: 68/84 passed                             # 不带该参数：56 条既有全过 + 12 条环境无关的三维断言，
+                                                   # 16 条 WebGL 相关按设计失败，ui_drive ERROR = 0（不中断）
+```
+
+### 证据图的时效性说明
+
+上文六张截图摄于 `873ac5df46`（本轮之前）。本轮的改动对本轮截图的影响：对位连线由两档字面量改为三档 token（`--ok/--warn` 在被摄场景中的取值与原字面量接近，故第 4 张的绿/黄/红语义不变，但**新增的 warn 档在当前截图里未出现**）；深色主题的场景结构色现在随 accent 族变化，而截图均在 `night-cyan` 下拍摄，故**不受影响**。推算基准（`derived`）不在截图场景中（夹具显式设置了 `SHOW_ORIGIN_AMSL=8000`）。如需与本轮完全同步的图，需重拍；本轮未重拍，在此明示而不是让读者以为图与代码同步。
