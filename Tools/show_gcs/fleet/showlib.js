@@ -1,6 +1,5 @@
 // fleet/showlib - load a show file set (firmware SHOW format) into a
 // GCS show library.  Pure parser, aligned with AC_ShowManager::ShowFile.
-const { nedToDesign } = require('./geo.js');
 const MAGIC = Buffer.from('SHOW');
 const HEADER_SIZE = 28;
 const EVENT_POSITION = 1;
@@ -37,13 +36,14 @@ function parseShow(buf) {
     for (let i = 0; i < eventCount; i++) {
         const type = buf.readUInt8(p);
         if (type === EVENT_POSITION) {
-            const px = buf.readInt32LE(p + 5);   // pos_x_mm (north)
-            const py = buf.readInt32LE(p + 9);   // pos_y_mm (east)
-            const pz = buf.readInt32LE(p + 13);  // pos_z_mm (down positive)
-            const d = nedToDesign(px / 1000, py / 1000, pz / 1000);
-            // nedToDesign negates z, so a zero height comes back as -0 and
-            // fails strictEqual(z, 0); normalise it to +0.
-            designed = { x: d.x, y: d.y, z: d.z === 0 ? 0 : d.z };
+            // FIRMWARE CONTRACT (see make_showset.js): the file frame IS the
+            // design frame C_g - pos_x = east, pos_y = north, pos_z = up.
+            // A straight read; the old nedToDesign() call swapped x/y and would
+            // have negated z, which mirrored real firmware v2 files.
+            const px = buf.readInt32LE(p + 5);   // pos_x_mm = 东 (east)
+            const py = buf.readInt32LE(p + 9);   // pos_y_mm = 北 (north)
+            const pz = buf.readInt32LE(p + 13);  // pos_z_mm = 上正 (up)
+            designed = { x: px / 1000, y: py / 1000, z: pz / 1000 };
             break;
         }
         // skip to the next event (type1=25 bytes, type2=9 bytes)

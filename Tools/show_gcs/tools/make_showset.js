@@ -34,17 +34,21 @@ function buildShow(xe, yn, droneId, durationMs, count, opts = {}) {
     hdr.writeUInt8(0, 20);           // segment_count
     // bytes 21..27 reserved / crc
     const events = Buffer.alloc(count * EVENT_POS_SIZE);
-    const dtn = Math.round(yn * 1000);        // pos_y_mm (北) -> int32
+    // FIRMWARE CONTRACT (ShowFile.h:60-62 + AC_ShowManager.cpp:563,572):
+    // pos_x = 东/east, pos_y = 北/north, pos_z = 上正/up-positive.  The design
+    // frame C_g is the SAME frame, so this is a straight copy with no axis swap
+    // and no sign flip.
     const dte = Math.round(xe * 1000);        // pos_x_mm (东) -> int32
-    const dtz = Math.round(-zM * 1000);       // pos_z_mm (NED 下正)
+    const dtn = Math.round(yn * 1000);        // pos_y_mm (北) -> int32
+    const dtz = Math.round(zM * 1000);        // pos_z_mm (上正)
     for (let i = 0; i < count; i++) {
         const off = i * EVENT_POS_SIZE;
         const t = Math.round((durationMs * i) / (count - 1 || 1));
         events.writeUInt8(EVENT_POSITION, off);        // type=1
         events.writeUInt32LE(t, off + 1);               // t_ms
-        events.writeInt32LE(dtn, off + 5);              // pos_x_mm (北)
-        events.writeInt32LE(dte, off + 9);              // pos_y_mm (东)
-        events.writeInt32LE(dtz, off + 13);             // pos_z_mm
+        events.writeInt32LE(dte, off + 5);              // pos_x_mm (东)
+        events.writeInt32LE(dtn, off + 9);              // pos_y_mm (北)
+        events.writeInt32LE(dtz, off + 13);             // pos_z_mm (上正)
         events.writeInt16LE(0, off + 17);               // vel_x_mms
         events.writeInt16LE(0, off + 19);               // vel_y_mms
         events.writeInt16LE(0, off + 21);               // vel_z_mms
