@@ -836,10 +836,17 @@ fitCanvas();
 ```js
 // syncViewChrome - exactly one canvas visible at a time, plus the 2D viewbar
 // only where it applies.  Called from the view-change handler and once at boot.
+//
+// Keyed off the active view's canvas ELEMENT, never off the registry entry
+// name: `points` and `plane2d` share #points, so a name-based toggle let the
+// later entry re-hide the canvas the active view was drawing into
+// (`utilities.css` `.hidden` is `display:none !important`, so the point field
+// went blank and the marquee box degenerated to nothing).
 function syncViewChrome() {
-    for (const [name, vm] of Object.entries(viewModes)) {
+    const activeCanvas = (viewModes[state.view] || {}).canvas;
+    for (const vm of Object.values(viewModes)) {
         if (!vm.canvas) continue;
-        vm.canvas.classList.toggle('hidden', name !== state.view);
+        vm.canvas.classList.toggle('hidden', vm.canvas !== activeCanvas);
     }
     if (viewBar) viewBar.sync();
 }
@@ -2351,7 +2358,7 @@ Expected: 三维相关断言中 `the 3D view reports a usable WebGL context` **F
 cd /home/goalizc/ardupilot/Tools/show_gcs
 cp -r . /tmp/gcs-neg && cd /tmp/gcs-neg
 # (a) 两个 canvas 永远藏起来 → 「the 3D canvas replaces the point canvas」变红
-sed -i "s/vm.canvas.classList.toggle('hidden', name !== state.view);/vm.canvas.classList.toggle('hidden', true);/" renderer/app.js
+sed -i "s/vm.canvas.classList.toggle('hidden', vm.canvas !== activeCanvas);/vm.canvas.classList.add('hidden');/" renderer/app.js
 # (b) 把 SHOW_ORIGIN_AMSL 的 0 当成有效基准 → 「unset datum」变红
 sed -i 's/amslM !== 0/true/' renderer/views/three_math.js
 # (c) 让对位图层不驱动 3D 线 → 「the placement layer drives 3D lines」变红
