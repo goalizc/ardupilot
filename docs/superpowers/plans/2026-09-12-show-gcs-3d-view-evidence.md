@@ -6,14 +6,17 @@
 > 环境：WSL2（内核 `6.6.87.2-microsoft-standard-WSL2`）、系统 Electron `v43.6.0`、
 > Node `v26.8.1`、**无 GPU**（`drmGetDevices2() has not found any devices`）
 
-本文记录本次实际观测到的输出：两条回归门的原文、五张截图的产生方式与被捕获时的
+本文记录本次实际观测到的输出：两条回归门的原文、六张截图的产生方式与被捕获时的
 真实场景数字、本子项目查出并修掉的四个既有缺陷与一处自身代码缺陷（§4），以及本机限制
 与尚未测量的浏览器基准。文中没有任何未运行的命令或推算出来的数字；所有数字都来自下面的
 命令输出与探针 stdout。
 
 > §1.2、§1.3 与 §2 的截图在修掉 §4 那条标签层缺陷的提交之后重跑/重拍；§1.1 是同一次
 > 复跑的结果。**§1.1–§1.3 与 §7 在最终修复波（whole-branch review 的 6 条）之后又整体
-> 重跑了一次**，是同一棵最终树上的数字；§2 的五张截图没有再重拍（说明见 §2.2 末尾）。
+> 重跑了一次**，是同一棵最终树上的数字。**§2 的截图随后也在 `873ac5df46`（最终修复波）
+> 之后用同一探针、同一场景整体重拍**（五张重拍 + 新增第⑥张浅色主题），所以图里的三维
+> 工具条已经是修复后的偏移，浅色主题也第一次进了图（§2.1/§2.2）。重拍之后 §1 的三条门
+> 又各复跑一次，通过/失败数与退出码与下面的原文一致。
 
 ## 1. 回归门（本次实测）
 
@@ -126,6 +129,10 @@ ui_drive: 66/80 passed
 **这一轮没有中断**，照常打印汇总（旧版本会在第 2 个 FAIL 处抛异常终止；Task 9 加的守卫
 让它走完全程）。退出码 1（`failed.length` 非零，符合驱动约定）。
 
+上引原文里只有一个字段不逐次稳定：`the 3D scene holds the fleet…` 那行末尾的 `"datum"`
+取决于快照是否已把 `SHOW_ORIGIN_AMSL` 送到渲染层——重拍时复跑两次分别读到 `known` 与
+`unknown`，而分母始终 66/14、退出码始终 1，与这行无关。
+
 按设计失败的 14 条（全部依赖真实 WebGL2 上下文）：WebGL 上下文可用、场景持有
 机队与设计点、相机预设改变相机、机位投影到屏幕点、点选 3D 标记开详情、基准未设置
 提示可见、基准恢复后提示消失、基准不一致文案、对位图层驱动 3D 连线、HUD 分开报两个偏差、
@@ -179,7 +186,16 @@ cd Tools/show_gcs && \
 "异常"计数稳定为 1（只有 Unit-5 带 error 状态），不再随运行时长漂移；其余场景参数与
 上面完全一致。
 
-### 2.2 五张图
+**最终修复波后重拍（2026-09-12，`873ac5df46`）**：§2 的图在最终修复波之后又整体重拍了一次
+（第①–⑤张按上面的探针与参数重拍，另加第⑥张），所以现在图里的三维工具条已经是修复后的
+偏移——探针实测 `barTop=65px barY=134 switchY=80`，切换器中心的 `elementFromPoint` 是
+`BUTTON[three3d]`（§7 缺陷 1）。第⑥张由探针调用应用自己的主题切换
+（`widgets/theme_menu.js` 的 `switchTheme('light-day')`，不是手改 DOM 属性），把浅色主题
+直接作用在活着的三维场景上：`debugState().theme` 实测为
+`clear #F4F7FB / grid #DCE3EC / gridMajor #C2CCDA / design #2563EB`（§7 缺陷 3）。第①–⑤张
+的场景数字（`target`/`dist`/`counts`/对位计划/HUD）与重拍前完全一致（下表为重拍时实测）。
+
+### 2.2 六张图
 
 | 文件 | 内容（一行说明） | 捕获时 `debugState()` |
 |---|---|---|
@@ -188,10 +204,11 @@ cd Tools/show_gcs && \
 | `3-side.png` | 侧视（仰角 8°）：高度分层最清楚的一张——6/12/18/24/30 m 的机队与 16 m 的设计点分布在不同高度带上 | `az 0 / el 8 / dist 88.42 / counts 5/5/0 / datum known` |
 | `4-placement-layer.png` | 对位图层打开：3 条绿线（阈值内）+ 2 条红线（超差）从机位连到设计点，底部 HUD 同时给出 `平面偏差 0.50 m · 高度偏差 +10.00 m` | `az -45 / el 45 / counts fleet 5 design 5 lines 5 / datum known` |
 | `5-datum-unset.png` | 基准未设置（`SHOW_ORIGIN_AMSL=0`）的降级态：读数为 0，底部提示 `未取到高度基准（SHOW_ORIGIN_AMSL），未比较高度`，不画高度比较 | `az -45 / el 45 / counts 5/5/0 / datum unknown` |
+| `6-light-theme.png` | 浅色主题（`data-theme='light-day'`）下的同一三维场景：视图底色与网格改用该主题的 `--fade3d`/`--grid3d`/`--grid3d-major`，设计点改用该主题的 accent 色；机队、设计点、标签层与第①张同场景 | `az -45 / el 45 / dist 82.89 / target (12.9, 12.15, 18.0) / counts 5/5/0 / datum known / theme clear #F4F7FB grid #DCE3EC gridMajor #C2CCDA design #2563EB` |
 
 图像为 1280×800 PNG，由 `capturePage()` 直接落盘，未经任何后处理或美化。
 
-标签层（spec §3.3 / D9 的"选中/告警/悬停子集"）在五张图里都真的可见：宿主
+标签层（spec §3.3 / D9 的"选中/告警/悬停子集"）在六张图里都真的可见：宿主
 `#three-labels` 的 `display` 为 `block`，每张图至少画出 Unit-5（error 状态）的 `Unit-5`
 标签，第④张另有被选中的 Unit-1 的标签。探针每次截图时实测：
 
@@ -201,15 +218,15 @@ labels[2-top.png]                = {"cls":"","kids":1,"display":"block","visible
 labels[3-side.png]               = {"cls":"","kids":1,"display":"block","visible":1,"text":["Unit-5"]}
 labels[4-placement-layer.png]    = {"cls":"","kids":2,"display":"block","visible":2,"text":["Unit-5","Unit-1"]}
 labels[5-datum-unset.png]        = {"cls":"","kids":1,"display":"block","visible":1,"text":["Unit-5"]}
+labels[6-light-theme.png]        = {"cls":"","kids":1,"display":"block","visible":1,"text":["Unit-5"]}
 ```
 
 （修复前同一探针测到的是 `{"cls":"hidden","kids":1,"display":"none"}`——见 §4。）
 
-> **说明（最终修复波，§7）**：这五张图摄于最终修复波之前，所以图里的三维工具条仍停在
-> 旧偏移（压在切换器上，缺陷 1），浅色主题也不在图里（五张都是深色主题）。场景内容
-> （机队/设计点/对位线/基准降级）与表中 `debugState()` 的字段仍然成立；`debugState()`
-> 之后新增了 `noAlt` 与 `theme` 两个字段，不影响表里列出的旧字段。本轮**没有**重拍
-> 截图。
+> **说明（最终修复波后已重拍）**：六张图都在 `873ac5df46` 之后用同一探针、同一场景重拍，
+> 所以第①–⑤张的三维工具条已经停在修复后的偏移（不再压在切换器上，缺陷 1），第⑥张直接
+> 给出浅色主题下的活三维场景（缺陷 3）。`debugState()` 在最终修复波里新增了 `noAlt` 与
+> `theme` 两个字段，上表已按重拍时的实测值列出。
 
 ## 3. 本子项目查出并修掉的四个既有缺陷
 
@@ -314,11 +331,17 @@ labels[5-datum-unset.png]        = {"cls":"","kids":1,"display":"block","visible
   `the label layer is visible while the 3D view is active`（在一架机被选中时读），
   离场断言 `the 3D readouts are hidden once 3D is left` 的 id 清单扩到三个。
   提交 `052b1ff38c Tools: show_gcs un-hide the 3D CSS2D label layer`。
-  修复后测量：五张图宿主均为 `display: block`，每张至少一个可见标签（`visible: 1`），
-  第④张 `visible: 2`、文本 `["Unit-5","Unit-1"]`（见 §2.2）；带 swiftshader 的
-  `ui_drive` 由 74/74 变 **75/75**。
+  修复后测量：六张图（重拍后）宿主均为 `display: block`，每张至少一个可见标签
+  （`visible: 1`），第④张 `visible: 2`、文本 `["Unit-5","Unit-1"]`（见 §2.2）；带
+  swiftshader 的 `ui_drive` 由 74/74 变 **75/75**。
 - 第⑤张图里机队高度仍是 AMSL 值而设计点是相对高度（基准未设置时视图不再比较二者），
   这正是该降级态的语义；图中读数为 `datum unknown`、提示文案可见。
+- **未修（只报告，不在本次范围）：浅色主题下三维 CSS2D 标签底片不跟随主题。**
+  `renderer/styles/components.css:433` 的 `#three-labels .lbl3d` 用固定的
+  `background: rgba(8, 11, 15, 0.7)` 配 `color: var(--text)`；`light-day` 的 `--text` 是
+  `#182230`，于是深色文字压在深色底片上（按两个颜色算，对比度约 2:1），第⑥张图里的
+  `Unit-5` 标签就是这种低对比状态。本次的浅色主题修复只覆盖**三维场景**（底色/网格/
+  设计点，§7 缺陷 3），标签底片属于产品代码，按要求未改动。
 
 ## 5. 浏览器基准（真实硬件，**尚未测量**）
 
@@ -355,7 +378,9 @@ labels[5-datum-unset.png]        = {"cls":"","kids":1,"display":"block","visible
 - 最终修复波（§7）分两个提交，一个子系统一个：
   `Tools: show_gcs fix the 3D viewbar, altitude, theme and placement`（产品 + 驱动）
   与 `docs: correct the 3D view plan for the final fix wave`（计划 + 本文档）。
-- 截图目录：`docs/superpowers/plans/2026-09-12-show-gcs-3d-view-evidence/`（5 张）。
+- 最终修复波后重拍五张、新增第⑥张浅色主题截图并更新本文档：提交
+  `docs: re-capture the 3D view screenshots after the fix wave`。
+- 截图目录：`docs/superpowers/plans/2026-09-12-show-gcs-3d-view-evidence/`（6 张）。
 
 ## 7. 最终修复波（2026-09-12，whole-branch review 的 6 条）
 
