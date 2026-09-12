@@ -375,7 +375,7 @@ WAYLAND_DISPLAY=wayland-0 /usr/bin/electron tools/ui_drive.js --no-sandbox \
   --disable-gpu --disable-dev-shm-usage --ozone-platform=wayland \
   --enable-unsafe-swiftshader 2>&1 | tail -3
 ```
-Expected: `pass 224`（220 + 4 新单测）；`ui_drive: 84/84`（82 + 2 新断言）。
+Expected: `pass 223`（220 + **3** 新单测——本步共 3 个 test 块，初稿写成 4 是笔误）；`ui_drive: 84/84`（82 + 2 新断言）。
 若无 WebGL 的那一轮：既有 56 条仍过，三维断言按设计失败，**不中断**。
 
 - [ ] **Step 8: 提交**
