@@ -204,7 +204,7 @@ cd Tools/show_gcs && \
 | `3-side.png` | 侧视（仰角 8°）：高度分层最清楚的一张——6/12/18/24/30 m 的机队与 16 m 的设计点分布在不同高度带上 | `az 0 / el 8 / dist 88.42 / counts 5/5/0 / datum known` |
 | `4-placement-layer.png` | 对位图层打开：3 条绿线（阈值内）+ 2 条红线（超差）从机位连到设计点，底部 HUD 同时给出 `平面偏差 0.50 m · 高度偏差 +10.00 m` | `az -45 / el 45 / counts fleet 5 design 5 lines 5 / datum known` |
 | `5-datum-unset.png` | 基准未设置（`SHOW_ORIGIN_AMSL=0`）的降级态：读数为 0，底部提示 `未取到高度基准（SHOW_ORIGIN_AMSL），未比较高度`，不画高度比较 | `az -45 / el 45 / counts 5/5/0 / datum unknown` |
-| `6-light-theme.png` | 浅色主题（`data-theme='light-day'`）下的同一三维场景：视图底色与网格改用该主题的 `--fade3d`/`--grid3d`/`--grid3d-major`，设计点改用该主题的 accent 色；机队、设计点、标签层与第①张同场景 | `az -45 / el 45 / dist 82.89 / target (12.9, 12.15, 18.0) / counts 5/5/0 / datum known / theme clear #F4F7FB grid #DCE3EC gridMajor #C2CCDA design #2563EB` |
+| `6-light-theme.png` | 浅色主题（`data-theme='light-day'`）下的同一三维场景：视图底色与网格改用该主题的 `--fade3d`/`--grid3d`/`--grid3d-major`，设计点改用该主题的 accent 色，标签底片改用该主题的 `--bg-inset`；机队、设计点、标签层与第①张同场景 | `az -45 / el 45 / dist 82.89 / target (12.9, 12.15, 18.0) / counts 5/5/0 / datum known / theme clear #F4F7FB grid #DCE3EC gridMajor #C2CCDA design #2563EB` |
 
 图像为 1280×800 PNG，由 `capturePage()` 直接落盘，未经任何后处理或美化。
 
@@ -223,10 +223,18 @@ labels[6-light-theme.png]        = {"cls":"","kids":1,"display":"block","visible
 
 （修复前同一探针测到的是 `{"cls":"hidden","kids":1,"display":"none"}`——见 §4。）
 
+> **第⑥张于本提交（追补二）重拍**：同一探针、同一场景另测到该标签的
+> `chip:[{"bg":"rgb(225, 231, 239)","color":"rgb(24, 34, 48)"}]`，即 `light-day` 的
+> `--bg-inset`/`--text`；修复前同一处读到的是 `rgba(8, 11, 15, 0.7)` 配同一个 `--text`。
+> 上面 `labels[6-light-theme.png]` 那一行在重拍前后逐字符相同（同一 `Unit-5`、同一
+> `display:block`）。
+
 > **说明（最终修复波后已重拍）**：六张图都在 `873ac5df46` 之后用同一探针、同一场景重拍，
 > 所以第①–⑤张的三维工具条已经停在修复后的偏移（不再压在切换器上，缺陷 1），第⑥张直接
 > 给出浅色主题下的活三维场景（缺陷 3）。`debugState()` 在最终修复波里新增了 `noAlt` 与
 > `theme` 两个字段，上表已按重拍时的实测值列出。
+> **其后第⑥张又在「追补二」里单独重拍过一次**（标签底片 token 化），场景与第①张同参数；
+> 时效性以文末的「证据图的时效性说明（以本提交为准）」为准。
 
 ## 3. 本子项目查出并修掉的四个既有缺陷
 
@@ -336,12 +344,13 @@ labels[6-light-theme.png]        = {"cls":"","kids":1,"display":"block","visible
   swiftshader 的 `ui_drive` 由 74/74 变 **75/75**。
 - 第⑤张图里机队高度仍是 AMSL 值而设计点是相对高度（基准未设置时视图不再比较二者），
   这正是该降级态的语义；图中读数为 `datum unknown`、提示文案可见。
-- **未修（只报告，不在本次范围）：浅色主题下三维 CSS2D 标签底片不跟随主题。**
-  `renderer/styles/components.css:433` 的 `#three-labels .lbl3d` 用固定的
+- **浅色主题下三维 CSS2D 标签底片不跟随主题（当时只报告，后在文末追补二修掉）。**
+  `renderer/styles/components.css:433` 的 `#three-labels .lbl3d` 曾用固定的
   `background: rgba(8, 11, 15, 0.7)` 配 `color: var(--text)`；`light-day` 的 `--text` 是
   `#182230`，于是深色文字压在深色底片上（按两个颜色算，对比度约 2:1），第⑥张图里的
-  `Unit-5` 标签就是这种低对比状态。本次的浅色主题修复只覆盖**三维场景**（底色/网格/
-  设计点，§7 缺陷 3），标签底片属于产品代码，按要求未改动。
+  `Unit-5` 标签就是这种低对比状态。当时的浅色主题修复只覆盖**三维场景**（底色/网格/
+  设计点，§7 缺陷 3）。底片后来改为 `--bg-inset`，第⑥张图随之重拍，见文末
+  「三维标签底片 token 化（追补二，本提交）」。
 
 ## 5. 浏览器基准（真实硬件，**尚未测量**）
 
@@ -381,6 +390,9 @@ labels[6-light-theme.png]        = {"cls":"","kids":1,"display":"block","visible
 - 最终修复波后重拍五张、新增第⑥张浅色主题截图并更新本文档：提交
   `docs: re-capture the 3D view screenshots after the fix wave`。
 - 截图目录：`docs/superpowers/plans/2026-09-12-show-gcs-3d-view-evidence/`（6 张）。
+- 标签底片 token 化（追补二）：产品 + 驱动一个子系统一个提交
+  `Tools: show_gcs take the 3D label chip colours from the theme`，
+  本文档 + 重拍第⑥张为 `docs: re-capture the 3D light-theme screenshot with the label chip fixed`。
 
 ## 7. 最终修复波（2026-09-12，whole-branch review 的 6 条）
 
@@ -470,7 +482,7 @@ vendor 树，不适合当常驻回归门。
 
 **明确不做**：把 AMSL 下发给机队（B3）——用户表示「暂时还没有一个好的取值办法」。写入无来源的基准比"基准未知"更危险（固件会当真）。`impliedSiteAmsl` 是它将来的天然候选值；届时应是一次显式、逐机 ACK 的动作，且需确认机队 disarmed。
 
-### 门禁（本轮结束时，控制器独立复跑）
+### 门禁（主题化配色 + 机队推算基准轮结束时，控制器独立复跑）
 
 ```
 ℹ tests 224     ℹ pass 224     ℹ fail 0          # node --test test/
@@ -479,6 +491,80 @@ ui_drive: 68/84 passed                             # 不带该参数：56 条既
                                                    # 16 条 WebGL 相关按设计失败，ui_drive ERROR = 0（不中断）
 ```
 
-### 证据图的时效性说明
+---
 
-上文六张截图摄于 `873ac5df46`（本轮之前）。本轮的改动对本轮截图的影响：对位连线由两档字面量改为三档 token（`--ok/--warn` 在被摄场景中的取值与原字面量接近，故第 4 张的绿/黄/红语义不变，但**新增的 warn 档在当前截图里未出现**）；深色主题的场景结构色现在随 accent 族变化，而截图均在 `night-cyan` 下拍摄，故**不受影响**。推算基准（`derived`）不在截图场景中（夹具显式设置了 `SHOW_ORIGIN_AMSL=8000`）。如需与本轮完全同步的图，需重拍；本轮未重拍，在此明示而不是让读者以为图与代码同步。
+## 追补 2026-09-13（二）：三维标签底片 token 化
+
+### 缺陷与修法
+
+`renderer/styles/components.css` 的 `#three-labels .lbl3d` 用固定
+`background: rgba(8, 11, 15, 0.7)` 配 `color: var(--text)`。`--text` 随主题，底片不随，
+于是 `light-day` 的深色 `--text`（`#182230`）压在深色底片上（按两色算约 2:1，§4 与第⑥张
+图记录的现象）。改为 `background: var(--bg-inset)`：`tokens.css` 六个主题块
+（`night-cyan`/`amber`/`magenta`/`light-day`/`light-paper`/`light-frost`）各自定义了
+`--bg-inset` 与 `--text`，所以深色主题是浅字深底（`night-cyan` 实测 `#E8EDF4` on
+`#080B0F`），浅色主题是深字浅底（`light-day` 实测 `#182230` on `#E1E7EF`，约 12.6:1）。
+不需要新增 token，也不需要半透明：`--bg-inset` 正是原字面量在暗场里对应的"内嵌底色"
+层，暗场观感不变。
+
+> 范围说明：同文件的 `#three-note`（`rgba(8, 11, 15, 0.85)`）与 `#three-scale`
+> （`rgba(8, 11, 15, 0.7)`）仍带同样的字面量底片；本次只按任务要求动标签 chip，
+> 不碰它们（约束：产品行为只允许改这一个 chip 的颜色）。
+
+### 回归门（真的会红的那一条）
+
+`Tools/show_gcs/tools/ui_drive.js` 的三维块在「标签层可见」之后读**同一个** `.lbl3d` 元素
+在 `night-cyan` 与 `light-day` 下的 `getComputedStyle().backgroundColor`，要求两者不同。
+写死值在任何主题下都等于同一个颜色 → 必然相等 → 红；token 化 → 必然不等 → 绿。元素先由
+`actions.select(1)` 经 `updateLabels()` 真实建出（实测 `real:true`，走的是真实路径而不是
+兜底）；无 WebGL 时场景不建元素，则照标签层的写法补一个同 class 的元素读 CSS 并在读完
+移除，绝不让断言因「没有元素」静默通过（降级轮实测 `real:false` 且该条仍通过）。
+
+RED（改 CSS 之前，命令见 §1.2）：
+
+```text
+FAIL  the 3D label chip background comes from the theme tokens  -- {"real":true,"night":"rgba(8, 11, 15, 0.7)","light":"rgba(8, 11, 15, 0.7)"}
+ui_drive: 84/85 passed
+```
+
+GREEN（改 CSS 之后，同一命令）：
+
+```text
+PASS  the 3D label chip background comes from the theme tokens  -- {"real":true,"night":"rgb(8, 11, 15)","light":"rgb(225, 231, 239)"}
+ui_drive: 85/85 passed
+```
+
+### 门禁（本提交，控制器独立复跑）
+
+```
+ℹ tests 224     ℹ pass 224     ℹ fail 0          # node --test test/
+ui_drive: 85/85 passed                             # --enable-unsafe-swiftshader，退出码 0
+ui_drive: 69/85 passed                             # 不带该参数：56 条既有全过 + 13 条环境无关的三维断言，
+                                                   # 16 条 WebGL 相关按设计失败，ui_drive ERROR = 0（不中断）
+```
+
+新增断言 1 条：`the 3D label chip background comes from the theme tokens`（分母 84 → 85）。
+它不依赖 WebGL，所以降级轮里也通过。产品行为只动了这一个 chip 的颜色，没有新增单测。
+
+### 证据图的时效性说明（**以本提交为准**）
+
+- `6-light-theme.png` **是当前图**：本提交用一次性探针
+  `Tools/show_gcs/.probe_tmp/shots3d_light.js`（取证后已删，不入仓）以同一场景重拍——
+  `node tools/make_showset.js --out build/showset-3d-evidence --n 5 --layout l --alt-m 8`
+  的真实产物经真实解析器读入，5 架机（alt 6/12/18/24/30 m、`SHOW_ORIGIN_AMSL=8000`）、
+  原点 `-35.353261, 149.175230, orientation 0`，应用自己的
+  `theme_menu.switchTheme('light-day')` 作用在活着的三维场景上。重拍前后逐像素比对
+  （阈值 8/255）只有 **769 个像素**不同，且全部落在标签底片那一处 **49×16 px** 的矩形里
+  （`bbox (665,360)-(714,376)`，即 `Unit-5` 的 chip）——这次重拍只改了这一处。捕获时
+  `debugState` 与上表第⑥行逐字段相同，标签实测
+  `{"display":"block","visible":1,"text":["Unit-5"],"chip":{"bg":"rgb(225, 231, 239)","color":"rgb(24, 34, 48)"}}`。
+- `1-iso45-fleet-design.png`、`2-top.png`、`3-side.png`、`4-placement-layer.png`、
+  `5-datum-unset.png` **不是当前图**：它们仍摄于 `873ac5df46`，早于 2026-09-13 的主题化
+  配色轮（`a96ac5f0f0`），更早于本提交。主题化配色轮的改动对它们的影响：对位连线由两档字面量改为
+  三档 token（`--ok`/`--warn` 在被摄场景中的取值与原字面量接近，故第 4 张的绿/黄/红语义
+  不变，但**新增的 warn 档在这五张图里没有出现**）；深色主题的场景结构色现在随 accent 族
+  变化，而这五张均在 `night-cyan` 下拍摄，故不受影响；推算基准（`derived`）不在截图场景中
+  （夹具显式设置了 `SHOW_ORIGIN_AMSL=8000`）；标签底片在这五张里仍是修复前的深色片，因为
+  它们全是 `night-cyan`——那片深色与本提交之后的 `--bg-inset`（`#080B0F`，与原字面量几乎
+  同色）在暗场里肉眼不可分。第⑥张的场景参数与第①张完全相同，所以这五张的三维场景本身
+  仍与代码一致，只有颜色 token 的来路与那一处底片不同。
