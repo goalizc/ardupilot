@@ -2101,22 +2101,27 @@ git commit -m "Tools: show_gcs carry measured altitude and the show datum"
 ```js
 test('the first heartbeat asks for the show datum once', () => {
     const sent = [];
-    const handler = makeHandler({
-        sysid: 1, send: (m) => sent.push(m), manager: fakeManager(),
-        onAck: null, onFtpAck: null,
-    });
-    const hb = { name: 'HEARTBEAT', base_mode: 0, custom_mode: 0 };
-    handler.onMessage(hb);
-    handler.onMessage(hb);
-    const names = sent.map((m) => m.name || m.constructor.name);
-    const reads = sent.filter((m) => m.param_id !== undefined
-        && String(m.param_id).replace(/\0/g, '') === 'SHOW_ORIGIN_AMSL');
+    const handler = makeHandler(new FleetManager(), (buf) => sent.push(buf));
+    const hb = new mavlink20.messages.heartbeat(0, 0, 0, 0, 0, 0, 0);
+    const ping = () => handler.ingest(Buffer.from(hb.pack(mavlink20)));
+    ping();
+    ping();                           // a second heartbeat must not re-ask
+    const reads = sent.map((buf) => {
+        const m = new mavlink20.messages.param_request_read();
+        m.unpack(buf);
+        return String(m.param_id).replace(/\0/g, '');
+    }).filter((id) => id === 'SHOW_ORIGIN_AMSL');
     assert.strictEqual(reads.length, 1,
-        `expected one datum read, got ${reads.length} of ${names.join(',')}`);
+        `expected one datum read, got ${reads.length}`);
 });
 ```
 
-（`fakeManager` 用该文件既有的 manager stub；若没有，则用一个 `{onHeartbeat(){},onParamValue(){},onStatus(){}}` 字面量。）
+（**用该文件已有的真实 API**：`makeHandler(manager, sendFn)` 把编码后的帧交给 sendFn，入站用
+`handler.ingest(bytes)`。初稿写的 `makeHandler({...})` / `handler.onMessage` / `fakeManager`
+都不存在——实现时按文件既有写法来，`makeHandler`/`FleetManager`/`mavlink20` 该文件顶部已 require。）
+
+另外：`requestStreams()` 现在会多发一帧，**既有那条"首次心跳只请求一次数据流"的断言会失败**。
+不要删它，把它改成只统计 `REQUEST_DATA_STREAM` 帧（其余字段断言全部保留）——这样断言更准，不是更弱。
 
 - [ ] **Step 2: 跑测试确认失败**
 
