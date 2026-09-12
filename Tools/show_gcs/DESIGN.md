@@ -22,12 +22,12 @@
 ## 架构与维护规则（spec 4.4 / 视觉 v2）
 
 - renderer 为 ES modules 分层：`app.js` 装配（共享 canvas + viewMode 注册表——
-  目前仅点阵；注册 ≥2 视图时工具栏才出现切换 seg）、`core/{state,ipc,theme}`、
+  目前仅点阵；注册 ≥2 视图时工具栏才出现切换 seg）、`core/{state,ipc,theme,origin,datum,placement}`、
   `views/*`、`panels/*`、`widgets/*`、`components/modal.js`。
 - 样式分层 `styles/{base,tokens,components,layout,utilities}.css`（弃 Pico）。
 - **模块不跨层摸 DOM 他人区域**；状态只经 core/state；后端只经 core/ipc（Electron
   preload 或浏览器 HTTP/SSE 自适应）。
-- **UI 交互必过驱动回归** `tools/ui_drive.js`（31 断言：读数/弹窗页签/分组/设置/就绪
+- **UI 交互必过驱动回归** `tools/ui_drive.js`（100 断言：读数/弹窗页签/分组/设置/就绪
   行下钻/主题切换持久化）；改 UI 先跑它，新交互先补断言。
 - **patch 必验证**：改 HTML/CSS/JS 后核对 id/类并跑回归。
 - **纯逻辑必单测**（布局数学/主题表/命令映射/就绪/telemetry 等 `node --test`）。
