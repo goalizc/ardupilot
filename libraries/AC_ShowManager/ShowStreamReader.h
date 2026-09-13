@@ -36,12 +36,15 @@
       position frame: an error on the very first read only delays readiness,
       and the caller sees ready_to_play() false for that period rather than a
       reader that claims to be playable while position_view() has nothing to
-      show.  One case escapes that: if the first fill ends at EOF without a
-      position frame (a file whose whole stream is lights/events, or one
-      truncated before its first position frame), _eof is set while the playing
-      slot stays empty, so ready_to_play()'s EOF disjunct alone would pass the
-      takeoff gate - the _failure gate is what closes it, and can_evaluate()
-      reports false as soon as the grace period below expires.
+      show.  A stream that never yields a position frame (a file whose whole
+      stream is lights/events, or one truncated before its first position
+      frame) does not reach playback at all: load_and_verify()'s pass-3 gate
+      rejects an empty block 0 with UNKNOWN_EVENT, so the reader is never
+      loaded, never started, and ready_to_play() is false from the start -
+      its _eof disjunct is never what stands between such a file and takeoff.
+      Once _failure *is* set during playback, can_evaluate()/ready_to_play()
+      report false immediately (their _failure gate), not after the grace
+      period in can_evaluate() expires.
     - can_evaluate(t) reports whether the next frame at time t is
       available; the caller (ModeShow) aborts the show when it is not
       (i.e. the position window is truly exhausted and not at EOF).
@@ -341,15 +344,19 @@ private:
     // _playing/_refilling/_eof etc are read/written under _sem when
     // threaded; the IO thread only touches the standby buffer slot.
     //
-    // _failure/_failure_segment are the exception that is written without the
-    // lock: the structural checks run inside refill_block(), so a CHECK failure
-    // found while the IO thread refills is recorded here off the main thread,
-    // like the rest of the in-flight refill state.  The reader is not a
-    // synchronisation point for these: the loading thread writes them in
-    // load_and_verify() while no thread exists, and any later read by the caller
-    // is a sample of a byte that an abort path may consume immediately.  It is
-    // deliberately not atomic - nothing on the flight path branches on it - but
-    // a caller must not treat it as a lock-protected value.
+    // _failure/_failure_segment are the exception: the IO thread records them
+    // inside refill_block() WITHOUT holding _sem (the refill takes the lock
+    // only to publish its result), and the loading thread writes them in
+    // load_and_verify() while no thread exists.  They are not atomic, so a
+    // read concurrent with that unfenced write is a data race in the formal
+    // sense; this is documented rather than hidden.  The read side *is* on the
+    // flight path: AC_ShowManager::stream_can_evaluate() reaches can_evaluate()
+    // at control rate during a performance, and ready_to_play() is read at the
+    // takeoff gate; a non-NONE value stops the show on the next tick.  It is
+    // benign on the supported targets because it is a single byte (stored
+    // without tearing), the only consumer compares it against NONE, and a
+    // stale NONE can only delay the abort by one polling interval.  A caller
+    // must still not treat it as a lock-protected value.
     ShowFileParser::Failure _failure;
     uint16_t _failure_segment;           // segment that tripped the gate
 

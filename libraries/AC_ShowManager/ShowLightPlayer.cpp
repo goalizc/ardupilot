@@ -24,10 +24,13 @@ bool ShowLightPlayer::evaluate(uint32_t t_ms, uint8_t &r, uint8_t &g, uint8_t &b
     if (t_ms < _lights[0].t_ms) {
         return false;
     }
-    // find the latest sample at or before t_ms.  the format requires the
-    // light track to be in strictly increasing time order; nothing in the
-    // load path enforces that yet, so the scan simply relies on the track
-    // being ordered.
+    // find the latest sample at or before t_ms.  The load path enforces the
+    // stream rule this scan relies on: every frame, lights included, is held
+    // to t_ms >= the last frame of any type (ShowStreamReader::
+    // check_time_order), so the light track is a non-decreasing subsequence of
+    // the ordered stream.  Equal light t_ms is legal (the strict rule belongs
+    // to the position track), and on a tie the scan advances to the last
+    // sample at that time.
     uint16_t i = 0;
     while (i + 1 < _light_count && _lights[i + 1].t_ms <= t_ms) {
         i++;
