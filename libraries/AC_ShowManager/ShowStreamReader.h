@@ -356,21 +356,26 @@ private:
     // _sem covers the published control flags (_io_stop, _io_busy,
     // _refill_pending, _fill_first, _playing/_refilling, _started, _loaded,
     // _io_thread_alive).  It does NOT cover the parse state.  The IO thread
-    // writes these fields inside refill_block() WITHOUT holding it (the refill
-    // takes the lock only to publish its result), and the loading thread writes
-    // them in load_and_verify() while no thread exists:
+    // writes these fields WITHOUT holding it (the refill takes the lock only to
+    // publish its result), and the loading thread writes them in
+    // load_and_verify() while no thread exists:
     //   _eof, _eof_premature,
     //   the target slot's _block_count/_light_count/_event_count,
     //   _io_len, _io_pos, _kf_filled,
     //   _last_any_t_ms, _have_any_frame, _last_pos, _have_last_pos,
-    //   _pos_segments, _last_refill_ms,
-    //   _failure, _failure_segment.
+    //   _pos_segments, _failure, _failure_segment.
+    // _last_refill_ms is unlocked as well, but the IO thread writes it in its
+    // loop body rather than inside refill_block(), and the synchronous update()
+    // path writes it too.
     // The real mutual exclusion for "which slot is being written" is _io_busy:
     // the thread claims a slot under _sem (seeing an empty count there) before
     // it enters refill_block(), and the read side takes _sem for the flags
     // only.  These members are not atomic, so a read concurrent with an
     // unfenced write is a data race in the formal sense; this is documented
     // rather than hidden.
+    //
+    // _io_len and _io_pos are private to whichever context is refilling (the IO
+    // thread when threaded), so they are not read on the flight path at all.
     //
     // The read side *is* on the flight path: AC_ShowManager::stream_can_evaluate()
     // reaches can_evaluate() at control rate during a performance, and
