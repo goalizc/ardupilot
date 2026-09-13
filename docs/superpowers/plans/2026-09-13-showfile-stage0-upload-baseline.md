@@ -212,6 +212,10 @@ Expected: FAIL —— 第一条测试报 `upload must not send RENAME...`（当�
 
 - [ ] **Step 3: 删掉 RENAME，直接收尾**
 
+> **实现时发现的前置缺陷（必须一并修，已实测确认）**：`doWrite` 原来**先 `send` 再推进 `offset`**；而假固件（以及任何同 tick 回复）会在 `send()` 内部**同步**进入 `ackCb`，于是状态机读到的是**陈旧** `offset`，认为文件还没写完，在末尾多发一个 `WRITE(size=0, offset=600)` —— 实测在未改动的上传器上，这个畸形请求就出现在 `RENAME` 之前。它一直没被发现，是因为旧的 `RENAME` 分支多消耗了一个 ACK 周期、而旧测试只断言 `writes.length >= 2`。
+> 因此**只删 RENAME 会让本任务 Step 1 的 `writes.length === 3` 断言变红（`4 !== 3`）**。修法是把 `offset` 的推进放到 `send` 之前，并把 `offset - data.length` 作为该分片的起始偏移：**异步链路下行为完全不变，只有同步 ACK 下才纠正**。
+> 顺带的好处：通道上的 WRITE 数将等于 `⌈size/239⌉`，与 `planUpload` 的模型一致——否则 Task 3/4 统计的往返数会比模型多 1/机。
+
 `Tools/show_gcs/fleet/uploader.js`：把 `ackCb` 里 `prev === 'write'` 与 `prev === 'rename'` 两个分支换成：
 
 ```js
