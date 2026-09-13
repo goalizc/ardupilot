@@ -489,9 +489,17 @@ bool AC_ShowManager::load_from_file(bool report)
     // frames (spec 6.6.3).  mm/s; 0 disables the gate.
     _reader.set_max_speed_mms((uint32_t)(_max_speed_mps * 1000.0f));
     if (!_reader.load_and_verify(_source)) {
-        // the segment number is what makes a rejected file actionable, so a
-        // BAD_SPEED failure is reported with it instead of via failure_string()
-        if (_reader.failure() == ShowFileParser::Failure::BAD_SPEED) {
+        if (_reader.failure() == ShowFileParser::Failure::UNSUPPORTED_VERSION) {
+            // spec 4's message, shortened to 50 UTF-8 bytes: spec 4's literal
+            // text is 58 bytes (its own byte count of 44 is wrong), and
+            // GCS::send_textv() splits anything longer than
+            // MAVLINK_MSG_STATUSTEXT_FIELD_TEXT_LEN at a raw byte boundary,
+            // which would cut a multi-byte character in half.  v1/v2 files are
+            // not compatible; this file needs a v3 tool.
+            GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "舞步文件版本不支持，请用v3重新生成");
+        } else if (_reader.failure() == ShowFileParser::Failure::BAD_SPEED) {
+            // the segment number is what makes a rejected file actionable, so a
+            // BAD_SPEED failure is reported with it instead of via failure_string()
             GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Show load failed: speed, segment %u",
                           (unsigned)_reader.failure_segment_index());
         } else {
@@ -499,6 +507,11 @@ bool AC_ShowManager::load_from_file(bool report)
                           failure_string(_reader.failure()));
         }
         return false;
+    }
+    // spec 6.8: a tool that did not declare "verified to epsilon" (flags bit0)
+    // is worth a warning, but it is not a reason to refuse the file
+    if ((_reader.flags() & ShowFile::FLAG_POSITION_VERIFIED) == 0) {
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Show: file not marked position-verified");
     }
     // keep the text within the 50 char STATUSTEXT limit
     GCS_SEND_TEXT(MAV_SEVERITY_INFO, "Show loaded: %u positions, %u lights",

@@ -161,6 +161,12 @@ public:
     uint8_t segment_count() const { return _parser.segment_count(); }
     uint32_t event_count() const { return _parser.event_count(); }
 
+    // file fidelity metadata (spec 6.8): the tool's declared maximum path
+    // deviation in micrometres (0 when it declared none), and the v3 header
+    // flags byte (bit0 = FLAG_POSITION_VERIFIED)
+    uint32_t max_dev_um() const { return _parser.max_dev_um(); }
+    uint8_t flags() const { return _parser.flags(); }
+
     void close();
 
     // unit-test accessors.  The three IO-thread flags are read under _sem:

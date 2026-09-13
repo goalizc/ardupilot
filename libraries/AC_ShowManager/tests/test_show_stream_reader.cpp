@@ -146,6 +146,26 @@ static std::vector<uint8_t> make_file_with_segment(uint32_t n_pos, uint32_t dura
     return b;
 }
 
+// same as make_file() but with the v3 header fidelity metadata set: the flags
+// byte (absolute offset 5) and max_dev_um (absolute 28..31).  Both sit inside
+// the CRC span, so they are patched before finalise() computes the checksum.
+static std::vector<uint8_t> make_file_with_metadata(uint8_t flags, uint32_t max_dev_um,
+                                                    uint32_t n_pos = 10,
+                                                    uint32_t duration_ms = 1000)
+{
+    std::vector<uint8_t> b = build_v3(duration_ms);
+    b[5] = flags;
+    for (int i = 0; i < 4; i++) {
+        b[28 + i] = (max_dev_um >> (8 * i)) & 0xff;
+    }
+    for (uint32_t i = 0; i < n_pos; i++) {
+        put_position(b, i * 10, (int32_t)(i * 100));
+    }
+    put_light(b, duration_ms - 1, 255);
+    finalise(b, n_pos, 1);
+    return b;
+}
+
 // ------------------------------------------------------------------ //
 // in-memory BlockSource with failure injection
 class MemSource : public ShowStreamReader::BlockSource {
@@ -223,6 +243,39 @@ TEST(ShowStreamReader, VerifyBadCrc)
     ShowStreamReader r;
     EXPECT_FALSE(r.load_and_verify(src));
     EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_CRC);
+    r.close();
+}
+
+// spec 6.8: the v3 header's declared maximum path deviation and its flags byte
+// must be readable through the reader, because AC_ShowManager warns on flags
+// bit0 and the SHOW log records both.
+TEST(ShowStreamReader, ReportsFidelityMetadata)
+{
+    const uint32_t max_dev_um = 250000;
+    std::vector<uint8_t> f = make_file_with_metadata(ShowFile::FLAG_POSITION_VERIFIED,
+                                                     max_dev_um);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    EXPECT_EQ(r.max_dev_um(), max_dev_um);
+    EXPECT_EQ(r.flags(), ShowFile::FLAG_POSITION_VERIFIED);
+    EXPECT_NE(r.flags() & ShowFile::FLAG_POSITION_VERIFIED, 0);
+    r.close();
+}
+
+// the input of the load-time flags WARNING decision (spec 6.8): a file whose
+// tool did not declare "verified to epsilon" (bit0 clear) must be loadable and
+// report that, because the file is warned about and NOT rejected.  A tool that
+// declared no deviation at all (0) must report that too.
+TEST(ShowStreamReader, ReportsMissingPositionVerifiedFlag)
+{
+    std::vector<uint8_t> f = make_file_with_metadata(0, 0);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    EXPECT_EQ(r.flags() & ShowFile::FLAG_POSITION_VERIFIED, 0);
+    EXPECT_EQ(r.max_dev_um(), 0U);
+    EXPECT_TRUE(r.loaded());
     r.close();
 }
 

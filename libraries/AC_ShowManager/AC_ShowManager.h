@@ -49,6 +49,12 @@ public:
     uint32_t light_count() const { return _reader.light_count(); }
     uint8_t segment_count() const { return _reader.segment_count(); }
 
+    // file fidelity metadata (spec 6.8): the tool's declared maximum path
+    // deviation in micrometres (0 when it declared none), and the v3 header
+    // flags byte (bit0 = the tool verified the position path to epsilon)
+    uint32_t max_dev_um() const { return _reader.max_dev_um(); }
+    uint8_t file_flags() const { return _reader.flags(); }
+
     // streaming playback interface (driven by ModeShow)
     // start streaming from the start of the (verified) file
     bool start_streaming();
