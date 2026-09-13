@@ -25,6 +25,14 @@
       as a short (still usable) block, so playback continues without skipping
       any frame.  Only an attempt that parsed nothing is reported as an IO
       error.
+    - before the first block is in place there is no playing window to cover
+      the show time, so nothing can be promoted and playing cannot begin.  The
+      first fill therefore keeps targeting the playing slot until it yields a
+      position frame: an error on the very first read only delays readiness,
+      and the caller sees ready_to_play() false for that period (and
+      can_evaluate() false once the grace period below expires, which aborts
+      the show) rather than a reader that claims to be playable while
+      position_view() has nothing to show.
     - can_evaluate(t) reports whether the next frame at time t is
       available; the caller (ModeShow) aborts the show when it is not
       (i.e. the position window is truly exhausted and not at EOF).

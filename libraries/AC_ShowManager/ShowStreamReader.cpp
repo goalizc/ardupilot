@@ -239,7 +239,10 @@ bool ShowStreamReader::start()
     _io_len = 0;
     _io_pos = 0;
     const int8_t r = refill_block(0);
-    if (r < 0) {
+    if (r < 0 || _block_count[0] == 0) {
+        // a block with no position frame can never be played (the window switch
+        // needs _block_count[_playing] > 0), so accepting it would report a
+        // started reader whose position_view() never returns frames
         return false;
     }
     _started = true;
@@ -324,7 +327,14 @@ void ShowStreamReader::io_thread_main()
             } else if (_block_count[target] > 0) {
                 _last_success_ms = AP_HAL::millis();
             }
-            if (_fill_first && target == _playing) {
+            if (_fill_first && target == _playing && _block_count[_playing] > 0) {
+                // The first fill only counts as done once the playing slot can
+                // actually be played.  An attempt that produced no position
+                // frame (an IO error, or only lights/events) must leave
+                // _fill_first set, or the next fill would land in the standby
+                // slot: nothing can be promoted out of standby while _playing is
+                // empty, so ready_to_play()/can_evaluate() would report a
+                // playable reader whose position_view() never returns frames.
                 _fill_first = false;
             }
         }

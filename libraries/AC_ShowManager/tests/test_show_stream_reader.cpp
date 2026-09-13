@@ -154,6 +154,10 @@ public:
 
     // fail the next 'n' read() calls, then recover
     void fail_next_reads(uint32_t n) { _fail_remaining = n; }
+    // let the next 'ok' read() calls through, then fail the following 'n' and
+    // recover; used to hit a read at a known point in the byte stream (e.g.
+    // after the reader has repositioned past the header)
+    void fail_after_reads(uint32_t ok, uint32_t n) { _fail_after = ok; _fail_remaining = n; }
     // fail every read() from now on
     void fail_forever() { _fail_forever = true; }
     // simulate the storage being cut short mid-playback: reads past
@@ -166,7 +170,9 @@ public:
     int32_t read(void *buf, uint32_t len) override
     {
         _read_calls++;
-        if (_fail_forever || _fail_remaining > 0) {
+        if (_fail_after > 0) {
+            _fail_after--;
+        } else if (_fail_forever || _fail_remaining > 0) {
             if (_fail_remaining > 0) {
                 _fail_remaining--;
             }
@@ -190,6 +196,7 @@ private:
     uint32_t _pos = 0;
     uint32_t _limit = 0xffffffffU;
     uint32_t _fail_remaining = 0;
+    uint32_t _fail_after = 0;
     bool _fail_forever = false;
     uint32_t _read_calls = 0;
 };
@@ -481,6 +488,42 @@ TEST(ShowStreamReader, KeepsParsedLightsAcrossTransientReadFailure)
     r.close();
 }
 
+// The first IO-thread fill targets the PLAYING slot.  If that attempt yields
+// nothing it must not hand the "first fill" privilege to the standby slot:
+// nothing could ever be promoted from a standby block while the playing slot
+// is empty, so ready_to_play()/can_evaluate() would say yes while
+// position_view() stayed false for the whole show and the caller would hover.
+// (Placed with the other threaded cases, which need the IO-thread waits below.)
+
+// A block that holds no position frame can never be played, so the synchronous
+// start() must not report success for one: the counts can now be non-zero with
+// _block_count == 0 (a read error after only lights/events were parsed).
+TEST(ShowStreamReader, StartRefusesWhenTheFirstBlockHasNoPositionFrame)
+{
+    const uint32_t n_pos = SHOW_STREAM_WINDOW_FRAMES;
+    const uint32_t dur = n_pos * 10;
+    std::vector<uint8_t> f = build_v3(dur);
+    // the file leads with light frames, so the first read fills the staging
+    // buffer with lights only
+    for (uint32_t j = 0; j < 100; j++) {
+        put_light(f, 0, (uint8_t)(j + 1));
+    }
+    for (uint32_t i = 0; i < n_pos; i++) {
+        put_position(f, i * 10, (int32_t)(i * 100));
+    }
+    finalise(f, n_pos, 100, 0);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    // skip_header takes two reads (32 + 8 bytes); the third pulls the lights in
+    // and the fourth is the one that fails, leaving lights parsed but no
+    // position frame
+    src.fail_after_reads(3, 1);
+    EXPECT_FALSE(r.start()) << "start() accepted a block with no position frame";
+    EXPECT_FALSE(r.started());
+    r.close();
+}
+
 // persistent read failure after the first block must exhaust
 TEST(ShowStreamReader, ExhaustsOnPersistentFailure)
 {
@@ -496,7 +539,8 @@ TEST(ShowStreamReader, ExhaustsOnPersistentFailure)
     const ShowFile::PositionFrame *frames = nullptr;
     uint16_t count = 0;
     bool exhausted = false;
-    // walk past the first window; the refill never succeeds
+    // walk past the first window; the bytes start() left in the staging buffer
+    // yield one short block, after which no refill ever succeeds
     for (uint32_t t = 0; t < 5 * SHOW_STREAM_WINDOW_FRAMES * 10; t += 100) {
         r.update(t);
         if (!r.can_evaluate(t)) {
@@ -1165,6 +1209,49 @@ TEST(ShowStreamReader, ThreadedDeliversTrailingEventsWithNoPositionFrameOfTheirO
     ASSERT_EQ(sink.n, n_events) << "trailing events were lost with the IO thread refilling";
     EXPECT_EQ(sink.t_ms[0], dur);
     EXPECT_EQ(sink.codes[0], (uint32_t)ShowFile::EVENT_CODE_CUSTOM_MIN);
+}
+
+// The first IO-thread fill targets the PLAYING slot.  If that attempt yields
+// nothing it must not hand the "first fill" privilege to the standby slot:
+// nothing can ever be promoted from a standby block while the playing slot is
+// empty, so ready_to_play()/can_evaluate() would say yes while position_view()
+// stayed false for the whole show and the caller would hover forever.
+TEST(ShowStreamReader, RecoversWhenTheFirstFillYieldsNothing)
+{
+    const uint32_t n = 3 * SHOW_STREAM_WINDOW_FRAMES;
+    const uint32_t dur = n * 10;
+    std::vector<uint8_t> f = make_file(n, dur);
+    MemSource src(f);
+    ShowStreamReader r;
+    r.enable_io_thread(true);
+    ASSERT_TRUE(r.load_and_verify(src));
+    // the IO thread's first two reads reposition past the header; the third is
+    // the first fill's, so that attempt parses nothing and returns an IO error
+    src.fail_after_reads(2, 1);
+    ASSERT_TRUE(r.start());
+
+    const ShowFile::PositionFrame *frames = nullptr;
+    uint16_t count = 0;
+    bool played_in_window = false;
+    bool io_idle_ok = true;
+    for (uint32_t t = 0; t < dur + 50; t += 100) {
+        r.update(t);
+        if (!wait_io_idle(r)) {
+            io_idle_ok = false;
+            break;
+        }
+        if (r.position_view(frames, count) && count > 0) {
+            played_in_window = true;
+            break;
+        }
+    }
+    // no ASSERT before this point: an early return would leave the IO thread
+    // running into the next test
+    r.close();
+    ASSERT_TRUE(wait_io_thread_exit(r));
+    ASSERT_TRUE(io_idle_ok);
+    EXPECT_TRUE(played_in_window)
+        << "the reader stalled: the first fill failed and the playing slot was never filled";
 }
 
 // ------------------------------------------------------------------ //
