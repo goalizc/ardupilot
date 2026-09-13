@@ -384,14 +384,12 @@ void ModeShow::_send_play_target()
     // The derived feedforward is in the SHOW frame, so it goes through the
     // SAME transform as the position (spec 6.2).  This is what removes the
     // v2 defect where the position path swapped north/east and the velocity
-    // path did not.
+    // path did not.  The helper takes vel_show in mm/s and returns vel_ned in
+    // m/s (set_pos_vel_accel_NED_m wants m/s).
     const float gain = copter.show_manager.vel_ff_gain();
     const float ori = copter.show_manager.orientation_deg_effective();
-    float vn, ve;
-    AC_ShowManager::show_xy_to_north_east(ori, (int32_t)vel_show.x,
-                                          (int32_t)vel_show.y, vn, ve);
-    const Vector3f vel_ned(vn * gain * 0.001f, ve * gain * 0.001f,
-                           -vel_show.z * gain * 0.001f);
+    Vector3f vel_ned;
+    AC_ShowManager::show_velocity_to_ned_m(ori, vel_show, gain, vel_ned);
 
     // Spec 6.3: the performance does not command yaw.  use_yaw=false and
     // use_yaw_rate=false leave the attitude controller's yaw target alone,
