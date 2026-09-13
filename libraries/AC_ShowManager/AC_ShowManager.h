@@ -235,9 +235,14 @@ private:
     bool _clock_requested;          // a clock survey was requested; the 50Hz
                                     // update() pushes MSG_SHOW_CLOCK (DATA32)
 
+    // The source is declared before the reader so that members are destroyed in
+    // the reverse order: the reader is destroyed first, and its destructor runs
+    // close(), which can still call the source's close().  Declared the other
+    // way round the source is destroyed first and ~ShowStreamReader would call
+    // a method on an already-destroyed object.
+    ShowFileSource _source;
     // streaming reader for the (verified) show file
     ShowStreamReader _reader;
-    ShowFileSource _source;
     bool _load_attempted;
 
     // time sync state
