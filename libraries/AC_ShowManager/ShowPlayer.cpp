@@ -7,9 +7,11 @@ void ShowPlayer::set_track(const ShowFile::PositionFrame *keyframes, uint16_t co
     _count = count;
 }
 
-// evaluate - linearly interpolate the track at t_ms
-bool ShowPlayer::evaluate(uint32_t t_ms, ShowFile::PositionFrame &out) const
+// evaluate - linearly interpolate the track at t_ms and derive the segment
+// velocity feedforward at t_ms
+bool ShowPlayer::evaluate(uint32_t t_ms, ShowFile::PositionFrame &out, Vector3f &vel_show) const
 {
+    vel_show.zero();
     if (_count == 0 || _keyframes == nullptr) {
         return false;
     }
@@ -35,5 +37,13 @@ bool ShowPlayer::evaluate(uint32_t t_ms, ShowFile::PositionFrame &out) const
     out.x_mm = a.x_mm + (int32_t)((b.x_mm - a.x_mm) * frac);
     out.y_mm = a.y_mm + (int32_t)((b.y_mm - a.y_mm) * frac);
     out.z_mm = a.z_mm + (int32_t)((b.z_mm - a.z_mm) * frac);
+
+    // derived feedforward: the segment's constant velocity in show-frame
+    // mm/s.  The segments are guaranteed at least 1 ms long by the
+    // strictly-increasing t_ms load-time check, so b.t_ms != a.t_ms here.
+    const float dt_s = (float)(b.t_ms - a.t_ms) * 0.001f;
+    vel_show.x = (float)(b.x_mm - a.x_mm) / dt_s;
+    vel_show.y = (float)(b.y_mm - a.y_mm) / dt_s;
+    vel_show.z = (float)(b.z_mm - a.z_mm) / dt_s;
     return true;
 }
