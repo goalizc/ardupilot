@@ -39,8 +39,10 @@ bool ShowPlayer::evaluate(uint32_t t_ms, ShowFile::PositionFrame &out, Vector3f 
     out.z_mm = a.z_mm + (int32_t)((b.z_mm - a.z_mm) * frac);
 
     // derived feedforward: the segment's constant velocity in show-frame
-    // mm/s.  The segments are guaranteed at least 1 ms long by the
-    // strictly-increasing t_ms load-time check, so b.t_ms != a.t_ms here.
+    // mm/s.  The bracket search above stops with a.t_ms < t_ms <= b.t_ms, so
+    // the segment is never zero-length even when the track carries duplicate
+    // timestamps.  The format's strictly-increasing t_ms requirement is the
+    // load-time check the loader will enforce; it is not enforced here.
     const float dt_s = (float)(b.t_ms - a.t_ms) * 0.001f;
     vel_show.x = (float)(b.x_mm - a.x_mm) / dt_s;
     vel_show.y = (float)(b.y_mm - a.y_mm) / dt_s;

@@ -207,8 +207,8 @@ TEST(ShowCoordinate, PositionAndVelocityShareOneTransform)
     // d(position)/dt over the 2000 ms step must equal the transformed
     // velocity: 1000 mm/s transforms to 1.0 m, i.e. the same number as m/s
     const float dt_s = (6000.0f - 4000.0f) * 0.001f;
-    EXPECT_NEAR((n2 - n1) / dt_s, vn, 0.5f);
-    EXPECT_NEAR((e2 - e1) / dt_s, ve, 0.5f);
+    EXPECT_NEAR((n2 - n1) / dt_s, vn, 1e-6f);
+    EXPECT_NEAR((e2 - e1) / dt_s, ve, 1e-6f);
     EXPECT_NEAR(vel_show.z, vel2.z, 1e-6f);
 }
 
