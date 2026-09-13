@@ -355,7 +355,8 @@ void ModeShow::_send_play_target()
         return;
     }
     ShowFile::PositionFrame kf;
-    if (!_player.evaluate((uint32_t)show_elapsed_ms, kf)) {
+    Vector3f vel_show;
+    if (!_player.evaluate((uint32_t)show_elapsed_ms, kf, vel_show)) {
         GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Show: no trajectory data");
         copter.mode_guided.hold_position();
         _error_start();
@@ -380,10 +381,23 @@ void ModeShow::_send_play_target()
     // (the target is ABOVE_HOME, the origin is ABSOLUTE)
     const Vector3f target_ned = ekf_origin.get_distance_NED_alt_frame(target_loc);
 
-    // v3 position frames carry no velocity or yaw: pass a zero velocity
-    // feedforward and command position only (segment velocity is Task 3)
-    if (!copter.mode_guided.set_pos_vel_accel_NED_m(target_ned.topostype(), Vector3f(), Vector3f(),
-                                                    false, 0.0f, false)) {
+    // The derived feedforward is in the SHOW frame, so it goes through the
+    // SAME transform as the position (spec 6.2).  This is what removes the
+    // v2 defect where the position path swapped north/east and the velocity
+    // path did not.
+    const float gain = copter.show_manager.vel_ff_gain();
+    const float ori = copter.show_manager.orientation_deg_effective();
+    float vn, ve;
+    AC_ShowManager::show_xy_to_north_east(ori, (int32_t)vel_show.x,
+                                          (int32_t)vel_show.y, vn, ve);
+    const Vector3f vel_ned(vn * gain * 0.001f, ve * gain * 0.001f,
+                           -vel_show.z * gain * 0.001f);
+
+    // Spec 6.3: the performance does not command yaw.  use_yaw=false and
+    // use_yaw_rate=false leave the attitude controller's yaw target alone,
+    // so the vehicle keeps the heading it had when the performance began.
+    if (!copter.mode_guided.set_pos_vel_accel_NED_m(target_ned.topostype(), vel_ned, Vector3f(),
+                                                    false, 0.0f, false, 0.0f, false)) {
         GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Show: failed to send target");
         copter.mode_guided.hold_position();
         _error_start();
@@ -402,7 +416,8 @@ void ModeShow::_check_drift()
         return;
     }
     ShowFile::PositionFrame kf;
-    if (!_player.evaluate((uint32_t)show_elapsed_ms, kf)) {
+    Vector3f vel_show;      // unused here: the drift monitor only needs position
+    if (!_player.evaluate((uint32_t)show_elapsed_ms, kf, vel_show)) {
         return;
     }
     Location target_loc;
@@ -440,7 +455,8 @@ void ModeShow::_log_show_periodic()
         return;
     }
     ShowFile::PositionFrame kf;
-    if (!_player.evaluate((uint32_t)show_elapsed_ms, kf)) {
+    Vector3f vel_show;      // unused here: the log records position only
+    if (!_player.evaluate((uint32_t)show_elapsed_ms, kf, vel_show)) {
         return;
     }
     Location target_loc;
