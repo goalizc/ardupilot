@@ -1055,7 +1055,12 @@ for i in $(seq 0 $((N - 1))); do
     # before an upload; doing it from the GCS side (create/verify over FTP) is
     # stage 3's business, not this task's.
     mkdir -p "$dir/show"
-    rm -f "$dir/sitl.out" "$dir/eeprom.bin"
+    # A show file left by a previous run is a stale tail waiting to happen:
+    # OpenFileWO opens with O_WRONLY|O_CREAT and no O_TRUNC, so overwriting a
+    # larger file with a smaller one leaves the old tail in place and the size
+    # check fails for reasons that have nothing to do with this run.  Every boot
+    # starts with no show file.
+    rm -f "$dir/show/show.bin" "$dir/sitl.out" "$dir/eeprom.bin"
     (cd "$dir" && "$COPTER" -I"$((i + 10))" -M quad \
         --home "-35.363261,149.165230,584,353" \
         --start-time="$STIME" \
