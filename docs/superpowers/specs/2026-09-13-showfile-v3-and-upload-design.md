@@ -48,15 +48,17 @@
 16..19        12..15     4     position_count u32
 20..23        16..19     4     light_count u32
 24..27        20..23     4     event_count u32
-28            24         1     segment_count u8
-29..31        25..27     3     reserved（写 0）
-32..35        28..31     4     crc32 u32（自身不参与 CRC）
-36 .. 36+12N-1  —       12N   段表（N = segment_count）
-36+12N ..      —         —     事件流：frame_count 帧，按 t_ms 严格单调
+28..31        24..27     4     max_dev_um u32         ← 工具端声明的最大时空偏差（µm）
+32            28         1     segment_count u8
+33..35        29..31     3     reserved（写 0）
+36..39        32..35     4     crc32 u32（自身不参与 CRC）
+40 .. 40+12N-1  —       12N   段表（N = segment_count）
+40+12N ..      —         —     事件流：frame_count 帧，按 t_ms 严格单调
 ```
 
-- `HEADER_SIZE = 32`、`CRC_OFFSET = 28`；**段表起点 = 4 + 32 = 36**。
-- **CRC**：反射多项式 `0xEDB88320`、初值 0、**无最终异或**；覆盖 `[4,32) ∪ [36,EOF)`——即跳过 magic 与存储的 CRC 自身。与 v2 的差别只是区间由 28/32 变成 32/36。
+- `HEADER_SIZE = 36`、`CRC_OFFSET = 32`；**段表起点 = 4 + 36 = 40**。
+- **为什么是 36 而不是把 `max_dev_um` 挤进 3 个 reserved 字节**：24 位整数在 C++/JS/Python 三端都要手工拼字节，正是本规范要消灭的"三端各写一遍"类缺陷；u32 自描述、三端读写对称，代价是每文件 4 字节（约 29 KB 的文件里可忽略）。reserved 3 字节留给未来。
+- **CRC**：反射多项式 `0xEDB88320`、初值 0、**无最终异或**；覆盖 `[4,36) ∪ [40,EOF)`——即跳过 magic 与存储的 CRC 自身。与 v2 的差别只是区间由 28/32 变成 36/40。
 - **计数不变式**：`frame_count == position_count + light_count + event_count`，违反即 `BAD_FRAME_COUNT`。
 
 ### 3.1 帧类型
@@ -83,7 +85,7 @@ name[4]（UTF-8/ASCII，不足补 0，无 NUL 终止依赖）| start_ms u32 | en
 
 | 项 | v2 | v3 |
 |---|---|---|
-| 头 | 28B（`segment_count` 后 3 保留，CRC 在头内 24） | 32B（新增 `max_dev_um`，计数改名，CRC 在头内 28） |
+| 头 | 28B（`segment_count` 后 3 保留，CRC 在头内 24） | 36B（新增 `max_dev_um u32`，计数改名，CRC 在头内 32，段表起点 40） |
 | 位置帧 | 25B（含 vel 6B + yaw 2B） | **17B**（去 vel、去 yaw） |
 | 灯光帧 | 9B（含 `index`） | 8B（去 `index`，语义改线性插值） |
 | 事件帧 | 无 | **13B**（`code` + 三参数） |
