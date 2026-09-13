@@ -1194,29 +1194,59 @@ git commit -m "Copter: adapt show mode to the v3 position frame"
 
 ---
 
-### Task 2: 流式读取器切到 v3 尺寸与具名最大帧长
+### Task 2: reader 的 v3 尺寸核对 + 补齐两个缺失的验收用例
+
+> ⚠️ **执行期重定范围（D10）**：本任务原本是"把读取器切到 v3 尺寸 + 整体重写 reader 测试"。
+> 但 **Task 1 已按 D1 变成原子翻转**，机械迁移顺手做掉了本任务的大部分内容：`position_view`/
+> `light_view` 的类型、`position_count()` 等访问器、`SHOW_MAX_FRAME_SIZE` 的引用、以及 D5 的
+> 损坏判据（现在是 `ShowStreamReader.cpp:282-288`）**都已经在提交树里**；reader 夹具也已是 v3，
+> 并且 T1 的修复波次又加了两个段表用例（共 10 个）。
+> 所以本任务**不是**重做这些，而是：
+> 1. **补齐两个计划点名、但当前确实缺失的验收用例**（见下）；
+> 2. 把 `skip_header()` 里写死的段表尺寸 `* 12` 换成 `ShowFile::SEGMENT_SIZE`（D9）；
+> 3. 核对（不是重写）其余 v3 尺寸对齐。
+>
+> **绝对不要**照抄 Step 1/3/4 里的代码块去"整体替换"任何文件：Step 1 的代码块是本计划在
+> Task 1 原子翻转**之前**写的，直接套用会**删掉既有的 10 个用例**（含 T1 修复波次新增的
+> `VerifyGoodFileWithSegmentTable` / `RejectsSegmentTablePastEof`，它们钉住了刚刚修掉的
+> Critical）。Step 3/4 的代码块同理，多数已是现状，请逐条 diff 核对后再决定是否还有改动。
 
 **Files:**
-- Modify: `libraries/AC_ShowManager/ShowStreamReader.h`（`29`-`188` 的字段与访问器、`83`-`85` 的视图签名）
-- Modify: `libraries/AC_ShowManager/ShowStreamReader.cpp`（`40`-`53` `skip_header`、`100`-`111` CRC 检查、`246`-`315` `refill_block`、`374`-`410` 视图、`456`-`462` `window_end_ms`）
-- Test: `libraries/AC_ShowManager/tests/test_show_stream_reader.cpp`（整体替换；当前该文件构造 v2 字节并写死 25 字节帧）
+- Modify: `libraries/AC_ShowManager/ShowStreamReader.cpp`（`skip_header()` 的 `* 12` → `ShowFile::SEGMENT_SIZE`）
+- Modify: `libraries/AC_ShowManager/ShowStreamReader.h`（仅在核对后确有必要时）
+- Test: `libraries/AC_ShowManager/tests/test_show_stream_reader.cpp`（**追加**两个用例，不替换、不删除既有用例）
 
 **Interfaces:**
 - Consumes: Task 1 的 `ShowFile::PositionFrame/LightEvent/Event`、`SHOW_MAX_FRAME_SIZE`、`SEGMENT_TABLE_OFFSET`、`SEGMENT_SIZE`、`CRC_OFFSET`、`HEADER_SIZE`；`ShowFileParser::parse_event(p, end, type, t_ms, pf, le, ev)` 的"不消费即失败"契约。
-- Produces（Task 5/6/8 依赖）：
+- Produces（Task 5/6/8 依赖，**已在提交树中存在，核对即可**）：
   - `ShowStreamReader::position_view(const ShowFile::PositionFrame *&frames, uint16_t &count) const`
   - `ShowStreamReader::light_view(const ShowFile::LightEvent *&frames, uint16_t &count) const`（语义不变：本窗口的灯光样本，含跨块携带）
-  - 访问器改名：`position_count()`、`frame_count()`、`event_count()`、`light_count()`、`duration_ms()`、`drone_id()`、`segment_count()`、`max_dev_um()`、`flags()`
+  - 访问器：`position_count()`、`event_count()`、`light_count()`、`duration_ms()`、`drone_id()`、`segment_count()`
+  - ⚠️ **执行期修订（D11）**：`frame_count()`、`max_dev_um()`、`flags()` 只存在于 **`ShowFileParser`**，
+    `ShowStreamReader` 上**没有**这三个转发访问器（Task 2 实施时核实）。本任务**不要**为了"凑齐清单"
+    而加它们：`max_dev_um()`/`flags()` 由**消费它们的 Task 7** 加在 `ShowStreamReader` 上（T7 持有
+    `_reader`）；`frame_count()` 目前**没有任何消费者**，不加。
   - `bool can_evaluate(uint32_t t_ms) const`、`bool ready_to_play() const`、`uint32_t window_end_ms() const`、`int8_t refill_block(uint8_t buf)`、`bool skip_header()` **签名全部不变**
-  - `_last_pos_t_ms`（私有成员，Task 6 的时间单调/速度门校验要用；**不加测试钩子**——没有测试需要读它）
-  - **本任务不引入** `_event[]`/`_event_view`/`set_max_speed_mms()`/单调校验（Task 5/6 做），所以本任务提交后整树仍可编译
-  - ⚠️ **D5（执行期修订，必须在本任务落地）**：Task 1 把"缓冲里 ≥ `SHOW_MAX_FRAME_SIZE` 字节却解析
-    不动 ⇒ 文件损坏"这个启发式从 `parse_event` 里**移除**了（它会误拒缓冲末尾的合法 13 字节 EVENT）。
-    该判据是**读取端**的职责（v2 里本来就在读取端，写死 25），因此必须由本任务在 `refill_block`
-    的解析循环里实现：当缓冲里剩余字节数 **≥ `ShowFile::SHOW_MAX_FRAME_SIZE`** 而 `parse_event`
-    返回 false 且指针没前进时，判定为 `TRUNCATED`/损坏，而不是"等下一块"。写死的数字一律不得出现。
+  - **本任务不引入** `_event[]`/`_event_view`/`set_max_speed_mms()`/单调校验/`_last_pos_t_ms`（Task 5/6 做；`_last_pos_t_ms` 由**使用它的** Task 6 自己加，不在本任务里预置一个没人读的成员）
+- ⚠️ **D5 现状（执行期修订）**：D5 的判据**已由 Task 1 的机械迁移落地**在 `ShowStreamReader.cpp:282-288`
+  （缓冲剩余 ≥ `ShowFile::SHOW_MAX_FRAME_SIZE` 而 `parse_event` 未前进 ⇒ 返回 -2 判为损坏，用的是具名常量）。
+  本任务**不要重写它**，而要**给它补上缺失的用例** `RejectsCorruptFrame`——这段代码目前没有任何测试覆盖。
 
-- [ ] **Step 1: 重写 reader 测试为 v3 夹具（同时覆盖"跨块播放/灯光携带/瞬时故障/提前 EOF/线程模式"）**
+- [ ] **Step 1: 追加两个用例（不要替换文件）**
+
+在既有 `libraries/AC_ShowManager/tests/test_show_stream_reader.cpp`（已是 v3 夹具、10 个用例）上**追加**：
+
+1. **`RejectsV2File`**（spec §4 的核心验收，计划点名却一直缺失）：构造一个 **v2** 文件字节
+   （28 字节头、`FORMAT_VERSION = 2`、25 字节位置帧、9 字节灯光帧、CRC 区间 `[4,28) ∪ [32,EOF)`），
+   断言 `load_and_verify()` 失败且 `failure() == ShowFileParser::Failure::UNSUPPORTED_VERSION`。
+   固件只接受 `version == 3`，这条用例是这条规则的唯一证明。
+2. **`RejectsCorruptFrame`**：构造一个头合法、CRC 合法，但帧流里出现一个**无法解析**的帧
+   （例如未知 `type` 字节，或 `EVENT_ACTION` 的 `code == 0x0000`），且其后**仍有 ≥
+   `ShowFile::SHOW_MAX_FRAME_SIZE` 字节**的数据，断言 `load_and_verify()` 失败而**不是**被当成
+   "跨块的部分帧"无限等待。这条用例钉住上面 D5 提到的那段已存在却零覆盖的代码。
+   先让它失败（红）再改生产代码（如果有改动），把红/绿输出都写进报告。
+
+> 下面这段是**历史草稿**（Task 1 原子翻转之前的"整体替换"版本），**仅供意图参考，不要套用**：
 
 把 `libraries/AC_ShowManager/tests/test_show_stream_reader.cpp` 整体替换为：
 
@@ -1874,27 +1904,44 @@ uint32_t ShowStreamReader::window_end_ms() const
 
 - [ ] **Step 5: 跑测试确认通过**
 
-Run: `cd /home/goalizc/ardupilot && ./waf --targets tests/test_show_stream_reader && ./build/sitl/tests/test_show_stream_reader`
-Expected: `[  PASSED  ] 10 tests.`，0 fail。
+Run: `cd /home/goalizc/ardupilot && ./waf tests 2>&1 | tail -10 && ./build/sitl/tests/test_show_stream_reader`
+Expected: `test_show_stream_reader` **12 tests**（既有 10 + 本任务新增的 `RejectsV2File`/`RejectsCorruptFrame`），
+0 fail；其余套件不回归（`test_show_parser` 15、`test_show_player` 11、`test_show_light_player` 4）。
+`./waf copter` 也必须仍然成功（本任务不该碰 `ArduCopter/**`，跑它是为了证明没碰坏）。
 
 - [ ] **Step 6: 提交**
 
 ```bash
 cd /home/goalizc/ardupilot
-git add libraries/AC_ShowManager/ShowStreamReader.h \
-        libraries/AC_ShowManager/ShowStreamReader.cpp \
+git add libraries/AC_ShowManager/ShowStreamReader.cpp \
         libraries/AC_ShowManager/tests/test_show_stream_reader.cpp
-git commit -m "AC_ShowManager: stream the v3 show file with a named max frame size"
+git commit -m "AC_ShowManager: reject non-v3 files and pin the corrupt-frame criterion"
 ```
+
+（若核对后确实还改了 `ShowStreamReader.h`，把它也 `git add` 进去。**绝不 `git add -A`**。）
 
 ---
 
 ### Task 3: 位置求值去掉 vel/yaw，并派生段速度
 
+> ⚠️ **执行期修订（D13）**：Task 1 的机械迁移**已经**把 `ShowPlayer.{h,cpp}` 改成"只输出位置"
+> （现为 `evaluate(uint32_t, ShowFile::PositionFrame&)`，成员 `_keyframes`），并且 T1 的修复波次
+> 还修正了这两个文件里 "keyframe" 的措辞。所以下面 Step 3/Step 4 的"整体替换"代码块**与现状高度重叠**，
+> 本任务的**真实增量只有一件事：给 `evaluate` 增加派生段速度出参**（`Vector3f &vel_show`）。
+> 逐条 diff 后再改，不要盲抄；替换后的注释必须保持现有 "position(s)" 词汇（不要退回 "keyframe"）。
+>
+> **测试文件的替换必须先清点再替换**：当前 `tests/test_show_player.cpp` 有 11 个用例
+> （`ShowPlayer` 5 个 + `ShowCoordinate` 6 个），而下面 Step 1 的计划块只有 12 个，并且**没有**
+> `ShowCoordinate.RotateNinetyDegrees` 与 `ShowCoordinate.YAxisPointsEast`。替换前必须逐个点名：
+> 每个**消失**的用例要么被明确保留，要么在提交信息/报告里写明"它的覆盖现在由哪个新用例承担"
+> （例如 `PositionAndVelocityShareOneTransform`）。**不允许**在没有说明的情况下删掉既有用例——
+> 仓库规则是"不删弱既有测试，除非有清晰、有记录的理由"。`ShowPlayer` 那 5 个用例的重命名
+> （Position→Frame、加 FF 用例）属于本任务的本意，可以替换。
+
 **Files:**
-- Modify: `libraries/AC_ShowManager/ShowPlayer.h`（整体替换）
-- Modify: `libraries/AC_ShowManager/ShowPlayer.cpp`（整体替换）
-- Test: `libraries/AC_ShowManager/tests/test_show_player.cpp`（整体替换；当前 `init_track()` 里 `Keyframe` 初值含 vel/yaw，并断言 `InterpolatesBetweenKeyframes` 会插出 `vel_x_mms`、`YawWrapInterpolation`）
+- Modify: `libraries/AC_ShowManager/ShowPlayer.h`（加 `Vector3f &vel_show` 出参与其语义注释；逐条 diff，不盲抄）
+- Modify: `libraries/AC_ShowManager/ShowPlayer.cpp`（同上：位置插值逐行保留，**新增**段速度推导）
+- Test: `libraries/AC_ShowManager/tests/test_show_player.cpp`（**清点后**替换/改写；新增 FF 用例并保留未被取代的既有用例）
 
 **Interfaces:**
 - Consumes: Task 1 的 `ShowFile::PositionFrame`、Task 2 的 `position_view()` 输出。
@@ -3442,6 +3489,16 @@ Expected: `All checks passed.`
 
 - [ ] **Step 1: 加访问器与 `flags` WARNING（`AC_ShowManager`）**
 
+> ⚠️ **D11（执行期修订）**：下面这段用到 `_reader.max_dev_um()` / `_reader.flags()`，但
+> **`ShowStreamReader` 上并没有这两个转发访问器**（它们只存在于 `ShowFileParser`）。本任务必须在
+> `libraries/AC_ShowManager/ShowStreamReader.h` 的访问器区（`event_count()` 之后、`close()` 之前）
+> 先补上这两个一段式转发：
+> ```cpp
+>     uint32_t max_dev_um() const { return _parser.max_dev_um(); }
+>     uint8_t flags() const { return _parser.flags(); }
+> ```
+> 不加 `frame_count()`——它没有任何消费者。
+
 `AC_ShowManager.h`，在 `segment_count()`（`:50`）之后加：
 
 ```cpp
@@ -3842,7 +3899,8 @@ T1 (格式+解析器 + 库内机械迁移，一次原子 AC_ShowManager 提交)
 - T1 与 T1b 必须相邻（T1 删 `ShowFile::Keyframe`、T1b 修 `mode_show.cpp` 的引用），但**必须是两次
   提交**（两个子系统，仓库规则禁止合并）。于是 `./waf copter` 有**一个提交宽**的窗口编不过——
   这是"一次提交只碰一个子系统"强制的，不是可以消除的中间态。
-- T2 依赖 T1；T2 还必须补上 T1 从 `parse_event` 移除的 D5 损坏判据（见 Task 2 Step 4 的 D5 条目）。
+- T2 依赖 T1；**D10** 之后 T2 的范围是"核对 + 补两个缺失用例（`RejectsV2File`/`RejectsCorruptFrame`）+ D9 具名常量"，
+  D5 的判据本身已由 T1 落在 `ShowStreamReader.cpp:282-288`，T2 只补它的测试。
 - T3 与 T3b 必须相邻（T3 改签名、T3b 修调用点），但**必须是两次提交**（两个子系统）。
 - T3b 的"新增 `PositionFrame` 版 `show_to_global_location` 重载"已由 T1 的机械迁移完成（D1）。
 - T5 依赖 T2 的 `_pending_light` 迁移范式，T6 依赖 T2 的 `_last_pos_t_ms`/`refill_block` 结构。
@@ -3938,5 +3996,9 @@ T1 (格式+解析器 + 库内机械迁移，一次原子 AC_ShowManager 提交)
 | **D7** | 任务描述要求 `static_assert(sizeof(PositionFrame)==17/LightEvent==8/Event==13)` | 计划文字错误（内存尺寸是 16/8/16，断言不可能成立） | 删除；只保留 `static_assert(sizeof(Segment)==12)` |
 | **D8** | Task 1 Step 5 的 `parse_header` 代码里有"段表必须落在缓冲内"的检查，而唯一生产调用者只递进 40 字节 → **任何 `segment_count >= 1` 的 v3 文件都被误判 `TRUNCATED`**（v2 无此检查，属回归） | **计划设计错误**（代码块自身与 `ShowFileParser.h` 注释声明的契约矛盾；评审给出 Critical） | 删除该检查；`ShowFileParser.h` 的契约（"data must hold at least the header; 段表由读取端跳过"）是正确的一方。新增 `segment_count==1` 的**读取层**用例（既有夹具全是 0，正是漏检原因）与"段表被截断仍须拒绝"用例；代码块处已加警示 |
 | **D9** | `ShowStreamReader::skip_header()` 里段表尺寸写死 `* 12` | 计划文字/实现遗漏（阶段 2 才清理具名常量） | 归 **Task 2** Step 4（与 D5 同批），本阶段内换成 `ShowFile::SEGMENT_SIZE` |
+| **D10** | Task 2 的范围被 D1 的原子翻转**吃掉大半**：reader 的 v3 类型/访问器/`SHOW_MAX_FRAME_SIZE` 引用、以及 D5 的损坏判据（现 `ShowStreamReader.cpp:282-288`）都已在提交树里；reader 夹具也已是 v3（10 个用例）。若照旧 brief 的"整体替换测试文件"代码块执行，会**删掉 T1 修复波次新增的两个段表用例**（它们钉住刚修掉的 Critical） | **计划范围失效 + 危险的自相矛盾** | Task 2 重定为：① 追加两个**确实缺失**的计划点名用例 `RejectsV2File`（spec §4 唯一证明）与 `RejectsCorruptFrame`（钉住已存在却零覆盖的 D5 判据）；② D9 具名常量；③ 核对而非重写。Task 2 标题/Files/Interfaces/Step 1/Step 5/Step 6 全部改写；`_last_pos_t_ms` 从 Task 2 的产出里删除（改由使用它的 Task 6 自己加） |
+| **D11** | 计划（含 D10 改写后的 Interfaces）声称 `ShowStreamReader` 有 `frame_count()`/`max_dev_um()`/`flags()` 三个转发访问器，**实际没有**（只在 `ShowFileParser` 上） | **计划文字错误**（Task 2 实施者核实并拒绝照做） | Task 2 的访问器清单删掉这三个；`max_dev_um()`/`flags()` 归**消费它们的 Task 7** 加在 `ShowStreamReader` 上（T7 Step 1 已加显式说明与代码）；`frame_count()` 无消费者，不加 |
+| **D12** | `ShowStreamReader.h:128` 把 `refill_block` 的返回值写成"1/0/-1"，漏掉 `-2`（损坏帧，正是 `RejectsCorruptFrame` 钉住的那条路径） | 计划/实现遗留的注释与代码不符（本阶段明令禁止的缺陷类） | 归 **Task 2** 修正（该函数正是本任务新覆盖的），无行为改动 |
+| **D13** | Task 3 的"整体替换 `ShowPlayer.{h,cpp}` 与 `test_show_player.cpp`"同样写于原子翻转之前：`ShowPlayer` 已被 T1 迁移为"只输出位置"（并被修复波次校正了措辞），本任务真实增量只剩"加派生段速度出参"；而"整体替换测试"会**删掉 `ShowCoordinate.RotateNinetyDegrees` 与 `YAxisPointsEast`** 两个既有用例（计划块里没有它们） | **计划范围与新现状重叠 + 会静默删测试** | Task 3 头部加 D13 说明：逐条 diff 后再改、注释保持 "position" 词汇、**替换测试前必须逐个点名消失的用例**并说明其覆盖由谁承担或予以保留（仓库规则：不删弱既有测试除非有记录的理由）；"整体替换"字样改为"清点后替换/改写" |
 
 **未决**：`./waf copter` 从 T1 到 T1b 之间编不过（一个提交宽），受"一次提交只碰一个子系统"限制，**不可消除**；T1b 已把窗口缩到最小。
