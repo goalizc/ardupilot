@@ -24,29 +24,49 @@ function firmwareRenameOk(f) {
     return nul > 0 && f.data[f.data.length - 1] === 0;
 }
 
-// fakeHandler - records every request; ACKs the well-formed ones and NAKs
-// a malformed RENAME exactly as the firmware does.
+// fakeHandler - records every request and answers the way the firmware does:
+// ACK/NAK carry THEIR OWN seq = request seq + 1 (GCS_FTP.cpp:747) and name
+// the opcode they are answering in req_opcode.  The NAK path models the
+// firmware's Rename contract so a zero-size rename is rejected exactly as
+// GCS_FTP.cpp:657-677 does.
 function fakeHandler() {
     const sent = [];
     let ackCb = null;
-    const nak = (sysid, f) => ackCb(sysid, encodeFab(f.seq, 0, FTP_OP.NAK,
-        NAK_INVALID_DATA_SIZE, f.opcode, 0, 0,
-        Buffer.from([NAK_INVALID_DATA_SIZE])));
+    // NAK exactly as the firmware frames it: its own seq = request seq + 1,
+    // req_opcode = the request being refused.
+    // Replies are QUEUED and delivered from a scheduled flush, not from
+    // inside sendFileTransfer(): a vehicle answers on the wire, it does not
+    // answer inside our send call.  The flush runs as an immediate, so a test
+    // can await setImmediate() and then assert on exactly what was sent.
+    const queued = [];
     return {
         sent,
         onFtpAck: (cb) => { ackCb = cb; },
+        // pump - deliver one reply now, or everything queued so far when
+        // called without a fab.  Tests use it to inject a stale reply at a
+        // chosen moment.
+        pump: (sysid, fab) => {
+            if (fab) { if (ackCb) ackCb(sysid, fab); return; }
+            while (queued.length) { const q = queued.shift(); ackCb(sysid, q); }
+        },
         sendFileTransfer: (sysid, fab) => {
             const f = decodeFab(fab);
             sent.push(f);
             if (f.opcode === FTP_OP.RENAME && !firmwareRenameOk(f)) {
-                nak(sysid, f);
+                queued.push(encodeFab((f.seq + 1) & 0xffff, 0, FTP_OP.NAK,
+                    NAK_INVALID_DATA_SIZE, f.opcode, 0, 0,
+                    Buffer.from([NAK_INVALID_DATA_SIZE])));
                 return;
             }
-            // TERMINATE is not answered, same as the firmware
+            // TERMINATE is not answered, same as the firmware; every other
+            // opcode is ACKed with the reply's OWN seq = request seq + 1.
             if (f.opcode !== FTP_OP.TERMINATE) {
-                ackCb(sysid, encodeFab(f.seq, 0, FTP_OP.ACK, 0, f.opcode,
-                    0, 0, Buffer.alloc(0)));
+                queued.push(encodeFab((f.seq + 1) & 0xffff, 0, FTP_OP.ACK, 0,
+                    f.opcode, 0, 0, Buffer.alloc(0)));
             }
+            setImmediate(() => {
+                while (queued.length && ackCb) ackCb(sysid, queued.shift());
+            });
         },
     };
 }
@@ -78,3 +98,113 @@ test('the fake firmware rejects a zero-size rename (negative control)', () => {
     h.sendFileTransfer(3, encodeFab(1, 0, FTP_OP.RENAME, 0, 0, 0, 0,
         Buffer.alloc(0)));
 });
+
+// The vehicle caches its previous reply and re-sends it when a request only
+// matches (sysid, compid, session, seq+1) — it does NOT compare opcode or
+// path (GCS_FTP.cpp:840-845).  runUpload restarted seq at 1 for every
+// upload, so a second upload's first OPEN was answered out of that cache and
+// never executed on the vehicle.  These tests pin both halves of the fix:
+// a handler-wide monotonic seq, and a reply that must name the opcode we
+// actually sent.
+test('two sequential uploads through one handler do not reuse seq values',
+    async () => {
+        const h = fakeHandler();
+        const bytes = Buffer.alloc(1200, 0x7f);   // 6 chunks at 239 B
+        const r1 = await runUpload(h, 3, '/show/show.bin', bytes);
+        const first = h.sent.map((f) => f.seq);
+        assert.ok(r1.ok, JSON.stringify(r1));
+        assert.strictEqual(h.sent.length, 8, '1 open + 6 writes + 1 terminate');
+        h.sent.length = 0;
+        const r2 = await runUpload(h, 3, '/show/show.bin', bytes);
+        const second = h.sent.map((f) => f.seq);
+        assert.ok(r2.ok, JSON.stringify(r2));
+        assert.strictEqual(h.sent.length, 8);
+        // The one that matters: restarting at 1 makes the vehicle answer the
+        // second OPEN out of the previous upload's cached reply.
+        assert.strictEqual(first.filter((x) => second.includes(x)).length, 0,
+            'no seq may appear in both uploads');
+        assert.strictEqual(second[0], (first[first.length - 1] + 1) & 0xffff,
+            'the second upload must continue the sequence, not restart at 1');
+    });
+
+test('a reply for a request we did not send is ignored, NAK included',
+    async () => {
+        const h = fakeHandler();
+        const p = runUpload(h, 3, '/show/show.bin', Buffer.alloc(240, 0x5a));
+        assert.strictEqual(h.sent.length, 1, 'one OPEN goes out');
+        const openSeq = h.sent[0].seq;
+        // Let the OPEN's own ACK (and the single WRITE it triggers) land; from
+        // here on we watch only what happens AFTER that write.
+        await new Promise((r) => setImmediate(r));
+        await new Promise((r) => setImmediate(r));
+        const write = h.sent.find((f) => f.opcode === FTP_OP.WRITE);
+        assert.ok(write, 'the write is in flight');
+        h.sent.length = 0;
+        // A cached NAK from a PREVIOUS session.  The vehicle re-sends its last
+        // reply whenever a request only matches (sysid, compid, session,
+        // seq+1) — it does NOT compare opcode or path
+        // (GCS_FTP.cpp:840-845).  Delivered as-is, outside the send path.
+        h.pump(3, encodeFab(1, 0, FTP_OP.NAK, 1, FTP_OP.RENAME, 0, 0,
+            Buffer.from([10])));
+        assert.strictEqual(
+            h.sent.filter((f) => f.opcode === FTP_OP.WRITE).length, 0,
+            'stale NAK must neither abort the upload nor advance it');
+        // The genuine reply for the outstanding WRITE (own seq = request + 1)
+        // is the one that finishes the upload.
+        h.pump(3, encodeFab((write.seq + 1) & 0xffff, 0, FTP_OP.ACK, 0,
+            FTP_OP.WRITE, 0, 0, Buffer.alloc(0)));
+        const done = await p;
+        assert.ok(done.ok, JSON.stringify(done));
+        assert.ok(h.sent.some((f) => f.opcode === FTP_OP.TERMINATE),
+            'the upload finished with a TERMINATE');
+    });
+
+// decodeSent - parse a frame the handler sent back out (same helper shape as
+// test/fleet_link.test.js:74-82).
+function decodeSent(buf) {
+    const { MAVLink20Processor } = require('../mavlink.js');
+    const dec = new MAVLink20Processor(undefined, 255, 0);
+    let got = null;
+    dec.on('message', (m) => { got = m; });
+    dec.parseBuffer(buf);
+    return got;
+}
+
+// End-to-end against the REAL handler (Task 1's wire-correct opcodes plus the
+// F1 strip): a vehicle that NAKs with FileNotFound must surface as nak:10
+// instead of a 20 s timeout.
+test('a prefixed FileNotFound NAK from the real link is not a timeout',
+    async () => {
+        const { FleetManager } = require('../fleet/manager.js');
+        const { makeHandler } = require('../link/fleet_link.js');
+        const { mavlink20, MAVLink20Processor } = require('../mavlink.js');
+        const vehicle = new MAVLink20Processor(undefined, 3, 1);   // sysid 3
+        let sentReq = null;
+        // onFtpAck has ONE slot and runUpload takes it, so this test drives
+        // the vehicle from INSIDE the handler's send path: when the OPEN goes
+        // out, the drone answers immediately with the reply it gave in the
+        // baseline run — NAK 10 = MAV_FTP_ERR_FILENOTFOUND, inside a
+        // 254-byte library-shaped payload (3-byte prefix + FAB).
+        const handler = makeHandler(new FleetManager(), (buf) => {
+            const m = decodeSent(buf);
+            // 3 = the MAVLink message prefix in front of the FAB; taken as a
+            // literal here so this test does not depend on Task 3b's export.
+            const MSG_PREFIX_LEN = 3;
+            sentReq = decodeFab(Buffer.from(m.payload, 'latin1')
+                .subarray(MSG_PREFIX_LEN));
+            // The message constructor takes the bare 251-byte FAB and puts
+            // the 3-byte target_network/target_system/target_component prefix
+            // in front of it, which is exactly the library-shaped 254-byte
+            // payload the F1 fix has to strip.
+            const reply = encodeFab((sentReq.seq + 1) & 0xffff, 0, FTP_OP.NAK,
+                1, sentReq.opcode, 0, 0, Buffer.from([10]));
+            const msg = new mavlink20.messages.file_transfer_protocol(0, 255, 1,
+                reply.toString('latin1'));
+            handler.ingest(Buffer.from(msg.pack(vehicle)), 3);
+        });
+        const r = await runUpload(handler, 3, '/show/show.bin',
+            Buffer.alloc(300, 0x33), { timeoutMs: 500 });
+        assert.ok(sentReq, 'the handler put an FTP request on the wire');
+        assert.strictEqual(sentReq.opcode, FTP_OP.OPEN_FILE_WO);
+        assert.deepStrictEqual(r, { ok: false, reason: 'nak:10' });
+    });
