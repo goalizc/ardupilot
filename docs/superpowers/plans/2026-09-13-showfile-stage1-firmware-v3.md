@@ -2760,6 +2760,44 @@ git commit -m "AC_ShowManager: linearly interpolate the show light track"
 
 ---
 
+### Task 4b: 修 `ShowStreamReader` 的 `close()`/IO 线程竞态 + 线程测试的假时钟等待
+
+> **来源**：Task 4 实施时发现 `ThreadedPlaysToEof` 不稳定（约 2/120），控制器派专项调查（systematic-debugging）。
+> 报告：`.superpowers/sdd/flake-threaded-plays-to-eof.md`（含证据与复现配方）。**两个独立缺陷**：
+
+**缺陷 A（真 bug，SIGSEGV）**：`ShowStreamReader::close()`（`.cpp:467-494`）在 `_io_thread_alive` 仍为 false 时**不等待**就继续——
+该标志只在线程内部（`:192-195`）被置位，而 `close()` 随后把 `_src` 置空（`:490`）。IO 线程紧接着执行
+`_src->rewind()`（`:198`）→ 空指针调用 → **SIGSEGV**。证据：强制探针 3/3 exit 139；故障指令
+`mov (%rdi),%rax; call *0x20(%rax)` 且 `rdi=0`；**未修改的测试**在 `taskset -c 0` 下 300 次里 4 次 SIGSEGV；
+800 次顺序跑里 1 次 SIGABRT（IO 线程活到下一个用例，撞上已析构的 `_sem`）。`close()` 还会把 `_io_stop` 复位成 false（`:493`）。
+
+**缺陷 B（测试 bug，不是产品竞态）**：`ThreadedPlaysToEof` 的唯一同步原语是 `test_wait_idle()`（`.cpp:497-512`），
+它用 `hal.scheduler->delay(5)`；而在 gtest/SITL HAL 里 `delay()` 是**假时钟**（`Scheduler.cpp:129-135` →
+`stop_clock(micros64()+usec)`，`system.cpp:173-184` 让 `AP_HAL::millis()` 读该计数器）：**一次超时 = 1 s 模拟时间在 ~10 µs 墙钟内**。
+于是 `can_evaluate()` 用 `millis()` 实现的 2 s 宽限（`.cpp:455-456`）在线程真正启动前就已过期。
+实测失败率：顺序 27/1000；`taskset -c 0` 下 300/300；16 路并行 735/1600。
+**用真实墙钟等待的等价循环在单 CPU 下 300/300 通过**（决定性判别）。
+已证伪"丢唤醒"（50 ms 真实时间后 block 0 已满、`_pending=0`；`maybe_refill_locked` 头文件里声明但从未定义/调用）
+与"v3 引入"（`io_thread_main`/`can_evaluate`/`close`/`test_wait_idle`/该用例在 `6a8e6f621d` 上逐字节相同，
+v2→v3 的 6 个 hunk 全在解析/载入路径）。
+
+**Files:**
+- Modify: `libraries/AC_ShowManager/ShowStreamReader.{h,cpp}`（缺陷 A）
+- Test: `libraries/AC_ShowManager/tests/test_show_stream_reader.cpp`（缺陷 B + 竞态回归）
+
+**要求**
+1. **缺陷 A（先做，独立提交）**：`_io_thread_alive = true` 必须在 `thread_create` **之前**置位（创建失败要回滚）；
+   `io_thread_main` 入口在**碰 `_src` 之前**先检查 `_io_stop`；`close()` **不要再**把 `_io_stop` 复位为 false；
+   并给 `ShowStreamReader` 加一个调用 `close()` 的析构函数。修完必须给出**加修复前后**的 `taskset -c 0` 压测数字
+   （同一命令、同样的迭代次数），并说明是否加了可复现的回归用例（若压测是唯一证据，如实说明）。
+2. **缺陷 B（第二个提交）**：把该用例的同步改成**真实墙钟轮询**（`usleep`/`CLOCK_MONOTONIC`，等 `!test_busy() && !test_refill_pending()`），
+   或修 `test_wait_idle()` 本身用真实时间。**不许**靠调大假时钟超时来"变绿"——那只是把概率调小。
+   修完给出 `taskset -c 0` 下 300 次的通过数（修复前是 300/300 失败）。
+3. 两次提交都只碰 `libraries/AC_ShowManager/**`，前缀 `AC_ShowManager:`；**绝不** `git add -A`。
+4. 不改 `SHOW_STREAM_WINDOW_FRAMES`/`SHOW_STREAM_IO_BUF`，不改 `can_evaluate` 的语义（除非证据要求）。
+
+---
+
 ### Task 5: 事件交付一次（跨窗口随锚点迁移）
 
 > ⚠️ **D18（T5–T9 审计修订；完整报告 `docs/superpowers/experience/2026-09-13-t5-t9-audit.md`）**
