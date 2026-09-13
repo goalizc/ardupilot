@@ -187,6 +187,19 @@ bool ShowStreamReader::load_and_verify(BlockSource &src)
     // back as this one's
     reset_structural_checks();
     _failure = ShowFileParser::Failure::NONE;
+    // the walk re-parses the stream from byte 0, so the rest of the parse state
+    // has to restart with it.  _eof is the functional one: walk_structural_checks()
+    // uses it as its "the stream was walked" terminator, so the true a completed
+    // performance (or a short boot load) left behind would end the walk after the
+    // first block and the checks would silently cover only that part of the file.
+    // The six counts are the parse stacks the walk reuses as scratch: refill_block()
+    // APPENDS, so a slot still holding a full window would make the walk's first
+    // refills return without parsing a byte.
+    _eof = false;
+    _eof_premature = false;
+    _block_count[0] = _block_count[1] = 0;
+    _light_count[0] = _light_count[1] = 0;
+    _event_count[0] = _event_count[1] = 0;
     if (!walk_structural_checks()) {
         src.close();
         return false;
@@ -465,8 +478,10 @@ bool ShowStreamReader::check_time_order(uint32_t t_ms)
 // cost is parsing.
 bool ShowStreamReader::walk_structural_checks()
 {
-    // block 0 is the first stop; buffer 1 is scratch.  Both counts are cleared
-    // by the caller before the walk, and pass 3 clears block 0 again.
+    // block 0 is the first stop; buffer 1 is scratch.  All six counts are
+    // cleared by pass 2 before the walk (and pass 3 clears block 0 again for
+    // the playback fill), so the walk always starts from an empty pair of
+    // slots however much of the file the previous run parsed.
     uint8_t buf = 0;
     for (;;) {
         const int8_t r = refill_block(buf);

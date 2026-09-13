@@ -1855,5 +1855,119 @@ TEST(ShowStreamReader, ViewsStopAsSoonAsARefillRejectsTheStream)
     r.close();
 }
 
+// The load walk must survive a reader that has already played a performance to
+// the end.  _eof is the walk's terminator, so a stale true left by the previous
+// run would end the walk after the first block and the structural checks would
+// cover only that block (or nothing, if a slot still holds a full window).
+// AC_ShowManager::load_from_file() closes the reader and then reloads it, so
+// this is the ordinary reload path.
+TEST(ShowStreamReader, ReloadAfterEofStillWalksTheWholeStream)
+{
+    const uint32_t n = 2 * SHOW_STREAM_WINDOW_FRAMES;
+    std::vector<uint8_t> good = build_v3(n * 10);
+    for (uint32_t i = 0; i < n; i++) {
+        put_position(good, i * 10, (int32_t)(i * 100));
+    }
+    finalise(good, n, 0);
+
+    ShowStreamReader r;
+    {
+        MemSource src(good);
+        ASSERT_TRUE(r.load_and_verify(src));
+        ASSERT_TRUE(r.start());
+        // play the whole show, as a completed performance does
+        for (uint32_t t = 0; t <= n * 10 + 1000; t += 100) {
+            r.update(t);
+        }
+        ASSERT_TRUE(r.eof());     // the precondition of the bug
+        r.close();                // exactly what AC_ShowManager::load_from_file() does
+    }
+
+    // the same 256-frame prefix, plus one position frame whose t_ms steps back
+    // inside block 1: block 0 alone is perfectly ordered
+    const uint32_t m = SHOW_STREAM_WINDOW_FRAMES;
+    std::vector<uint8_t> bad = build_v3(10000);
+    for (uint32_t i = 0; i <= m; i++) {
+        put_position(bad, i * 10, (int32_t)(i * 100));
+    }
+    put_position(bad, (m - 5) * 10, (int32_t)((m + 1) * 100));
+    finalise(bad, m + 2, 0);
+    re_crc(bad);
+
+    MemSource bad_src(bad);
+    EXPECT_FALSE(r.load_and_verify(bad_src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
+    r.close();
+}
+
+// mirror of the above for the SHOW_MAX_SPEED gate (spec 6.6.3)
+TEST(ShowStreamReader, ReloadAfterEofStillAppliesTheSpeedGate)
+{
+    const uint32_t n = 2 * SHOW_STREAM_WINDOW_FRAMES;
+    std::vector<uint8_t> good = build_v3(n * 10);
+    for (uint32_t i = 0; i < n; i++) {
+        put_position(good, i * 10, (int32_t)(i * 100));
+    }
+    finalise(good, n, 0);
+
+    ShowStreamReader r;
+    {
+        MemSource src(good);
+        ASSERT_TRUE(r.load_and_verify(src));
+        ASSERT_TRUE(r.start());
+        for (uint32_t t = 0; t <= n * 10 + 1000; t += 100) {
+            r.update(t);
+        }
+        ASSERT_TRUE(r.eof());
+        r.close();
+    }
+
+    const uint32_t m = SHOW_STREAM_WINDOW_FRAMES;
+    std::vector<uint8_t> bad = build_v3(10000);
+    for (uint32_t i = 0; i <= m; i++) {
+        put_position(bad, i * 10, (int32_t)(i * 100));
+    }
+    // 100 m in 10 ms = 10 km/s, in the first segment of block 1
+    put_position(bad, (m + 1) * 10, (int32_t)(m * 100 + 100000));
+    finalise(bad, m + 2, 0);
+    re_crc(bad);
+
+    r.set_max_speed_mms(15000);
+    MemSource bad_src(bad);
+    EXPECT_FALSE(r.load_and_verify(bad_src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_SPEED);
+    EXPECT_EQ(r.failure_segment_index(), SHOW_STREAM_WINDOW_FRAMES + 1U);
+    r.close();
+}
+
+// a reload after a completed run must still ACCEPT a well-formed file, so the
+// two tests above cannot be satisfied by a walk that rejects every reload
+TEST(ShowStreamReader, ReloadAfterEofAcceptsAWellFormedFile)
+{
+    const uint32_t n = 2 * SHOW_STREAM_WINDOW_FRAMES;
+    std::vector<uint8_t> good = build_v3(n * 10);
+    for (uint32_t i = 0; i < n; i++) {
+        put_position(good, i * 10, (int32_t)(i * 100));
+    }
+    finalise(good, n, 0);
+
+    ShowStreamReader r;
+    {
+        MemSource src(good);
+        ASSERT_TRUE(r.load_and_verify(src));
+        ASSERT_TRUE(r.start());
+        for (uint32_t t = 0; t <= n * 10 + 1000; t += 100) {
+            r.update(t);
+        }
+        ASSERT_TRUE(r.eof());
+        r.close();
+    }
+
+    MemSource again(good);
+    EXPECT_TRUE(r.load_and_verify(again));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::NONE);
+    r.close();
+}
+
 AP_GTEST_PANIC()
 AP_GTEST_MAIN()
