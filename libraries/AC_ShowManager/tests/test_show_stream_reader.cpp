@@ -899,8 +899,8 @@ TEST(ShowStreamReader, UnknownEventCodeIsDeliveredForTheCallerToIgnore)
 {
     // The reader does not know the tool's code space: it delivers every
     // well-formed event and leaves the "unknown code, warn once" policy to
-    // AC_ShowManager.  This pins that contract.  0x4242 is outside every
-    // range ShowFile.h defines.
+    // AC_ShowManager.  This pins that contract.  0x4242 is not a firmware
+    // builtin: 0x0100-0xFFFF is the tools/site custom range (ShowFile.h).
     std::vector<uint8_t> f = build_v3(1000);
     put_position(f, 0, 0);
     put_event(f, 0, 0x4242, 1, 2, 3);
@@ -909,6 +909,7 @@ TEST(ShowStreamReader, UnknownEventCodeIsDeliveredForTheCallerToIgnore)
     ShowStreamReader r;
     ASSERT_TRUE(r.load_and_verify(src));
     ASSERT_EQ(r.event_count(), 1U);
+    EXPECT_EQ(r.test_event_count(0), 1U);   // parsed into the first block
     ASSERT_TRUE(r.start());
     EventSink sink {};
     r.event_view(0, collect_event, &sink);
@@ -918,6 +919,133 @@ TEST(ShowStreamReader, UnknownEventCodeIsDeliveredForTheCallerToIgnore)
     EXPECT_EQ(sink.p2[0], 2);
     EXPECT_EQ(sink.p3[0], 3);
     r.close();
+}
+
+// Build the shape that used to lose events: position frames an exact
+// multiple of SHOW_STREAM_WINDOW_FRAMES, followed by EVENT_ACTION frames that
+// sit after the last position frame.  refill_block() stops as soon as it holds
+// a full window of position frames, so those events are parsed into the NEXT
+// block, which holds zero position frames.  Such a block can never become the
+// playing window (the switch requires _block_count[_refilling] > 0) and
+// event_view() only reads _pending_event + _event[_playing], so the events
+// must be migrated somewhere reachable or they never fire at all.
+static std::vector<uint8_t> make_file_with_trailing_events(uint32_t n_events)
+{
+    const uint32_t n = SHOW_STREAM_WINDOW_FRAMES;   // exactly one full window
+    const uint32_t dur = n * 10;
+    std::vector<uint8_t> b = build_v3(dur);
+    for (uint32_t i = 0; i < n; i++) {
+        put_position(b, i * 10, (int32_t)(i * 100));
+    }
+    for (uint32_t j = 0; j < n_events; j++) {
+        // a show-end action set, all at t >= the last position frame
+        put_event(b, dur, (uint16_t)(ShowFile::EVENT_CODE_CUSTOM_MIN + j),
+                  1, 2, 3);
+    }
+    finalise(b, n, 0, n_events);
+    return b;
+}
+
+TEST(ShowStreamReader, DeliversTrailingEventsWithNoPositionFrameOfTheirOwn)
+{
+    const uint32_t n_events = 2;
+    const uint32_t dur = SHOW_STREAM_WINDOW_FRAMES * 10;
+    std::vector<uint8_t> f = make_file_with_trailing_events(n_events);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+
+    // the trailing block is refilled on the first update; its events have to
+    // be reachable from the pending array, the only path that can deliver
+    // from a block that is never played
+    r.update(0);
+    EXPECT_EQ(r.test_pending_event_count(), n_events)
+        << "trailing events were not migrated out of the unplayable block";
+
+    EventSink sink {};
+    for (uint32_t t = 0; t <= dur + 100; t += 10) {
+        r.update(t);
+        r.event_view(t, collect_event, &sink);
+    }
+    ASSERT_EQ(sink.n, n_events) << "trailing events after the last position frame were lost";
+    for (uint16_t i = 0; i < sink.n; i++) {
+        EXPECT_EQ(sink.t_ms[i], dur);
+        EXPECT_EQ(sink.codes[i], (uint32_t)(ShowFile::EVENT_CODE_CUSTOM_MIN + i));
+    }
+    // exactly once: a second pass over the same times delivers nothing
+    EventSink second {};
+    for (uint32_t t = 0; t <= dur + 100; t += 10) {
+        r.update(t);
+        r.event_view(t, collect_event, &second);
+    }
+    EXPECT_EQ(second.n, 0U) << "trailing events were re-delivered";
+    r.close();
+}
+
+TEST(ShowStreamReader, DeliversTrailingEventInAPartialFinalBlock)
+{
+    // The other trailing shape: the final block DOES hold position frames
+    // (fewer than a full window) plus an event after the last position frame.
+    // It is promoted normally, so its event must be delivered from the playing
+    // window and must NOT be migrated early: anything moved into _pending_event
+    // before the switch is wiped by the pending reset in switch_buffers_locked().
+    const uint32_t n_pos = SHOW_STREAM_WINDOW_FRAMES + 5;
+    const uint32_t dur = n_pos * 10;
+    std::vector<uint8_t> f = build_v3(dur);
+    for (uint32_t i = 0; i < n_pos; i++) {
+        put_position(f, i * 10, (int32_t)(i * 100));
+    }
+    put_event(f, dur, ShowFile::EVENT_CODE_CUSTOM_MIN, 7, 8, 9);
+    finalise(f, n_pos, 0, 1);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+
+    EventSink sink {};
+    for (uint32_t t = 0; t <= dur + 100; t += 10) {
+        r.update(t);
+        r.event_view(t, collect_event, &sink);
+    }
+    ASSERT_EQ(sink.n, 1U) << "event in the promoted partial final block was lost";
+    EXPECT_EQ(sink.t_ms[0], dur);
+    EXPECT_EQ(sink.codes[0], (uint32_t)ShowFile::EVENT_CODE_CUSTOM_MIN);
+    r.close();
+}
+
+TEST(ShowStreamReader, ThreadedDeliversTrailingEventsWithNoPositionFrameOfTheirOwn)
+{
+    // same shape with the refill on the IO thread: the migration has to happen
+    // on the consuming thread under _sem, after the producer has stopped, so
+    // that _pending_event keeps a single writer
+    const uint32_t n_events = 1;
+    const uint32_t dur = SHOW_STREAM_WINDOW_FRAMES * 10;
+    std::vector<uint8_t> f = make_file_with_trailing_events(n_events);
+    MemSource src(f);
+    ShowStreamReader r;
+    r.enable_io_thread(true);
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+
+    EventSink sink {};
+    bool io_idle_ok = true;
+    for (uint32_t t = 0; t <= dur + 500; t += 10) {
+        r.update(t);
+        if (!wait_io_idle(r)) {
+            io_idle_ok = false;
+            break;
+        }
+        r.event_view(t, collect_event, &sink);
+    }
+    // no ASSERT before this point: an early return would leave the IO thread
+    // running into the next test
+    r.close();
+    ASSERT_TRUE(wait_io_thread_exit(r));
+    ASSERT_TRUE(io_idle_ok);
+    ASSERT_EQ(sink.n, n_events) << "trailing events were lost with the IO thread refilling";
+    EXPECT_EQ(sink.t_ms[0], dur);
+    EXPECT_EQ(sink.codes[0], (uint32_t)ShowFile::EVENT_CODE_CUSTOM_MIN);
 }
 
 AP_GTEST_PANIC()

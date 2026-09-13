@@ -180,6 +180,9 @@ private:
     void io_thread_main();
     void maybe_refill_locked();      // caller holds _sem
     void switch_buffers_locked(uint32_t t_ms);   // caller holds _sem
+    // move the events of a block that can never become the playing window
+    // (a tail block holding no position frame) into _pending_event
+    void rescue_tail_events_locked();            // caller holds _sem
     // read past magic + header + segments to the event stream start
     bool skip_header();
 
@@ -202,11 +205,24 @@ private:
     uint16_t _block_count[2];
     ShowFile::LightEvent _light[2][SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _light_count[2];
-    // events of the current block.  Same capacity rule as the light array:
-    // a block covers SHOW_STREAM_WINDOW_FRAMES position frames, so a show
-    // with more events than position frames in one window loses the excess -
-    // the accepted trade-off recorded in the design (the constant is not
-    // changed here).
+    // events of the current block.  Capacity is SHOW_STREAM_WINDOW_FRAMES
+    // (128) events per window, independent of how many position frames the
+    // block holds: a window carrying more events than that silently loses the
+    // excess (the append is capacity-guarded, the stream stays well-formed).
+    // Accepted trade-off from the design; the constant is not widened here.
+    //
+    // Known losses, recorded rather than left implicit:
+    //   - the light path has the same trailing-block hole that
+    //     rescue_tail_events_locked() closes for events: LIGHT frames in a
+    //     final block that holds no position frame are dropped, because
+    //     light_view() reads only _pending_light + _light[_playing] and such a
+    //     block is never promoted.  Lighting is best effort and out of scope
+    //     here, so it is documented, not fixed.
+    //   - switch_buffers_locked() unconditionally resets _pending_event_count
+    //     and re-carries only from _event[_playing], so an unfired pending
+    //     event is dropped if the caller skips event_view() for a whole window,
+    //     or if the file is not time-ordered (no monotonic t_ms check exists
+    //     yet).
     ShowFile::Event _event[2][SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _event_count[2];
 
