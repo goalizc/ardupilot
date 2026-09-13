@@ -1955,7 +1955,15 @@ git commit -m "AC_ShowManager: reject non-v3 files and pin the corrupt-frame cri
 
 - [ ] **Step 1: 重写测试**
 
-把 `libraries/AC_ShowManager/tests/test_show_player.cpp` 整体替换为：
+> ⚠️ **D15**：下面这段计划代码块有三处**不可直接使用**的缺陷，已由 Task 3 实施时按实际情况修正，
+> **以提交后的 `libraries/AC_ShowManager/tests/test_show_player.cpp` 为准**：
+> ① 多处 `EXPECT_EQ(vel.x, 0.0f)` 之类的**浮点相等**断言在本仓库 `-Werror=float-equal` 下**编译不过**，
+>    必须用 `EXPECT_FLOAT_EQ`；② `PositionAndVelocityShareOneTransform` 的 `dt_s` 算错 1000 倍
+>    （夹具两帧是 t=4000/6000，步长 2000 ms = 2 s；计划早期写成 `2.0f * 0.001f`，那个版本永远不可能通过；
+>    下方那一行已就地修正）；③ 计划假设 `ShowPlayer.h` 已包含 `<AP_Math/AP_Math.h>`——**它当时没有**，
+>    需要自己加（`AP_Math` 已是本库依赖，不算新依赖）。
+
+把 `libraries/AC_ShowManager/tests/test_show_player.cpp` **清点后**替换/改写（**不要**照抄下面的代码块）：
 
 ```cpp
 #include <AP_gtest.h>
@@ -2143,8 +2151,10 @@ TEST(ShowCoordinate, PositionAndVelocityShareOneTransform)
     AC_ShowManager::show_xy_to_north_east(ori, out2.x_mm, out2.y_mm, n2, e2);
     AC_ShowManager::show_xy_to_north_east(ori, (int32_t)vel_show.x, (int32_t)vel_show.y, vn, ve);
 
-    // d(position)/dt over the 2 ms step must equal the transformed velocity
-    const float dt_s = 2.0f * 0.001f;
+    // d(position)/dt over the sample step must equal the transformed velocity.
+    // ⚠️ D15：夹具里两帧是 t=4000 与 t=6000，步长是 2000 ms = 2 s，**不是 2 ms**；
+    // 本计划早期写成 `2.0f * 0.001f`（=0.002 s），差了 1000 倍，那个版本**永远不可能通过**。
+    const float dt_s = (6000.0f - 4000.0f) * 0.001f;
     EXPECT_NEAR((n2 - n1) / dt_s, vn, 0.5f);
     EXPECT_NEAR((e2 - e1) / dt_s, ve, 0.5f);
     EXPECT_NEAR(vel_show.z, vel2.z, 1e-6f);
@@ -2256,8 +2266,10 @@ bool ShowPlayer::evaluate(uint32_t t_ms, ShowFile::PositionFrame &out, Vector3f 
     out.z_mm = a.z_mm + (int32_t)((b.z_mm - a.z_mm) * frac);
 
     // derived feedforward: the segment's constant velocity in show-frame
-    // mm/s.  The segments are guaranteed 1 ms or longer by the monotonic
-    // (strictly increasing t_ms) load-time check, so b.t_ms != a.t_ms.
+    // mm/s.  The format requires strictly increasing t_ms, so consecutive
+    // samples differ in time and the segment length is non-zero; this player
+    // relies on that requirement (the zero-length guard above covers a
+    // malformed file).
     const float dt_s = (float)(b.t_ms - a.t_ms) * 0.001f;
     vel_show.x = (float)(b.x_mm - a.x_mm) / dt_s;
     vel_show.y = (float)(b.y_mm - a.y_mm) / dt_s;
@@ -2268,8 +2280,15 @@ bool ShowPlayer::evaluate(uint32_t t_ms, ShowFile::PositionFrame &out, Vector3f 
 
 - [ ] **Step 5: 跑测试确认通过**
 
-Run: `cd /home/goalizc/ardupilot && ./waf --targets tests/test_show_player && ./build/sitl/tests/test_show_player`
-Expected: `[  PASSED  ] 12 tests.`，0 fail。
+Run: `cd /home/goalizc/ardupilot && ./waf tests 2>&1 | tail -10 && ./build/sitl/tests/test_show_player`
+Expected: `test_show_player` 全绿——**用例数按 D13 的清点结果**：计划块有 12 个（`ShowPlayer` 7 + `ShowCoordinate` 5），
+再加上你按 D13 决定**保留**的既有用例（至少 `ShowCoordinate.RotateNinetyDegrees` 与 `YAxisPointsEast`
+需要一个明确处置），报告里给出实际数字与逐条清点表。其余套件不回归。
+
+> ⚠️ **`./waf copter` 在本任务之后会**编不过**，这是预期的**：`mode_show.cpp` 仍在调用两参数的
+> `evaluate`（T1b 留下的零前馈调用点）。T3/T3b 是计划里刻意配对的两次提交（两个子系统），
+> copter 的编译闭环由 **Task 3b** 完成。**不要**为了让它编过而去动 `ArduCopter/**`，
+> 也**不要**加一个"为了兼容"的两参数重载——那会留下没人要的临时代码。
 
 - [ ] **Step 6: 提交（只含库）**
 
@@ -2294,6 +2313,12 @@ git commit -m "AC_ShowManager: derive the show velocity feedforward on board"
 > （同一函数、同一语义、无 `t_ms` 参数），所以 **Step 0 已作废、不要重复添加重载**。
 > 同理，`ShowFile::Keyframe`→`PositionFrame` 的类型替换与 `use_yaw=false` 已由 **Task 1b** 落库，
 > 本任务只补"派生速度"这一件事。
+>
+> ⚠️ **D14**：本任务 Step 1/2 里的 `mode_show.cpp` 行号（`:351-399`/`:412-415`/`:450-458`）是
+> T1b **之前**的编号，已整体位移（T1b 之后 `_send_play_target` 在 `:350-389`，`_check_drift` 的调用在
+> `:404`，`_log_show_periodic` 的在 `:442`）。**按函数名/上下文定位，不要按行号**，替换前逐条 diff。
+> 另外 `_send_play_target` 里那句 "(segment velocity is Task 3)" 会随本任务的替换一起消失——
+> 这正是 T1b 评审留下的 Minor（归因不完整），把它当作已结清。
 
 **Files:**
 - Modify: `ArduCopter/mode_show.cpp`（`_send_play_target` 的 FF；`_check_drift`/`_log_show_periodic` 的 `evaluate` 调用加出参）
@@ -2304,16 +2329,58 @@ git commit -m "AC_ShowManager: derive the show velocity feedforward on board"
 
 
 - [x] **Step 0（已作废，执行期修订 D1）**
-
 原计划要求在此新增 `AC_ShowManager::show_to_global_location(const ShowFile::PositionFrame&, Location&)`
 重载。**Task 1 的机械迁移已经完成同一件事**：既有 `show_to_global_location` 的形参就是
 `ShowFile::Keyframe` → 已改名为 `ShowFile::PositionFrame`，函数体逐行不变、没有 `t_ms` 参数。
 所以本任务**不要**新增任何重载，也**不要**碰 `libraries/AC_ShowManager/**`（那属另一子系统）。
 调用处按 `show_to_global_location(pf, target_loc)` 使用即可。
 
+- [ ] **Step 0b: 新增可测的速度换算函数（独立 `AC_ShowManager:` 提交，D17）**
+
+在 `libraries/AC_ShowManager/AC_ShowManager.h` 的 `show_xy_to_north_east` 声明之后加：
+
+```cpp
+    // convert a derived SHOW-frame velocity (mm/s; x=east, y=north, z=up) into
+    // a NED velocity in m/s, using the SAME orientation transform as the
+    // position path and scaling by the velocity feedforward gain.
+    // NOTE: show_xy_to_north_east() already converts mm -> m, so the horizontal
+    // axes must NOT be scaled by 0.001 again; only the raw z (mm/s) needs it.
+    static void show_velocity_to_ned_m(float orientation_deg,
+                                       const Vector3f &vel_show_mms, float gain,
+                                       Vector3f &vel_ned_ms);
+```
+
+在 `AC_ShowManager.cpp` 的 `show_xy_to_north_east` 之后加：
+
+```cpp
+void AC_ShowManager::show_velocity_to_ned_m(float orientation_deg,
+                                            const Vector3f &vel_show_mms, float gain,
+                                            Vector3f &vel_ned_ms)
+{
+    float vn, ve;
+    show_xy_to_north_east(orientation_deg, (int32_t)vel_show_mms.x,
+                          (int32_t)vel_show_mms.y, vn, ve);
+    vel_ned_ms = Vector3f(vn * gain, ve * gain, -vel_show_mms.z * gain * 0.001f);
+}
+```
+
+> ⚠️ **D17b**：上面最后一行**必须三轴统一乘 `gain`**（`vn*gain`、`ve*gain`、`-z*gain*0.001f`）。
+> 本计划早期版本写成 `-vel_show_mms.z * 0.001f`（z 漏了 gain），那会让 boost 后水平减半、垂直满量程——
+> 正是被修掉的那个 1000 倍错误的**镜像版**。Task 3b 实施者拒绝了该写法并实现为统一 gain，还用第二个
+> 负控证明它并非装饰（把 z 改回漏 gain，`VelocityGainScalesAllAxes` 立刻红）。**以提交后的
+> `AC_ShowManager.cpp` 为准。**
+
+单测（加在 `libraries/AC_ShowManager/tests/test_show_player.cpp` 的 `ShowCoordinate` 套件里，
+与既有变换用例同处）必须钉住三件事：**1000 mm/s 正东在 ori=0 且 gain=1 时得到 1.0 m/s 正东**、
+**z=+1000 mm/s 得到 NED 的 −1.0 m/s（向下）**、以及 **gain 线性生效**。容差用 `1e-3f` 量级，
+不要用 `EXPECT_EQ` 比较浮点（本仓库 `-Werror=float-equal`）。
+
+Run / Expected：`./waf tests` 通过、`./build/sitl/tests/test_show_player` 全绿；
+提交只含 `libraries/AC_ShowManager/**`，前缀 `AC_ShowManager:`。
+
 - [ ] **Step 1: 改 `_send_play_target`（位置与速度同一变换、`use_yaw=false`）**
 
-把 `ArduCopter/mode_show.cpp:351-399` 整体替换为：
+把 `ModeShow::_send_play_target()`（**按函数名定位**；D14：T1b 之后该函数在 `:350-389`，计划里的旧行号已位移）整体替换为：
 
 ```cpp
 // _send_play_target - evaluate the choreography and command the guided controller
@@ -2350,17 +2417,18 @@ void ModeShow::_send_play_target()
     // (the target is ABOVE_HOME, the origin is ABSOLUTE)
     const Vector3f target_ned = ekf_origin.get_distance_NED_alt_frame(target_loc);
 
-    // The derived feedforward is in the SHOW frame, so it goes through the
-    // SAME transform as the position (spec 6.2).  This is what removes the
-    // v2 defect where the position path swapped north/east and the velocity
-    // path did not.
+    // ⚠️ **D17（执行期修订，Critical）**：本计划早期版本在这里写
+    //     vel_ned = (vn * gain * 0.001f, ve * gain * 0.001f, -vel_show.z * gain * 0.001f)
+    // 这是**错的**：`show_xy_to_north_east()` 内部经 `rotate_show_NE_mm()`
+    // （`AC_ShowManager.cpp:542-543`）已经做了 `mm * 0.001f`，返回值**就是米（及 m/s）**，
+    // 所以水平两轴再乘 0.001f 会让前馈**小 1000 倍**，而 z 项（原始 mm/s）是对的 ——
+    // 结果是速度矢量被压成以垂直为主，而不是整体变小。
+    // 为避免同类"跨变换边界的单位错"再次发生，本计划改为：**把这段换算抽成库内可测的
+    // 静态函数**，由独立的 `AC_ShowManager:` 提交先落库（含单测），本任务只做调用。
     const float gain = copter.show_manager.vel_ff_gain();
     const float ori = copter.show_manager.orientation_deg_effective();
-    float vn, ve;
-    AC_ShowManager::show_xy_to_north_east(ori, (int32_t)vel_show.x,
-                                          (int32_t)vel_show.y, vn, ve);
-    const Vector3f vel_ned(vn * gain * 0.001f, ve * gain * 0.001f,
-                           -vel_show.z * gain * 0.001f);
+    Vector3f vel_ned;
+    AC_ShowManager::show_velocity_to_ned_m(ori, vel_show, gain, vel_ned);
 
     // Spec 6.3: the performance does not command yaw.  use_yaw=false and
     // use_yaw_rate=false leave the attitude controller's yaw target alone,
@@ -2424,9 +2492,19 @@ git commit -m "Copter: use the derived show feedforward and stop commanding show
 ### Task 4: 灯光线性插值
 
 **Files:**
-- Modify: `libraries/AC_ShowManager/ShowLightPlayer.h`（整体替换）
-- Modify: `libraries/AC_ShowManager/ShowLightPlayer.cpp`（整体替换）
-- Test: `libraries/AC_ShowManager/tests/test_show_light_player.cpp`（整体替换；当前断言"阶梯保持"并构造 `index` 字段）
+- Modify: `libraries/AC_ShowManager/ShowLightPlayer.h`（逐条 diff 后改；见 D14）
+- Modify: `libraries/AC_ShowManager/ShowLightPlayer.cpp`（逐条 diff 后改；见 D14）
+- Test: `libraries/AC_ShowManager/tests/test_show_light_player.cpp`（**清点后**替换/改写；见 D14）
+
+> ⚠️ **执行期修订（D14）**：本任务在计划里的"整体替换"块与行号写于 Task 1 原子翻转之前，而
+> `ShowLightPlayer.{h,cpp}` 已被 T1 机械迁移（去掉 `index`、保留阶梯保持）并由修复波次校正了注释。
+> 所以：**逐条 diff 后再改，按函数名定位而不是按行号**。
+> 测试文件当前有 **4** 个用例（`BeforeFirstEventIsOff`、`HoldsColorBetweenEvents`、`MultipleEvents`、
+> `NoTrackReturnsOff`），计划块有 **7** 个。替换前必须**逐个点名消失的用例并给出理由**：
+> `HoldsColorBetweenEvents` **必须**被替换——它断言的正是本任务要淘汰的"阶梯保持"语义，这就是
+> 仓库要求的"有记录的理由"；其余两个（重命名/合并）也要点名说明其覆盖由哪个新用例承担。
+> 另外，`ShowLightPlayer.cpp` 里那句"the colour ramp defined between samples in ShowFile.h is not
+> implemented here"在本任务之后**不再成立**，必须随实现一起删掉/改写（注释与代码一致）。
 
 **Interfaces:**
 - Consumes: Task 1 的 `ShowFile::LightEvent { t_ms; r; g; b; fired; }`（**没有 `index`**）。
@@ -4000,5 +4078,10 @@ T1 (格式+解析器 + 库内机械迁移，一次原子 AC_ShowManager 提交)
 | **D11** | 计划（含 D10 改写后的 Interfaces）声称 `ShowStreamReader` 有 `frame_count()`/`max_dev_um()`/`flags()` 三个转发访问器，**实际没有**（只在 `ShowFileParser` 上） | **计划文字错误**（Task 2 实施者核实并拒绝照做） | Task 2 的访问器清单删掉这三个；`max_dev_um()`/`flags()` 归**消费它们的 Task 7** 加在 `ShowStreamReader` 上（T7 Step 1 已加显式说明与代码）；`frame_count()` 无消费者，不加 |
 | **D12** | `ShowStreamReader.h:128` 把 `refill_block` 的返回值写成"1/0/-1"，漏掉 `-2`（损坏帧，正是 `RejectsCorruptFrame` 钉住的那条路径） | 计划/实现遗留的注释与代码不符（本阶段明令禁止的缺陷类） | 归 **Task 2** 修正（该函数正是本任务新覆盖的），无行为改动 |
 | **D13** | Task 3 的"整体替换 `ShowPlayer.{h,cpp}` 与 `test_show_player.cpp`"同样写于原子翻转之前：`ShowPlayer` 已被 T1 迁移为"只输出位置"（并被修复波次校正了措辞），本任务真实增量只剩"加派生段速度出参"；而"整体替换测试"会**删掉 `ShowCoordinate.RotateNinetyDegrees` 与 `YAxisPointsEast`** 两个既有用例（计划块里没有它们） | **计划范围与新现状重叠 + 会静默删测试** | Task 3 头部加 D13 说明：逐条 diff 后再改、注释保持 "position" 词汇、**替换测试前必须逐个点名消失的用例**并说明其覆盖由谁承担或予以保留（仓库规则：不删弱既有测试除非有记录的理由）；"整体替换"字样改为"清点后替换/改写" |
+| **D14** | **通用规则（对 T4–T8 一律适用）**：本计划里所有"整体替换 / 把某段代码替换为"的代码块与行号都是在 Task 1 原子翻转（以及 T1b/修复波次）**之前**写的，而 T1 已经机械改写了这些文件。已核实两处具体影响：① **T4** 的计划测试块有 7 个用例，会替换现有 4 个——其中 `HoldsColorBetweenEvents` **必须**被替换，因为它断言的正是本任务要淘汰的"阶梯保持"语义（这就是仓库要求的"有记录的理由"），其余消失的用例也要逐个点名；② **T3b/T6/T8** 的 `mode_show.cpp` 行号（`:351-399`/`:412-415`/`:436-465`，T6 的 `refill_block` 段落）已因 T1b/T1/T2 的改动**整体位移** | **计划文字与实际代码位置/内容漂移** | 实施每个任务时：**按函数名/上下文定位，不按行号**；替换前逐条 diff；替换测试前逐个点名消失的用例并说明其覆盖归属（与 D13 同一规则）。T4 头部已加该说明 |
+| **D15** | Task 3 的计划测试块有**三处不可直接使用**的缺陷：① 用 `EXPECT_EQ` 断言 `float` 等于 0.0f，在本仓库 `-Werror=float-equal` 下编译不过；② `PositionAndVelocityShareOneTransform` 的 `dt_s = 2.0f * 0.001f` 与夹具的 2000 ms 步长**差 1000 倍**，那个版本**永远不可能通过**；③ 计划声称 `ShowPlayer.h` 已包含 `<AP_Math/AP_Math.h>`，实测**没有** | **计划代码块本身的编译/算术错误**（第 ② 项是本计划写出的"永远绿不了"的测试） | 全部由 Task 3 实施时按实际修正（`EXPECT_FLOAT_EQ`、`dt_s = (6000.0f-4000.0f)*0.001f`、补 include）；计划块就地加了 D15 警示并把 `dt_s` 那一行改对，**以提交后的测试文件为准** |
+| **D16** | Task 3 Step 4 块里 `ShowPlayer.cpp` 的注释声称"段长 ≥1ms 由载入期严格递增 `t_ms` 校验保证"——**该校验在本阶段的任务 6 才存在**，`BAD_TIME_ORDER` 当时只被声明与映射、无人产生（`ShowLightPlayer.cpp` 同期的注释正好相反地说"nothing in the load path enforces that yet"） | **计划代码块自带的注释/代码不符**（与 Global Constraints 的"只允许留下与代码一致的注释"直接冲突；T3 评审判为 Important 并标 plan-mandated） | 控制器裁决：Global Constraints 更高阶，**改措辞而非废规则**——注释改为"格式要求严格递增 `t_ms`，本播放器依赖该要求且此处不作检查"。计划块已就地改对。另把 `PositionAndVelocityShareOneTransform` 的 `0.5f` 容差收紧到 `1e-6f`（实测偏差 1.19e-07 / 2.98e-07；当时 `0.5f` 允许偏差 ~0.8 m/s 仍通过） |
+| **D16b** | T3 评审断言同一处存在"**当前可达**的除零路径"（重复 `t_ms` → `frac` 与三个速度分量非有限），本计划据此一度要求加零长段防御 + 单测。**该断言是错的**（Task 3 实施者证明并被控制器独立复核）：进入括号循环前两端钳制已排除，循环保持 `keyframes[i].t_ms < t_ms` 并在 `keyframes[i+1].t_ms >= t_ms` 处停下 ⇒ **`a.t_ms < t_ms <= b.t_ms` 严格成立**，重复时间戳只会被循环**跳过**、永远不会成为括号对；穷举（长度 2–5、值 0–3）与 40 万条随机含重复轨迹均 0 命中 | **评审的前提错误，控制器裁决继承了它**（"死代码 + 不可能变红的测试"恰是本阶段禁止的） | 防御块与其单测**一并回退**（实测该单测在无 guard 的代码上也通过 ⇒ 断言不了任何东西）。保留注释改措辞与容差收紧。**教训记档**：控制器不得在未独立验证的情况下把评审的"可达性"断言写进裁决 |
+| **D17** | **Critical（计划自己写错的单位换算）**：Task 3b 的 Step 1 片段把水平前馈写成 `vn * gain * 0.001f`，而 `show_xy_to_north_east()` 经 `rotate_show_NE_mm()`（`AC_ShowManager.cpp:542-543`，注释 `:537` 明写 "in metres"）**已经**做了 mm→m，所以水平前馈被算成**小 1000 倍**；z 项（原始 mm/s × 0.001）反而是对的 → 速度矢量以垂直为主。**该 bug 被实现者逐字照抄自本计划的片段**，且现有验证（`./waf copter` 编译 + `test_show_player` 14/14）**穿不透它**，因为库内测试止步于变换边界 | **计划片段错误 + 验证手段不足**（评审给出 Critical，并要求修复后必须做**数值**验证） | 修复分两步：① `AC_ShowManager` 新增**可测的静态换算函数** `show_velocity_to_ned_m(orientation_deg, const Vector3f &vel_show_mms, float gain, Vector3f &vel_ned_ms)`（内部走同一条 `show_xy_to_north_east`，水平**不再**乘 0.001，z 取负并乘 0.001），并加单测钉住 "1000 mm/s 正东 → 1 m/s 正东"、"z 向上为正 → NED 向下为负"、以及 gain 生效；② `Copter:` 提交改为调用它。计划片段已就地改为该两步方案 |
 
 **未决**：`./waf copter` 从 T1 到 T1b 之间编不过（一个提交宽），受"一次提交只碰一个子系统"限制，**不可消除**；T1b 已把窗口缩到最小。
