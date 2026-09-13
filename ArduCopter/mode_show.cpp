@@ -250,6 +250,9 @@ void ModeShow::_performing_start()
     _last_play_ms = 0;
     _drift_counter = 0;
     _last_light_ms = 0;
+    // a new performance reports the unknown event codes it meets itself
+    _event_unknown_count = 0;
+    _event_unknown_overflow_reported = false;
 }
 
 // _performing_run - play the choreography trajectory while the show clock runs
@@ -292,6 +295,14 @@ void ModeShow::_performing_run()
                 _light_player.set_track(les, le_count);
             }
         }
+        // deliver the events that have come due since the last dispatch.  The
+        // reader marks a delivered event fired, so each one is delivered
+        // exactly once even though the window keeps moving (spec 6.5).  This
+        // sits inside the SHOW_CTRL_RATE guard above, so the delivery
+        // granularity is the control rate (<=100 ms at the 10 Hz default),
+        // not every mode tick.
+        copter.show_manager.stream_event_view((uint32_t)show_elapsed_ms,
+                                              ModeShow::_event_cb_static, this);
         _send_play_target();
         _check_drift();
 #if HAL_LOGGING_ENABLED
@@ -323,6 +334,37 @@ void ModeShow::_performing_run()
             _rtl_start();
             break;
         }
+    }
+}
+
+// _event_cb_static - the reader's event callback is a plain function
+// pointer, so bounce through this to reach the instance
+bool ModeShow::_event_cb_static(const ShowFile::Event &ev, void *arg)
+{
+    ((ModeShow *)arg)->_handle_event(ev);
+    return true;
+}
+
+// _handle_event - act on one show event.  v3 implements no event code yet:
+// 0x0001-0x00FF is reserved for firmware built-ins and 0x0100-0xFFFF belongs
+// to the tools, so every code currently reaches the unknown path - ignored so
+// that a tool running ahead of the firmware cannot fail the show, but reported
+// once per distinct code per performance (spec 6.5).  Returning normally (and
+// the callback's true) is what keeps an unknown code from aborting the show.
+void ModeShow::_handle_event(const ShowFile::Event &ev)
+{
+    for (uint8_t i = 0; i < _event_unknown_count; i++) {
+        if (_event_unknown[i] == ev.code) {
+            return;     // already reported this code once
+        }
+    }
+    if (_event_unknown_count < EVENT_UNKNOWN_MAX) {
+        _event_unknown[_event_unknown_count++] = ev.code;
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Show: unknown event code %u",
+                      (unsigned)ev.code);
+    } else if (!_event_unknown_overflow_reported) {
+        _event_unknown_overflow_reported = true;
+        GCS_SEND_TEXT(MAV_SEVERITY_WARNING, "Show: too many unknown event codes");
     }
 }
 

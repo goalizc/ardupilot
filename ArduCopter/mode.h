@@ -1104,6 +1104,16 @@ private:
     int64_t _performance_t0_usec;   // manager elapsed at performing start
     ShowLightPlayer _light_player;
     uint32_t _last_light_ms;
+
+    // events delivered from the show file during this performance.  Unknown
+    // event codes are ignored (the tools own the code space and may be
+    // ahead of the firmware), but each distinct code is reported once
+    static const uint8_t EVENT_UNKNOWN_MAX = 32;
+    static bool _event_cb_static(const ShowFile::Event &ev, void *arg);
+    void _handle_event(const ShowFile::Event &ev);
+    uint16_t _event_unknown[EVENT_UNKNOWN_MAX];
+    uint8_t _event_unknown_count;
+    bool _event_unknown_overflow_reported;
 #endif
 };
 
