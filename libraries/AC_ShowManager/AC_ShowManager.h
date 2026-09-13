@@ -94,6 +94,8 @@ public:
     int8_t post_action() const { return _post_action; }
     float ctrl_rate_hz() const { return _ctrl_rate_hz; }
     float vel_ff_gain() const { return _vel_ff_gain; }
+    // load-time implied-speed gate (m/s); 0 disables the check
+    float max_speed_mps() const { return _max_speed_mps; }
     float max_xy_err_m() const { return _max_xy_err_m; }
     float max_z_err_m() const { return _max_z_err_m; }
 
@@ -202,6 +204,7 @@ private:
     AP_Int8 _post_action;           // action at the end of the show
     AP_Float _vel_ff_gain;          // velocity feedforward gain for the show player
     AP_Float _status_hz;            // periodic STATUS report rate while in SHOW (Hz)
+    AP_Float _max_speed_mps;        // load-time implied-speed gate (m/s), 0 disables
     bool _report_active;            // periodic reporting armed (in SHOW since clear)
     uint32_t _last_status_ms;       // wall time of the last periodic STATUS push
 

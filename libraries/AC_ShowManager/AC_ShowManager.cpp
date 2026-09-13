@@ -161,6 +161,15 @@ const AP_Param::GroupInfo AC_ShowManager::var_info[] = {
     // @User: Advanced
     AP_GROUPINFO("STATUS_HZ", 16, AC_ShowManager, _status_hz, 0.5f),
 
+    // @Param: MAX_SPEED
+    // @DisplayName: Show maximum implied speed
+    // @Description: Maximum speed in metres per second implied by two adjacent position samples in the show file. A file whose samples imply a higher speed is rejected at load time, so a bad or stale choreography cannot be flown. 0 disables the check. Applies at load time only, not in flight.
+    // @Range: 0 40
+    // @Increment: 0.5
+    // @Units: m/s
+    // @User: Advanced
+    AP_GROUPINFO("MAX_SPEED", 17, AC_ShowManager, _max_speed_mps, 15.0f),
+
     AP_GROUPEND
 };
 
@@ -476,9 +485,19 @@ bool AC_ShowManager::load_from_file(bool report)
     }
 
     _reader.close();
+    // hand the load-time implied-speed gate to the reader before it walks the
+    // frames (spec 6.6.3).  mm/s; 0 disables the gate.
+    _reader.set_max_speed_mms((uint32_t)(_max_speed_mps * 1000.0f));
     if (!_reader.load_and_verify(_source)) {
-        GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Show load failed: %s",
-                      failure_string(_reader.failure()));
+        // the segment number is what makes a rejected file actionable, so a
+        // BAD_SPEED failure is reported with it instead of via failure_string()
+        if (_reader.failure() == ShowFileParser::Failure::BAD_SPEED) {
+            GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Show load failed: speed, segment %u",
+                          (unsigned)_reader.failure_segment_index());
+        } else {
+            GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Show load failed: %s",
+                          failure_string(_reader.failure()));
+        }
         return false;
     }
     // keep the text within the 50 char STATUSTEXT limit

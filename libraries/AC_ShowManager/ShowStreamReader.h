@@ -83,8 +83,19 @@ public:
     bool io_thread_enabled() const { return _threaded; }
 
     // verify the whole file (header + CRC).  Leaves the source open and
-    // rewound to byte 0 on success; closes it on failure.
+    // rewound to byte 0 on success; closes it on failure.  The incremental
+    // structural checks of spec 6.6 run while frames are parsed, so this walk
+    // also rejects a file that breaks them inside block 0: t_ms must be
+    // strictly increasing within each track, the first position frame must sit
+    // at t == 0, and no two adjacent position samples may imply a speed above
+    // the limit set by set_max_speed_mms().  The rest of the stream is checked
+    // block by block as it is read (see refill_block()).
     bool load_and_verify(BlockSource &src);
+
+    // Implied-speed gate (spec 6.6.3): reject a file whose consecutive
+    // position samples imply a speed above max_speed_mms (mm/s).  0
+    // disables the gate.  Must be called before load_and_verify().
+    void set_max_speed_mms(uint32_t max_speed_mms) { _max_speed_mms = max_speed_mms; }
 
     // start streaming: read block 0; the standby refill starts on the
     // first update().
@@ -125,6 +136,9 @@ public:
     uint32_t window_end_ms() const;
 
     ShowFileParser::Failure failure() const { return _failure; }
+    // which position segment tripped the implied-speed gate (1-based); 0 when
+    // the failure was not BAD_SPEED
+    uint16_t failure_segment_index() const { return _failure_segment; }
     uint16_t drone_id() const { return _parser.drone_id(); }
     uint32_t duration_ms() const { return _parser.duration_ms(); }
     uint32_t position_count() const { return _parser.position_count(); }
@@ -182,12 +196,31 @@ private:
     // that cannot be parsed and is not a partial frame, and REFILL_STOPPED
     // when 'stop_aware' is set and a stop request was seen before a new read
     // was started (the caller must abandon the block, not retry it).
+    // REFILL_BAD_TIME_ORDER / REFILL_BAD_FIRST_FRAME / REFILL_BAD_SPEED (spec
+    // 6.6) report a structural rejection; each leaves the reason in _failure.
+    // A retry cannot make the block playable: the frame that was rejected has
+    // already been consumed from the source, so the stream it belonged to is
+    // gone either way.
     int8_t refill_block(uint8_t buf, bool stop_aware = false);
+
+    // implied speed between this position frame and the previous one, against
+    // _max_speed_mms; called with the ordering checks already passed, so
+    // dt > 0 when it divides.  true when the segment is acceptable.
+    bool implied_speed_ok(const ShowFile::PositionFrame &pf) const;
+
+    // drop the incremental structural-check state so a new parse starts clean
+    void reset_structural_checks();
 
     // refill_block() result meaning "the IO thread was asked to stop"; it is
     // deliberately distinct from -2 (corrupt data) because the caller must
     // stop rather than retry
     static constexpr int8_t REFILL_STOPPED = -3;
+    // structural-check rejections (spec 6.6).  The reason is in _failure; they
+    // are distinct from -2 so the caller does not report a structural failure
+    // as a corrupt frame.
+    static constexpr int8_t REFILL_BAD_TIME_ORDER = -4;
+    static constexpr int8_t REFILL_BAD_FIRST_FRAME = -5;
+    static constexpr int8_t REFILL_BAD_SPEED = -6;
 
     void io_thread_main();
     void maybe_refill_locked();      // caller holds _sem
@@ -229,8 +262,9 @@ private:
     // Known loss, recorded rather than left implicit: switch_buffers_locked()
     // unconditionally resets _pending_light_count/_pending_event_count and
     // re-carries only from the playing slot, so a pending frame is dropped if
-    // the caller skips light_view()/event_view() for a whole window, or if the
-    // file is not time-ordered (no monotonic t_ms check exists yet).
+    // the caller skips light_view()/event_view() for a whole window.
+    // (A file whose t_ms is not strictly increasing within a track no longer
+    // reaches playback: the structural checks reject it at load time.)
     ShowFile::PositionFrame _block[2][SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _block_count[2];
     ShowFile::LightEvent _light[2][SHOW_STREAM_WINDOW_FRAMES];
@@ -279,6 +313,23 @@ private:
     uint32_t _last_refill_ms;
     uint32_t _last_success_ms;    // last successful refill (main-loop ms)
     ShowFileParser::Failure _failure;
+
+    // incremental structural checks (spec 6.6): an input range
+    // [_last_pos, pf] is the segment of refill_block()'s block loop, and each
+    // frame's t_ms is checked against the track it belongs to as the frame is
+    // parsed.  The state deliberately persists across refill_block() calls (a
+    // block boundary is not a check boundary): only reset_structural_checks()
+    // clears it, from the constructor, load_and_verify() before the pass-2
+    // walk and start(), which all begin a new parse at byte 0.
+    ShowFile::PositionFrame _last_pos;   // last position frame parsed
+    bool _have_last_pos;
+    uint32_t _last_light_t_ms;
+    uint8_t _last_light_buf;             // 2 = no light frame yet
+    uint32_t _last_event_t_ms;
+    uint8_t _last_event_buf;             // 2 = no event frame yet
+    uint32_t _max_speed_mms;             // 0 = gate disabled
+    uint16_t _pos_segments;              // position segments seen so far
+    uint16_t _failure_segment;           // segment that tripped the gate
     // _playing/_refilling/_eof etc are read/written under _sem when
     // threaded; the IO thread only touches the standby buffer slot.
 

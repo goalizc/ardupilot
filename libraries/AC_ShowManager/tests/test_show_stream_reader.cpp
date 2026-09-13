@@ -1400,5 +1400,258 @@ TEST(ShowStreamReader, SameTimeEventsAcrossTheTailBoundaryKeepFrameOrder)
     r.close();
 }
 
+// ------------------------------------------------------------------ //
+// load-time structural checks (spec 6.6): incremental checks performed as
+// the stream is parsed, not in a whole-file pass.  These are the checks that
+// earlier revisions only stated in a comment.  Each test rebuilds the CRC
+// after editing, so a failure can only come from the structural check and
+// not from the CRC pass.
+
+TEST(ShowStreamReader, RejectsNonMonotonicPositionTimes)
+{
+    std::vector<uint8_t> b = build_v3(2000);
+    put_position(b, 0, 0);
+    put_position(b, 1000, 1000);
+    put_position(b, 500, 2000);     // goes backwards
+    finalise(b, 3, 0);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
+    r.close();
+}
+
+TEST(ShowStreamReader, RejectsRepeatedPositionTime)
+{
+    // "strictly increasing": the same t twice is also a violation (the
+    // segment length would be zero and the derived feedforward infinite)
+    std::vector<uint8_t> b = build_v3(2000);
+    put_position(b, 0, 0);
+    put_position(b, 1000, 1000);
+    put_position(b, 1000, 2000);
+    finalise(b, 3, 0);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
+    r.close();
+}
+
+TEST(ShowStreamReader, RejectsRepeatedPositionTimeAcrossABlockBoundary)
+{
+    // The check state has to survive a refill, not just cover one block.  The
+    // load only fills block 0, so this compares frame 0 of the second block
+    // against the last frame of the first: the second block is filled by the
+    // playback refill, after a successful load.
+    const uint32_t n = SHOW_STREAM_WINDOW_FRAMES;
+    std::vector<uint8_t> b = build_v3(4000);
+    for (uint32_t i = 0; i < n; i++) {
+        put_position(b, i * 10, (int32_t)(i * 100));
+    }
+    // the first frame of the second block repeats the last time of the first
+    put_position(b, (n - 1) * 10, (int32_t)(n * 100));
+    put_position(b, n * 10, (int32_t)((n + 1) * 100));
+    finalise(b, n + 2, 0);
+    re_crc(b);
+
+    // a fresh reader would report its own load-time state; use one that has
+    // already walked the same file so any stale state is visible too
+    MemSource warm(b);
+    ShowStreamReader r0;
+    ASSERT_TRUE(r0.load_and_verify(warm));
+    r0.close();
+
+    MemSource src(b);
+    ASSERT_TRUE(r0.load_and_verify(src));
+    ASSERT_TRUE(r0.start());
+    r0.update(0);   // fills the standby block, which steps back in time
+    EXPECT_EQ(r0.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
+    r0.close();
+}
+
+TEST(ShowStreamReader, RejectsNonMonotonicLightTimes)
+{
+    std::vector<uint8_t> b = build_v3(2000);
+    put_position(b, 0, 0);
+    put_position(b, 2000, 2000);
+    put_light(b, 1000, 10);
+    put_light(b, 500, 20);          // goes backwards
+    finalise(b, 2, 2);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
+    r.close();
+}
+
+TEST(ShowStreamReader, RejectsNonMonotonicEventTimes)
+{
+    // the event track is ordered too; a same-time pair is legitimate (the
+    // exactly-once delivery contract covers events that share a t_ms), so
+    // only a backwards step is a violation
+    std::vector<uint8_t> b = build_v3(2000);
+    put_position(b, 0, 0);
+    put_position(b, 2000, 2000);
+    put_event(b, 1000, 1, 0, 0, 0);
+    put_event(b, 500, 2, 0, 0, 0);  // goes backwards
+    finalise(b, 2, 0, 2);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
+    r.close();
+}
+
+TEST(ShowStreamReader, RejectsFirstPositionFrameNotAtZero)
+{
+    std::vector<uint8_t> b = build_v3(2000);
+    put_position(b, 100, 0);        // must be exactly t == 0
+    put_position(b, 2000, 1000);
+    finalise(b, 2, 0);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_FIRST_FRAME);
+    r.close();
+}
+
+TEST(ShowStreamReader, AcceptsFirstLightFrameNotAtZero)
+{
+    // spec 5.3.5: the light track is not required to have a frame at t == 0
+    std::vector<uint8_t> b = build_v3(2000);
+    put_position(b, 0, 0);
+    put_position(b, 2000, 1000);
+    put_light(b, 900, 10);
+    finalise(b, 2, 1);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    EXPECT_TRUE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::NONE);
+    r.close();
+}
+
+TEST(ShowStreamReader, SpeedGateRejectsAnImpliedSpeedOverTheLimit)
+{
+    // 10 m in 1 s = 10 m/s; gate at 5 m/s -> reject and say which segment
+    std::vector<uint8_t> b = build_v3(2000);
+    put_position(b, 0, 0);
+    put_position(b, 1000, 10000);   // 10000 mm in 1000 ms
+    finalise(b, 2, 0);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    r.set_max_speed_mms(5000);      // 5 m/s
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_SPEED);
+    EXPECT_EQ(r.failure_segment_index(), 1U);
+    r.close();
+}
+
+TEST(ShowStreamReader, SpeedGateReportsTheSegmentThatTrippedIt)
+{
+    // three position segments; the third is the fast one
+    std::vector<uint8_t> b = build_v3(3000);
+    put_position(b, 0, 0);
+    put_position(b, 1000, 1000);    // segment 1: 1 m/s
+    put_position(b, 2000, 2000);    // segment 2: 1 m/s
+    put_position(b, 3000, 20000);   // segment 3: 18 m/s
+    finalise(b, 4, 0);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    r.set_max_speed_mms(15000);
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_SPEED);
+    EXPECT_EQ(r.failure_segment_index(), 3U);
+    r.close();
+}
+
+TEST(ShowStreamReader, SpeedGateAcceptsAnImpliedSpeedUnderTheLimit)
+{
+    std::vector<uint8_t> b = build_v3(2000);
+    put_position(b, 0, 0);
+    put_position(b, 1000, 4000);    // 4 m/s
+    finalise(b, 2, 0);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    r.set_max_speed_mms(5000);
+    EXPECT_TRUE(r.load_and_verify(src));
+    r.close();
+}
+
+TEST(ShowStreamReader, SpeedGateOffWhenUnset)
+{
+    std::vector<uint8_t> b = build_v3(2000);
+    put_position(b, 0, 0);
+    put_position(b, 1000, 100000);  // 100 m/s, nonsense but the gate is off
+    finalise(b, 2, 0);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    EXPECT_TRUE(r.load_and_verify(src));
+    r.close();
+}
+
+TEST(ShowStreamReader, SpeedGateUsesThe3DSegmentLength)
+{
+    // a purely vertical move must be gated too: dz = 10 m over 1 s in show
+    // coords (z is up-positive)
+    std::vector<uint8_t> b = build_v3(2000);
+    put_u8(b, ShowFile::EVENT_POSITION);
+    put_u32(b, 0);
+    put_i32(b, 0); put_i32(b, 0); put_i32(b, 0);
+    put_u8(b, ShowFile::EVENT_POSITION);
+    put_u32(b, 1000);
+    put_i32(b, 0); put_i32(b, 0); put_i32(b, 10000);
+    finalise(b, 2, 0);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    r.set_max_speed_mms(5000);
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_SPEED);
+    r.close();
+}
+
+// The checks are per-load state: a reused reader must report the current
+// load's failure, and a second start() (which re-parses from byte 0) must not
+// compare the first frame against the previous run's last frame.
+TEST(ShowStreamReader, LoadChecksRestartForEveryLoadAndStart)
+{
+    // load 1 ends on a time-order violation ...
+    std::vector<uint8_t> bad = build_v3(2000);
+    put_position(bad, 0, 0);
+    put_position(bad, 1000, 1000);
+    put_position(bad, 500, 2000);
+    finalise(bad, 3, 0);
+    re_crc(bad);
+    MemSource bad_src(bad);
+    ShowStreamReader r;
+    EXPECT_FALSE(r.load_and_verify(bad_src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
+
+    // ... and a second, good file must load and play cleanly on the same
+    // reader instance
+    std::vector<uint8_t> good = make_file(10, 1000);
+    MemSource good_src(good);
+    EXPECT_TRUE(r.load_and_verify(good_src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::NONE);
+    EXPECT_TRUE(r.start());
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::NONE);
+
+    // a second start() re-parses from byte 0; it must not compare frame 0
+    // against the last frame of the previous run
+    EXPECT_TRUE(r.start());
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::NONE);
+    r.close();
+}
+
 AP_GTEST_PANIC()
 AP_GTEST_MAIN()

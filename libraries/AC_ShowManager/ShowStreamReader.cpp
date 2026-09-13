@@ -1,6 +1,7 @@
 #include "ShowStreamReader.h"
 
 
+#include <math.h>
 #include <string.h>
 
 #include <AP_HAL/AP_HAL.h>
@@ -35,6 +36,26 @@ ShowStreamReader::ShowStreamReader()
     _io_thread_alive = false;
     _last_success_ms = 0;
     _failure = ShowFileParser::Failure::NONE;
+    _max_speed_mms = 0;
+    reset_structural_checks();
+}
+
+// reset_structural_checks - clear the incremental structural-check state
+// (spec 6.6).  Every place that starts a new parse from byte 0 calls this:
+// the constructor, load_and_verify() before its pass-2 walk and start().
+// refill_block() deliberately does NOT call it, because a retry continues the
+// block it was filling.  _max_speed_mms is NOT cleared: it is configuration
+// (set_max_speed_mms()) that outlives a single load, while everything reset
+// here is per-parse state.
+void ShowStreamReader::reset_structural_checks()
+{
+    _have_last_pos = false;
+    _last_light_buf = 2;
+    _last_event_buf = 2;
+    _last_light_t_ms = 0;
+    _last_event_t_ms = 0;
+    _pos_segments = 0;
+    _failure_segment = 0;
 }
 
 // The destructor asks the IO thread to stop.  That is not a join: the HAL
@@ -160,9 +181,25 @@ bool ShowStreamReader::load_and_verify(BlockSource &src)
     _block_count[0] = 0;
     _light_count[0] = 0;
     _event_count[0] = 0;
+    // the structural checks (spec 6.6) also restart here, and the failure is
+    // cleared with them: refill_block()'s corrupt-frame path returns -2
+    // without setting a reason, and the rejection the *previous* load reported
+    // must not be read back as this one's
+    reset_structural_checks();
+    _failure = ShowFileParser::Failure::NONE;
     const int8_t r = refill_block(0);
-    if (r < 0 || _block_count[0] == 0) {
-        // a frame could not be parsed: the file is not usable
+    if (r < 0) {
+        // a structural check that rejected a frame has already left its
+        // reason in _failure; anything else is a frame that cannot be parsed
+        if (_failure == ShowFileParser::Failure::NONE) {
+            _failure = ShowFileParser::Failure::UNKNOWN_EVENT;
+        }
+        src.close();
+        return false;
+    }
+    if (_block_count[0] == 0) {
+        // the file carries no position frame at all, so there is nothing to
+        // play: not usable
         _failure = ShowFileParser::Failure::UNKNOWN_EVENT;
         src.close();
         return false;
@@ -205,6 +242,12 @@ bool ShowStreamReader::start()
     _refill_pending = true;
     _io_len = 0;
     _io_pos = 0;
+    // start() re-parses from byte 0, so the structural checks have to begin
+    // again from the first frame: without this the first frame of the new walk
+    // would be compared against the last frame of the previous one and report
+    // a time-order failure that is not in the file
+    reset_structural_checks();
+    _failure = ShowFileParser::Failure::NONE;
 
     if (_threaded) {
         {
@@ -345,6 +388,24 @@ void ShowStreamReader::io_thread_main()
     }
 }
 
+// implied_speed_ok - spec 6.6.3: the speed implied by the segment from the
+// previous position sample to this one must not exceed _max_speed_mms (mm/s).
+// A first frame opens no segment, and 0 disables the gate.  The caller has
+// already checked that t_ms increases strictly, so dt > 0 here; the position
+// difference is taken over all three axes (the vehicle flies a 3D path).
+bool ShowStreamReader::implied_speed_ok(const ShowFile::PositionFrame &pf) const
+{
+    if (!_have_last_pos || _max_speed_mms == 0) {
+        return true;
+    }
+    const float dx = (float)(pf.x_mm - _last_pos.x_mm);
+    const float dy = (float)(pf.y_mm - _last_pos.y_mm);
+    const float dz = (float)(pf.z_mm - _last_pos.z_mm);
+    const float dt_s = (float)(pf.t_ms - _last_pos.t_ms) * 0.001f;
+    const float speed_mms = sqrtf(dx * dx + dy * dy + dz * dz) / dt_s;
+    return speed_mms <= (float)_max_speed_mms;
+}
+
 // refill_block - parse events into 'buf' until it holds
 // SHOW_STREAM_WINDOW_FRAMES position frames, EOF or error.
 // Any unconsumed bytes already read from the source stay in the
@@ -387,15 +448,61 @@ int8_t ShowStreamReader::refill_block(uint8_t buf, bool stop_aware)
                 _io_pos = p - _io;
                 any = true;
                 if (type == ShowFile::EVENT_POSITION) {
+                    // spec 6.6.2: the very first position frame is at t == 0
+                    if (!_have_last_pos && pf.t_ms != 0) {
+                        _failure = ShowFileParser::Failure::BAD_FIRST_FRAME;
+                        return REFILL_BAD_FIRST_FRAME;
+                    }
+                    // spec 6.6.1: strictly increasing t_ms.  The state is not
+                    // reset between blocks, so a repeat or a step back across
+                    // a block boundary is caught too
+                    if (_have_last_pos && pf.t_ms <= _last_pos.t_ms) {
+                        _failure = ShowFileParser::Failure::BAD_TIME_ORDER;
+                        return REFILL_BAD_TIME_ORDER;
+                    }
+                    // spec 6.6.3: implied speed over the segment (the first
+                    // frame opens no segment, so the count starts at the
+                    // second frame)
+                    if (_have_last_pos) {
+                        _pos_segments++;
+                    }
+                    if (!implied_speed_ok(pf)) {
+                        _failure = ShowFileParser::Failure::BAD_SPEED;
+                        _failure_segment = _pos_segments;
+                        return REFILL_BAD_SPEED;
+                    }
+                    _last_pos = pf;
+                    _have_last_pos = true;
                     _block[buf][_block_count[buf]] = pf;
                     _block_count[buf]++;
                     _kf_filled++;
                 } else if (type == ShowFile::EVENT_LIGHT) {
+                    // spec 6.6.1 on the light track.  Its state is also kept
+                    // across refills.  Lights are ordered like events, not like
+                    // position samples: equal t_ms is allowed (a colour change
+                    // may share the instant of a position sample), a step back
+                    // is not.  A light's t_ms is independent of the position
+                    // track's, so the two are checked separately
+                    if (_last_light_buf != 2 && le.t_ms < _last_light_t_ms) {
+                        _failure = ShowFileParser::Failure::BAD_TIME_ORDER;
+                        return REFILL_BAD_TIME_ORDER;
+                    }
+                    _last_light_t_ms = le.t_ms;
+                    _last_light_buf = buf;
                     if (_light_count[buf] < SHOW_STREAM_WINDOW_FRAMES) {
                         _light[buf][_light_count[buf]] = le;
                         _light_count[buf]++;
                     }
                 } else if (type == ShowFile::EVENT_ACTION) {
+                    // spec 6.6.1 on the event track.  Only a step back is a
+                    // violation: a same-t_ms pair is legitimate (see
+                    // event_view()) and is only ordered within its block
+                    if (_last_event_buf == buf && ev.t_ms < _last_event_t_ms) {
+                        _failure = ShowFileParser::Failure::BAD_TIME_ORDER;
+                        return REFILL_BAD_TIME_ORDER;
+                    }
+                    _last_event_t_ms = ev.t_ms;
+                    _last_event_buf = buf;
                     if (_event_count[buf] < SHOW_STREAM_WINDOW_FRAMES) {
                         _event[buf][_event_count[buf]] = ev;
                         _event_count[buf]++;
