@@ -29,7 +29,14 @@ function firmwareRenameOk(f) {
 // the opcode they are answering in req_opcode.  The NAK path models the
 // firmware's Rename contract so a zero-size rename is rejected exactly as
 // GCS_FTP.cpp:657-677 does.
-function fakeHandler() {
+//
+// opts.autoFlush === false turns the scheduled flush off: the test then
+// delivers every reply itself with pump().  A test that has to await an
+// immediate (to see what an accepted reply scheduled) needs this, because the
+// flush would otherwise deliver the genuine reply for the request in flight on
+// that same immediate and advance the session behind the assertions.
+function fakeHandler(opts = {}) {
+    const autoFlush = opts.autoFlush !== false;
     const sent = [];
     let ackCb = null;
     // NAK exactly as the firmware frames it: its own seq = request seq + 1,
@@ -37,7 +44,8 @@ function fakeHandler() {
     // Replies are QUEUED and delivered from a scheduled flush, not from
     // inside sendFileTransfer(): a vehicle answers on the wire, it does not
     // answer inside our send call.  The flush runs as an immediate, so a test
-    // can await setImmediate() and then assert on exactly what was sent.
+    // can await setImmediate() and then assert on exactly what was sent --
+    // unless it passes autoFlush:false and pumps every reply itself.
     const queued = [];
     return {
         sent,
@@ -75,9 +83,11 @@ function fakeHandler() {
                 queued.push(encodeFab((f.seq + 1) & 0xffff, 0, FTP_OP.ACK, 0,
                     f.opcode, 0, 0, Buffer.alloc(0)));
             }
-            setImmediate(() => {
-                while (queued.length && ackCb) ackCb(sysid, queued.shift());
-            });
+            if (autoFlush) {
+                setImmediate(() => {
+                    while (queued.length && ackCb) ackCb(sysid, queued.shift());
+                });
+            }
         },
     };
 }
@@ -186,14 +196,28 @@ test('a reply for a request we did not send is ignored, NAK included',
 // green.  Here the reqOpcode is right and only the seq is wrong.
 test('a reply with our opcode but the wrong seq is ignored, NAK included',
     async () => {
-        const h = fakeHandler();
-        const p = runUpload(h, 3, '/show/show.bin', Buffer.alloc(240, 0x5a));
+        // autoFlush off, so every reply below is one this test delivered.  The
+        // assertions here have to await an immediate to see what an accepted
+        // reply scheduled; with the fake's own flush running, that same
+        // immediate would deliver the genuine ACK for the outstanding WRITE,
+        // whose next request lands in h.sent and is indistinguishable from the
+        // one an accepted wrong-seq ACK would schedule.
+        const h = fakeHandler({ autoFlush: false });
+        // one chunk (239 B), so the genuine ACK for the outstanding WRITE ends
+        // the upload: an accepted wrong-seq ACK would finish it early instead
+        // of queueing another WRITE, and that shows in h.sent either way.
+        const p = runUpload(h, 3, '/show/show.bin', Buffer.alloc(239, 0x5a));
         assert.strictEqual(h.sent.length, 1, 'one OPEN goes out');
-        await new Promise((r) => setImmediate(r));
-        await new Promise((r) => setImmediate(r));
+        h.pump(3);                                   // hand over the OPEN ACK
+        await new Promise((r) => setImmediate(r));    // the WRITE it triggers
         const write = h.sent.find((f) => f.opcode === FTP_OP.WRITE);
         assert.ok(write, 'the write is in flight');
         h.sent.length = 0;
+        // Record settlement as it happens.  An accepted NAK puts nothing on the
+        // wire -- it resolves the session -- so on the wire it is invisible and
+        // only this can see it before the final await.
+        let settled = null;
+        p.then((r) => { settled = r; });
         // We are owed write.seq + 1.  Both replies below name the WRITE we are
         // waiting on, so only the seq clause can reject them: a NAK that got
         // through would abort a healthy upload, an ACK that got through would
@@ -201,11 +225,19 @@ test('a reply with our opcode but the wrong seq is ignored, NAK included',
         const wrongSeq = (write.seq + 5) & 0xffff;
         h.pump(3, encodeFab(wrongSeq, 0, FTP_OP.NAK, 1, FTP_OP.WRITE, 0, 0,
             Buffer.from([10])));
+        // An accepted reply acts on a microtask (the NAK resolves the promise)
+        // or on an immediate (the ACK's next request).  Letting that immediate
+        // run is what makes the checks below discriminate: synchronously both
+        // counts are 0 whether the reply was ignored or accepted.
+        await new Promise((r) => setImmediate(r));
+        assert.strictEqual(settled, null,
+            'a wrong-seq NAK must not abort the upload');
         assert.strictEqual(
             h.sent.filter((f) => f.opcode === FTP_OP.WRITE).length, 0,
-            'a wrong-seq NAK must not abort the upload');
+            'a wrong-seq NAK must not advance the upload');
         h.pump(3, encodeFab(wrongSeq, 0, FTP_OP.ACK, 0, FTP_OP.WRITE, 0, 0,
             Buffer.alloc(0)));
+        await new Promise((r) => setImmediate(r));
         assert.strictEqual(h.sent.length, 0,
             'a wrong-seq ACK must not advance the upload');
         // The genuine reply for the outstanding WRITE is the one that does.

@@ -2,7 +2,7 @@
 // running SITL fleet and is exercised by the stage-0 evidence run, not here.
 const test = require('node:test');
 const assert = require('node:assert');
-const { planUpload, runPool, summarise } =
+const { planUpload, runPool, summarise, makeBenchBuffer } =
     require('../tools/upload_bench.js');
 
 test('planUpload counts chunks at the protocol limit and the round trips',
@@ -14,6 +14,26 @@ test('planUpload counts chunks at the protocol limit and the round trips',
         assert.strictEqual(planUpload(439 * 1024).chunks, 1881);
         assert.strictEqual(planUpload(29 * 1024).chunks, 125);
         assert.deepStrictEqual(planUpload(0), { chunks: 0, roundTrips: 2 });
+    });
+
+test('makeBenchBuffer is the deterministic payload the evidence quotes',
+    () => {
+        // The baseline evidence verified the uploaded files on disk against
+        // this payload, so the pattern is pinned here rather than assumed.
+        const big = makeBenchBuffer(439 * 1024);
+        assert.strictEqual(big.length, 439 * 1024);   // the requested size
+        // i & 0xff, so it wraps at 256 instead of growing: index 255 is 255
+        // and index 256 starts over at 0
+        assert.deepStrictEqual(
+            [0, 255, 256, big.length - 1].map((i) => big[i]),
+            [0, 255, 0, (big.length - 1) & 0xff]);
+        assert.ok(makeBenchBuffer(439 * 1024).equals(big),
+            'the same size yields identical bytes');
+        // and the pattern is positional, so a different size differs only in
+        // its tail: 29 KB is not the 439 KB payload, it is its prefix
+        const small = makeBenchBuffer(29 * 1024);
+        assert.ok(!small.equals(big));
+        assert.ok(small.equals(big.subarray(0, small.length)));
     });
 
 test('runPool keeps at most `limit` jobs in flight and preserves order',
