@@ -497,8 +497,8 @@ async function main() {
             `${r.ms} ms${r.reason ? ' ' + r.reason : ''}`);
     }
     console.log(JSON.stringify({ ...summary, poolWallMs,
-        wallMsMeaning: 'slowest single-drone attempt (timeouts included)',
-        poolWallMsMeaning: 'whole-pool wall time (all drones, concurrency aware)',
+        wallMsMeaning: 'slowest single-drone attempt, timeouts included',
+        poolWallMsMeaning: 'whole pool, first launch to last completion',
         concurrency: a.concurrency, kb: a.kb }, null, 2));
     process.exit(summary.failed ? 1 : 0);
 }
@@ -578,7 +578,7 @@ cd /home/goalizc/ardupilot/Tools/show_gcs
 node tools/upload_bench.js --drones 10 --kb 439 --concurrency 10 --wait 60
 node tools/upload_bench.js --drones 10 --kb 29  --concurrency 10 --wait 60
 ```
-Expected: 两次的 `drones=10`，记录 `wallMs / chunks / roundTrips / failed`。若机器资源允许，追加一轮 `--drones 100`（用 `sitl_fleet_up.sh 100`）并把结果一并记录；起不来就**如实写明未做**，不要估算。
+Expected: 两次的 `drones=10`，记录 **`poolWallMs`（整批时长，这才是准备时间）**、`perDroneMs`（成功机的单机均值）、`roundTrips`、`failed`；注意 `wallMs` 是**最慢单机一次尝试**（含超时），**不是**整批时长——三个键的含义字符串在 JSON 里自带（`upload_bench.js` 的 `*Meaning`），引用时按键名走。若机器资源允许，追加一轮 `--drones 100`（用 `sitl_fleet_up.sh 100`）并把结果一并记录；起不来就**如实写明未做**，不要估算。
 
 - [ ] **Step 5: 写证据文档**
 
@@ -587,7 +587,7 @@ Expected: 两次的 `drones=10`，记录 `wallMs / chunks / roundTrips / failed`
 1. 环境与命令（含 `sitl_fleet_up.sh` 的实例数、`upload_bench.js` 的完整参数）；
 2. Step 2/4 的**原始 JSON 输出**（不得改写数字）；
 3. Step 3 的实际落盘路径与 `ls -l`；
-4. 一张对照表：`439 KB vs 29 KB` × `1 机 / 10 机 /（若做了）100 机`，列 `roundTrips`、`wallMs`、`failed`；
+4. 一张对照表：`439 KB vs 29 KB` × `1 机 / 10 机 /（若做了）100 机`，列 `roundTrips`、**`poolWallMs`**（整批时长）与 `perDroneMs`、`failed`（**不要**把 `wallMs` 当整批时长，它是最慢单机一次尝试）；
 5. **结论**：瓶颈是"字节"还是"往返次数"，用数据说明；
 6. **建议**（据此给出，不拍板）：ε 默认值（spec §5.5 的 1 cm 是否合适）、分片策略、是否值得上压缩、`upload.target_window_min` 的参考值；
 7. **未做/受限项**（例如 100 机未跑成、SITL 与真机链路差异）——如实列出。

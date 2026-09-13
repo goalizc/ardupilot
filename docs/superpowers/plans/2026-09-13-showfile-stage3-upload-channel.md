@@ -46,6 +46,18 @@
 - 只**追加** stage 0 未覆盖、而本通道需要的常量：`FTP_ERR`（NAK 错误码表，`GCS_FTP.h:44-56`）与 `FTP_OP.CREATE_FILE=6` / `REMOVE_FILE=8` / `CALC_FILE_CRC32=14`，外加把 `FtpSession.rename()` 的载荷改成固件接受的形状（`GCS_FTP.cpp:657-677` 要 `old\0new\0` 且 `size != 0`）。这些落在 **Task 2**（同一张表、同一子系统，分两次提交）；
 - **排序**：本计划的实测任务（**Task 11**）必须排在 stage 0 的 **Task 1（opcode 修正）与 Task 4（基线实测）** 之后。若在 Task 1 之前跑上传，固件会对每个请求回 NAK `UnknownCommand(7)`（`GCS_FTP.cpp:679-687`），测到的是假数据（AGENTS.md：不得伪造测试结果）。
 
+**墙钟时间的词汇表（本项目反复出现的缺陷类型：一个名字跨边界承担两个含义——D3/D4/D5，以及 bench 里池宽计时覆盖 `summarise().wallMs`）**
+
+本工具链的墙钟时间只有**一个整批名字、一个单机名字、一个单次名字**，两个模块、两个计划共用同一份字面量：
+
+| 键 | 含义 | 出处 |
+|---|---|---|
+| `poolWallMs` | **整批**：第一个请求发出到最后一个完成（并发感知） | `upload_bench.js` 的 `runOnce`/CLI 与 `upload_fleet.js` 的 `summariseUpload` |
+| `wallMs`（bench 内部）/ `slowestAttemptMs`（compare 输出） | **最慢的单机一次尝试**（含超时） | `upload_bench.js` 的 `summarise(runs)` |
+| `perDroneMs` | **单机传输均值**（只统计成功的机） | `upload_bench.js` 的 `summarise(runs)` |
+
+含义字符串同样只有一份：`POOL_WALL_MS_MEANING = 'whole pool, first launch to last completion'`、`WALL_MS_MEANING = 'slowest single-drone attempt, timeouts included'`，**逐字**与已落地的 `Tools/show_gcs/tools/upload_bench.js` 一致（Task 10 把它们提成模块常量，`main()` 与 `runOnce()` 共用，输出逐字节不变）。任何需要单机或单次数字的消费者一律用 `perDroneMs` / `slowestAttemptMs`，**不得**再用 `wallMs` 这个泛名——读者在 `upload_bench.js` 与 `upload_fleet.js` 之间移动时，不应该需要记住自己看的是哪一个 `wallMs`。
+
 ---
 
 ## 文件结构（本计划定下的边界）
@@ -94,10 +106,10 @@
 | `uploadToDrone(handler, sysid, path, bytes, opts)` | Task 5 | `-> {sysid, ok, reason?, skipped, verified, confirmedBytes, chunks, writeFrames, retries, attempts, localCrc, remoteCrc}` |
 | `DRONE_DEFAULTS` / `progressReporter` | Task 5 | 单机默认值 / 进度节流器 |
 | `UPLOAD_DEFAULTS` / `resolveUploadConfig` / `channelOptions` / `checkWindow` | `fleet/upload_config.js`（Task 6） | 设置词汇表（snake_case）→ uploader 选项；`checkWindow` 只换算与告警 |
-| `uploadFleet(targets, opts)` / `summariseUpload` / `dedupeTargets` / `fleetProgress` / `uploadStateOf` | `fleet/upload_fleet.js`（Task 7） | 机队调度与可读结论；`uploadStateOf -> {state, confirmedBytes, totalBytes, reason, file}` |
+| `uploadFleet(targets, opts)` / `summariseUpload` / `dedupeTargets` / `fleetProgress` / `uploadStateOf` / `POOL_WALL_MS_MEANING` | `fleet/upload_fleet.js`（Task 7） | 机队调度与可读结论；`summariseUpload(results, poolWallMs) -> {total, inSync, skipped, outOfSync, bytes, poolWallMs, poolWallMsMeaning, retries, writeFrames, failures}`（**整批时间只叫 `poolWallMs`**）；`uploadStateOf -> {state, confirmedBytes, totalBytes, reason, file}` |
 | `uploadGate(upload)`；`fleetReadiness(vehicles, {upload})` | `fleet/readiness.js`（Task 8） | `uploadGate -> {ok: boolean\|null, reason}`；`fleetReadiness` 新增 `inSync/outOfSync/syncUnknown` |
 | `actions(inst).showlibUpload({filesBuf, match, opts})` | `fleet/gcs_core.js`（Task 9） | `-> {ok, results, summary}`；`opts` 与 `settings.upload` 同词汇表 |
-| `compareRuns(base, fast)` / `runOnce(handlers, bytes, plan, a, depth)` | `tools/upload_bench.js`（Task 10） | `compareRuns -> {baseline, pipelined, speedup}` |
+| `compareRuns(base, fast)` / `runOnce(handlers, bytes, plan, a, depth)` | `tools/upload_bench.js`（Task 10） | `compareRuns -> {baseline, pipelined, speedup, speedupMeaning}`；墙钟时间键是 **`poolWallMs`**（整批），`summarise().wallMs`（最慢单机）只作 `slowestAttemptMs` 带出 |
 
 ---
 
@@ -1993,7 +2005,7 @@ git commit -m "Tools: show_gcs make the upload channel parameters configurable"
   - `dedupeTargets(targets) -> { kept, refused }`（`refused` 项形如 `{sysid, file, ok:false, reason:'duplicate-sysid'}`）；
   - `uploadStateOf(result) -> {state, confirmedBytes, totalBytes, reason, file}`，`state ∈ {'uploading','synced','failed'}`；
   - `fleetProgress(state, total) -> {total, done, failed, uploading, bytesSent, bytesTotal, drones}`（`drones` 是 `{sysid: state}` 普通对象，便于过 IPC）；
-  - `summariseUpload(results, wallMs) -> {total, inSync, skipped, outOfSync, bytes, wallMs, retries, writeFrames, failures}`；
+  - `summariseUpload(results, poolWallMs) -> {total, inSync, skipped, outOfSync, bytes, poolWallMs, poolWallMsMeaning, retries, writeFrames, failures}`；参数与键都叫 `poolWallMs`，含义字符串用 `POOL_WALL_MS_MEANING`（与 `upload_bench.js` 逐字一致）——机队侧没有单机/单次时间量，需要时用 `perDroneMs`/`slowestAttemptMs` 的明确名字，**不引入 `wallMs`**；
   - `uploadFleet(targets, opts) -> Promise<{ok, results, summary, state}>`，
     `targets = [{sysid, file, handler, bytes, path?}]`，
     `opts = { concurrency, progressMs, onProgress(snapshot), onResult(result), ...uploadToDrone 的选项 }`。
@@ -2008,8 +2020,8 @@ git commit -m "Tools: show_gcs make the upload channel parameters configurable"
 // than raced (spec 7.1: the drone would fly someone else's choreography).
 const test = require('node:test');
 const assert = require('node:assert');
-const { uploadFleet, summariseUpload, dedupeTargets } =
-    require('../fleet/upload_fleet.js');
+const { uploadFleet, summariseUpload, dedupeTargets,
+        POOL_WALL_MS_MEANING } = require('../fleet/upload_fleet.js');
 const { makeFakeFirmware } = require('./fake_firmware.js');
 const { crc32 } = require('../fleet/crc32.js');
 
@@ -2089,10 +2101,15 @@ test('summariseUpload reports inSync/outOfSync and the failure list', () => {
     assert.strictEqual(s.inSync, 2);
     assert.strictEqual(s.skipped, 1);
     assert.strictEqual(s.outOfSync, 1);
-    assert.strictEqual(s.bytes, 29696);        // the skipped drone sent none
+    // payload bytes ATTEMPTED: sys1 skipped (0), sys2 and sys3 each attempted
+    // their 29696 B payload - a failed attempt still counts as attempted
+    assert.strictEqual(s.bytes, 59392);
     assert.strictEqual(s.retries, 2);
     assert.strictEqual(s.writeFrames, 127);
-    assert.strictEqual(s.wallMs, 1234);
+    // the fleet-wide time is poolWallMs, and it says so in its own key
+    assert.strictEqual(s.poolWallMs, 1234);
+    assert.strictEqual(s.poolWallMsMeaning, POOL_WALL_MS_MEANING);
+    assert.strictEqual('wallMs' in s, false);   // no generic second name
     assert.deepStrictEqual(s.failures,
         [{ sysid: 3, reason: 'crc-mismatch' }]);
 });
@@ -2173,9 +2190,24 @@ function fleetProgress(state, total) {
     return { total, done, failed, uploading, bytesSent, bytesTotal, drones };
 }
 
+// POOL_WALL_MS_MEANING - the ONE description of the fleet-wide wall time.
+// Byte-identical to the constant in tools/upload_bench.js, so the two
+// summaries an operator/reader moves between carry the same sentence for the
+// same quantity.  This is the project's recurring defect class (one name, two
+// meanings) closed by naming: `poolWallMs` is the whole pass, and the bench's
+// per-drone figures keep their own names (`perDroneMs`, `slowestAttemptMs`).
+const POOL_WALL_MS_MEANING =
+    'whole pool, first launch to last completion';
+
 // summariseUpload - the readable conclusion ("still 12 out of sync"), plus
-// the raw counters the evidence document quotes.
-function summariseUpload(results, wallMs) {
+// the raw counters the evidence document quotes.  `poolWallMs` is the
+// whole-fleet pass (the scheduler's own timer), never a per-drone figure.
+// `bytes` is payload bytes ATTEMPTED - the same definition as
+// upload_bench.js's summarise().bytes: a skipped drone contributes 0 (nothing
+// was sent) and a failed drone still contributes its payload size, because
+// the attempt was made.  How much of it actually reached the aircraft is
+// per-drone (`confirmedBytes`), not a fleet summary number.
+function summariseUpload(results, poolWallMs) {
     const list = results || [];
     const inSync = list.filter((r) => r.ok);
     const failed = list.filter((r) => !r.ok);
@@ -2185,7 +2217,8 @@ function summariseUpload(results, wallMs) {
         skipped: inSync.filter((r) => r.skipped).length,
         outOfSync: failed.length,
         bytes: list.reduce((a, r) => a + (r.skipped ? 0 : (r.bytes || 0)), 0),
-        wallMs,
+        poolWallMs,
+        poolWallMsMeaning: POOL_WALL_MS_MEANING,
         retries: list.reduce((a, r) => a + (r.retries || 0), 0),
         writeFrames: list.reduce((a, r) => a + (r.writeFrames || 0), 0),
         failures: failed.map((r) => ({ sysid: r.sysid, reason: r.reason })),
@@ -2247,13 +2280,15 @@ async function uploadFleet(targets, opts = {}) {
     await Promise.all(Array.from(
         { length: Math.min(concurrency, kept.length) }, worker));
     const all = refused.concat(results.filter(Boolean));
+    // the scheduler's own timer IS the pool-wide wall time: it goes in as
+    // poolWallMs, not as a generic wallMs
     const summary = summariseUpload(all, Date.now() - t0);
     return { ok: summary.outOfSync === 0, results: all, summary,
              state: fleetProgress(state, targets ? targets.length : 0) };
 }
 
 module.exports = { uploadFleet, summariseUpload, dedupeTargets,
-    fleetProgress, uploadStateOf };
+    fleetProgress, uploadStateOf, POOL_WALL_MS_MEANING };
 ```
 
 - [ ] **Step 4: 跑测试确认通过**
@@ -2704,7 +2739,10 @@ Expected: FAIL —— `r.summary` 为 `undefined`（现实现只返回 `{ok, res
 ```js
 // summariseSync - merge the scheduler's summary with the entries that never
 // reached it (no-file / offline).  Kept here rather than in upload_fleet so
-// the scheduler does not need to know about matching.
+// the scheduler does not need to know about matching.  `poolWallMs` and its
+// meaning string pass through unchanged (one name, one meaning); the
+// operator-facing conclusion below prints counts only, so the payload the
+// frontend receives never carries a second, unlabelled time.
 function summariseSync(results, summary) {
     const failed = results.filter((r) => !r.ok);
     return {
@@ -2746,8 +2784,8 @@ git commit -m "Tools: show_gcs wire the pipelined upload into the GCS action"
 **Interfaces:**
 - Consumes: Task 3/5 的 `runUpload(handler, sysid, path, bytes, opts)`（`opts.depth` 生效）；stage 0 已有的导出。
 - Produces（stage 0 的 5 个导出全部保留）：
-  - 新增导出 `compareRuns(base, fast) -> {baseline, pipelined, speedup}`；
-  - 新增导出 `runOnce(handlers, bytes, plan, a) -> Promise<summary>`（`summary` 为 stage 0 的 `summarise(runs)` 结果加 `wallMs/depth/concurrency/kb`）；
+  - 新增导出 `compareRuns(base, fast) -> {baseline, pipelined, speedup, speedupMeaning}`，两个 branch 的键固定为 `{depth, poolWallMs, poolWallMsMeaning, slowestAttemptMs, slowestAttemptMsMeaning, perDroneMs, perDroneMsMeaning, roundTrips, roundTripsPerSec, roundTripsPerSecMeaning, failed}`；**墙钟时间一律读 `poolWallMs`**，`summarise().wallMs`（最慢单机尝试）只以 `slowestAttemptMs` 的名字带出、不参与任何速率计算；
+  - 新增导出 `runOnce(handlers, bytes, plan, a, depth) -> Promise<summary>`（`summary` 为 stage 0 的 `summarise(runs)` 结果**原样**加上 `poolWallMs/depth/concurrency/kb` 与 stage 0 同款的两个 meaning 字符串；`summarise().wallMs` 不被覆盖）；
   - `parseArgs` 新增 `depth`（默认 4）、`compare`（布尔，`--compare`）；
   - CLI：`node tools/upload_bench.js --drones 10 --kb 29 --compare`（先 `--depth 1` 基线，再 `--depth 4` 流水线，两次都打印并给出对比）。
 
@@ -2770,28 +2808,48 @@ test('parseArgs reads --depth and --compare', () => {
     assert.strictEqual(d.concurrency, 4);
 });
 
-test('compareRuns reports the speedup and the round trips per second', () => {
-    const base = { depth: 1, wallMs: 60000, perDroneMs: 60000,
-                   roundTrips: 127, failed: 0 };
-    const fast = { depth: 4, wallMs: 20000, perDroneMs: 20000,
-                   roundTrips: 127, failed: 0 };
-    const c = compareRuns(base, fast);
-    assert.strictEqual(c.speedup, 3);
-    // roundTrips is unchanged by pipelining; the rate is what improves
-    assert.strictEqual(c.baseline.roundTrips, c.pipelined.roundTrips);
-    assert.strictEqual(Math.round(c.baseline.roundTripsPerSec * 100) / 100,
-        2.12);       // 127 / 60 s
-    assert.strictEqual(Math.round(c.pipelined.roundTripsPerSec * 100) / 100,
-        6.35);       // 127 / 20 s
-});
+test('compareRuns uses poolWallMs for wall time, never summarise().wallMs',
+    () => {
+        // summarise().wallMs is the SLOWEST SINGLE-DRONE attempt (timeouts
+        // included); poolWallMs is the whole pass, which is what an operator
+        // experiences and what the depth comparison is about.  The fixtures
+        // give wallMs a value that would produce a different answer if it were
+        // read by mistake, so a silent mix-up fails here.
+        const base = { depth: 1, wallMs: 999999, poolWallMs: 60000,
+                       perDroneMs: 60000, roundTrips: 127, failed: 0 };
+        const fast = { depth: 4, wallMs: 999999, poolWallMs: 20000,
+                       perDroneMs: 20000, roundTrips: 127, failed: 0 };
+        const c = compareRuns(base, fast);
+        assert.strictEqual(c.speedup, 3);            // 60000 / 20000
+        assert.strictEqual(c.speedupMeaning,
+            'baseline.poolWallMs / pipelined.poolWallMs');
+        assert.strictEqual(c.baseline.poolWallMs, 60000);
+        assert.strictEqual(c.pipelined.poolWallMs, 20000);
+        // the slowest attempt is carried through renamed, never as "wallMs"
+        assert.strictEqual(c.baseline.slowestAttemptMs, 999999);
+        // roundTrips is unchanged by pipelining; the rate is what improves
+        assert.strictEqual(c.baseline.roundTrips, c.pipelined.roundTrips);
+        assert.strictEqual(c.baseline.roundTripsPerSecMeaning,
+            'roundTrips / (poolWallMs / 1000)');
+        // one vocabulary across both summaries: the fleet scheduler's
+        // poolWallMs carries the very same meaning string as this tool
+        assert.strictEqual(c.baseline.poolWallMsMeaning,
+            require('../fleet/upload_fleet.js').POOL_WALL_MS_MEANING);
+        assert.strictEqual(c.baseline.poolWallMsMeaning,
+            POOL_WALL_MS_MEANING);
+        assert.strictEqual(Math.round(c.baseline.roundTripsPerSec * 100) / 100,
+            2.12);       // 127 / 60 s
+        assert.strictEqual(Math.round(c.pipelined.roundTripsPerSec * 100) / 100,
+            6.35);       // 127 / 20 s
+    });
 
 test('compareRuns reports failures from either run', () => {
     const c = compareRuns(
-        { depth: 1, wallMs: 100, perDroneMs: 100, roundTrips: 5, failed: 2 },
-        { depth: 4, wallMs: 0, perDroneMs: 0, roundTrips: 5, failed: 0 });
+        { depth: 1, poolWallMs: 100, perDroneMs: 100, roundTrips: 5, failed: 2 },
+        { depth: 4, poolWallMs: 0, perDroneMs: 0, roundTrips: 5, failed: 0 });
     assert.strictEqual(c.baseline.failed, 2);
     assert.strictEqual(c.pipelined.failed, 0);
-    assert.strictEqual(c.speedup, 0);   // a zero wall time must not divide by 0
+    assert.strictEqual(c.speedup, 0);   // a zero pool time must not divide by 0
 });
 ```
 
@@ -2805,28 +2863,67 @@ Expected: FAIL —— `compareRuns is not a function`；`a.depth` 为 `undefined
 在 `Tools/show_gcs/tools/upload_bench.js` 的 `summarise` 之后插入：
 
 ```js
+// The two meaning strings live here ONCE, byte-identical to the ones this
+// tool already prints for the baseline JSON (they move out of main()'s
+// console.log into these constants, so the printed output is unchanged and
+// the file cannot grow a second description of the same quantity).
+// `poolWallMs` is the whole pass; `perDroneMs` and `slowestAttemptMs` are the
+// only names for single-drone / single-attempt figures.  These strings are
+// shared with fleet/upload_fleet.js (POOL_WALL_MS_MEANING).
+const WALL_MS_MEANING =
+    'slowest single-drone attempt, timeouts included';
+const POOL_WALL_MS_MEANING =
+    'whole pool, first launch to last completion';
+
 // compareRuns - the acceptance comparison the plan requires: the same fleet
 // and the same payload pushed by the serial channel (depth 1) and by the
-// pipelined channel.  Pipelining does not reduce the protocol round trips
-// (planUpload is depth-independent); it raises the round-trip RATE the
-// channel sustains, which is the quantity spec 7.5's table is about.
+// pipelined channel.
+//
+// TWO different wall times exist and they must not be confused:
+//   poolWallMs  - the whole pass (first request to last), what an operator
+//                 experiences and therefore the quantity the comparison uses;
+//   wallMs      - summarise()'s slowest SINGLE-DRONE attempt (timeouts
+//                 included), which says nothing about the pass duration when
+//                 concurrency < drones.
+// This function reads `poolWallMs` for every rate and prints summarise()'s
+// value only under the renamed key `slowestAttemptMs`, so a reader cannot
+// mistake one for the other.
+//
+// Pipelining does not reduce the protocol round trips (planUpload is
+// depth-independent); it raises the round-trip RATE the channel sustains,
+// which is the quantity spec 7.5's table is about.
 function compareRuns(base, fast) {
-    const rate = (s) => (s && s.wallMs > 0
-        ? s.roundTrips / (s.wallMs / 1000) : 0);
+    const rate = (s) => (s && s.poolWallMs > 0
+        ? s.roundTrips / (s.poolWallMs / 1000) : 0);
     const pick = (s) => ({
-        depth: s.depth, wallMs: s.wallMs, perDroneMs: s.perDroneMs,
-        roundTrips: s.roundTrips, roundTripsPerSec: rate(s),
+        depth: s.depth,
+        poolWallMs: s.poolWallMs,
+        poolWallMsMeaning: s.poolWallMsMeaning || POOL_WALL_MS_MEANING,
+        slowestAttemptMs: s.wallMs,
+        slowestAttemptMsMeaning: `summarise().wallMs: ${WALL_MS_MEANING}`,
+        perDroneMs: s.perDroneMs,
+        perDroneMsMeaning:
+            'summarise().perDroneMs: mean successful single-drone transfer (ms)',
+        roundTrips: s.roundTrips,
+        roundTripsPerSec: rate(s),
+        roundTripsPerSecMeaning: 'roundTrips / (poolWallMs / 1000)',
         failed: s.failed,
     });
     return {
         baseline: pick(base),
         pipelined: pick(fast),
-        speedup: (fast && fast.wallMs > 0) ? base.wallMs / fast.wallMs : 0,
+        speedup: (fast && fast.poolWallMs > 0)
+            ? base.poolWallMs / fast.poolWallMs : 0,
+        speedupMeaning: 'baseline.poolWallMs / pipelined.poolWallMs',
     };
 }
 
 // runOnce - one fleet-wide pass: runUpload per drone, bounded by
 // `concurrency`, returning the aggregate plus the settings that produced it.
+// The pool-wide timer goes into its OWN key (`poolWallMs`): summarise()'s
+// `wallMs` is the slowest single-drone attempt and must reach the printed
+// JSON unmodified, exactly as stage 0's CLI reports it, or one key would
+// carry two meanings in the evidence document.
 async function runOnce(handlers, bytes, plan, a, depth) {
     const t0 = Date.now();
     const runs = await runPool(handlers, a.concurrency, async (h) => {
@@ -2838,15 +2935,25 @@ async function runOnce(handlers, bytes, plan, a, depth) {
             confirmedBytes: r.confirmedBytes, writeFrames: r.writeFrames,
             retries: r.retries };
     });
-    const wallMs = Date.now() - t0;
+    const poolWallMs = Date.now() - t0;
     for (const r of runs) {
         console.log(`  sys${r.sysid} ${r.ok ? 'ok' : 'FAIL'} `
             + `${r.ms} ms depth=${depth}`
             + `${r.retries ? ` retries=${r.retries}` : ''}`
             + `${r.reason ? ' ' + r.reason : ''}`);
     }
-    const summary = summarise(runs);
-    return { ...summary, wallMs, depth, concurrency: a.concurrency, kb: a.kb };
+    const summary = summarise(runs);      // wallMs = slowest single attempt
+    return {
+        ...summary,                       // ... wallMs flows through untouched
+        poolWallMs,
+        depth,
+        concurrency: a.concurrency,
+        kb: a.kb,
+        // the same two meaning strings stage 0's CLI prints (now constants),
+        // so both the tool and fleet/upload_fleet.js produce one vocabulary
+        wallMsMeaning: WALL_MS_MEANING,
+        poolWallMsMeaning: POOL_WALL_MS_MEANING,
+    };
 }
 ```
 
@@ -2866,7 +2973,7 @@ async function runOnce(handlers, bytes, plan, a, depth) {
     };
 ```
 
-把 `main()` 里从 `const t0 = Date.now();` 到 `process.exit(...)` 的那一段替换为：
+把 `main()` 里从 `const t0 = Date.now();` 到 `process.exit(...)` 的那一段替换为（原来 `console.log` 里内联的两个 meaning 字面量随之消失——它们已经变成上面的模块常量，所以这个文件里同一个量只有一份说法，单次运行的 JSON **逐字节不变**）：
 
 ```js
     if (a.compare) {
@@ -2887,7 +2994,7 @@ async function runOnce(handlers, bytes, plan, a, depth) {
 
 ```js
 module.exports = { planUpload, runPool, summarise, makeBenchBuffer,
-    parseArgs, compareRuns, runOnce };
+    parseArgs, compareRuns, runOnce, WALL_MS_MEANING, POOL_WALL_MS_MEANING };
 ```
 
 - [ ] **Step 4: 跑测试确认通过**
@@ -2944,6 +3051,7 @@ node tools/upload_bench.js --drones 10 --kb 439 --concurrency 10 --compare --wai
 node tools/upload_bench.js --drones 10 --kb 29  --concurrency 10 --compare --wait 60
 ```
 Expected: 每条命令两次 `depth=1` / `depth=4` 的逐机行 + 一段 `{compare, baseline, pipelined}` JSON；`failed` 必须为 0（这是 stage 0 Task 1 修正 opcode 后才能成立的——修正前这里全是 `nak:7`）。**把两段 JSON 原样抄进证据文档**，数字不得改写。
+读数字时按键的含义走：**整批时长只认 `poolWallMs`**（`poolWallMsMeaning` = `whole pool, first launch to last completion`），`wallMs`/`slowestAttemptMs` 是**最慢单机一次尝试**（含超时，`slowest single-drone attempt, timeouts included`），`perDroneMs` 是**成功机的单机均值**——stage 0 的基线 JSON 里这三个键同名同义，若某次基线是在 stage 0 加入 `poolWallMs` 之前跑的，它只有 `wallMs`，那时只能当"最慢单机"用，**不得**当作整批时长。
 
 - [ ] **Step 3: 确认字节真的落到机上，并且 CRC 能判定"未变"**
 
@@ -2974,7 +3082,7 @@ Expected: 上述 4 条（含"中途失败从最后确认偏移续传 + 机上 CR
 1. 环境（WSL2/Node 版本、SITL 实例数、`upload_bench.js` 完整参数）；
 2. Step 2 的**原始 JSON**（`depth=1` 与 `depth=4`）×（439 KB / 29 KB）；
 3. Step 3 的实际落盘路径与 `ls -l`；
-4. 一张对照表：`roundTrips`（两 depth 相同——这是"流水线不减少往返次数"的直接证据）、`wallMs`、`roundTripsPerSec`（= `roundTrips / wallMs × 1000`）、`failed`；
+4. 一张对照表：`roundTrips`（两 depth 相同——这是"流水线不减少往返次数"的直接证据）、**`poolWallMs`（整批时长，也是 `speedup` 的分子分母）**、`roundTripsPerSec`（= `roundTrips / poolWallMs × 1000`）、`perDroneMs`（成功机单机均值）、`slowestAttemptMs`（最慢单机尝试）、`failed`；每个数字旁标注它来自哪个键；
 5. 结论：**SITL（本机环回）的 RTT 近似为 0**，所以 `depth>1` 在本机测到的收益**必然低估**真实无线链路的收益；本机测量能证明的是机制正确（窗口真的在途、ACK 真的按合同匹配、无重复落盘、失败真的续传），不是窗口的最终取值；
 6. **未做/受限项（必须如实列出）**：
    - **真实无线链路行为**（丢包率、抖动、半双工仲裁、RSSI/CCQ 与重传代价）——SITL 走本机 UDP，无损无抖动，无法验证；替代证据是 Task 2/5 的假固件注入用例（丢 ACK、乱序、重复、会话被杀）。
@@ -3047,7 +3155,7 @@ git commit -m "docs: record the stage-3 upload channel measurements"
 
 **2. 占位符扫描**：11 个任务的每个代码步骤都给了可直接落地的完整代码；每个验证步骤都给了命令与期望输出；Task 11 的证据文档要求"抄实测值"，这是该任务的性质而非占位符。无 TBD/TODO/"add appropriate error handling"。
 
-**3. 命名/签名一致性**：`runUpload(handler, sysid, path, bytes, opts)` 与 `CHUNK`/`TARGET_PATH` 相对 stage 0 未变（stage 0 的 `upload_bench.js` 继续可跑）；`uploadToDrone(handler, sysid, path, bytes, opts)`、`probeFileCrc`、`removeFile`、`terminateSession`、`backoffFor`、`nulPath`、`delay` 在 Task 5 定义并被 T7/T10 消费；`uploadFleet(targets, opts)`/`uploadStateOf`/`summariseUpload`/`dedupeTargets`/`fleetProgress` 在 Task 7 定义，T8 消费 `{state, confirmedBytes, totalBytes, reason}`（T9 用 `uploadStateOf` 产出同一形状）；`UPLOAD_DEFAULTS`/`resolveUploadConfig`/`channelOptions`/`checkWindow` 在 Task 6 定义，T9 消费（`opts` 与 `settings.upload` 同词汇表，经 `channelOptions` 翻译为 uploader 的 camelCase 选项，避免两套键名各自漂流）；`compareRuns`/`runOnce` 在 T10 定义，T10 的测试与 T11 的命令消费。
+**3. 命名/签名一致性**：`runUpload(handler, sysid, path, bytes, opts)` 与 `CHUNK`/`TARGET_PATH` 相对 stage 0 未变（stage 0 的 `upload_bench.js` 继续可跑）；`uploadToDrone(handler, sysid, path, bytes, opts)`、`probeFileCrc`、`removeFile`、`terminateSession`、`backoffFor`、`nulPath`、`delay` 在 Task 5 定义并被 T7/T10 消费；`uploadFleet(targets, opts)`/`uploadStateOf`/`summariseUpload`/`dedupeTargets`/`fleetProgress` 在 Task 7 定义，T8 消费 `{state, confirmedBytes, totalBytes, reason}`（T9 用 `uploadStateOf` 产出同一形状）；`UPLOAD_DEFAULTS`/`resolveUploadConfig`/`channelOptions`/`checkWindow` 在 Task 6 定义，T9 消费（`opts` 与 `settings.upload` 同词汇表，经 `channelOptions` 翻译为 uploader 的 camelCase 选项，避免两套键名各自漂流）；`compareRuns`/`runOnce` 在 T10 定义，T10 的测试与 T11 的命令消费；墙钟时间的词汇表在三个模块间统一——`poolWallMs`（整批：bench 的 `runOnce` 与 `upload_fleet.js` 的 `summariseUpload` 同名同义，含义字符串 `POOL_WALL_MS_MEANING` 逐字相同，Task 10 的测试断言两者相等）、`slowestAttemptMs`（最慢单机一次尝试，bench 内部仍叫 `summarise().wallMs`）、`perDroneMs`（成功机单机均值）；并有单测用"若误读 `wallMs` 则答案不同"的取值把这条钉死。
 
 **3b. 固件合同里三条容易写错、本计划专门钉死的语义**
 - 应答帧的 `seq = 请求 seq + 1` 且 `req_opcode` 回声请求 opcode（`GCS_FTP.cpp:742-753`），WRITE 还回显 `offset`（`:504`）——所以 ACK 必须按 `(seq-1, req_opcode, offset)` 匹配，不能按到达顺序；乱序/重复 ACK 的单测就是这条。
