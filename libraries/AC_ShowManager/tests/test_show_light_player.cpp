@@ -17,7 +17,7 @@ TEST(ShowLightPlayer, NoTrackReturnsOff)
 TEST(ShowLightPlayer, BeforeFirstEventIsOff)
 {
     ShowLightPlayer p;
-    ShowFile::LightEvent ev{1000, 0, 255, 0, false};
+    ShowFile::LightEvent ev{1000, 255, 0, 0, false};
     p.set_track(&ev, 1);
     uint8_t r = 0, g = 0, b = 0;
     EXPECT_FALSE(p.evaluate(0, r, g, b));

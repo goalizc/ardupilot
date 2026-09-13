@@ -547,7 +547,7 @@ void AC_ShowManager::rotate_show_NE_mm(float orientation_deg, int32_t x_mm, int3
     east_m = sinf(ori_rad) * x_m + cosf(ori_rad) * y_m;
 }
 
-// show_xy_to_north_east - show 坐标(pos_x=东, pos_y=北)转场地 north/east。
+// show_xy_to_north_east - show 坐标(x_mm=东, y_mm=北)转场地 north/east。
 // 新约定 show frame 为 x=东, y=北; rotate_show_NE_mm 内部按 x=北/y=东(old)
 // 计算, 因此这里把"北"放 arg1、"东"放 arg2, 保证"设计正东 1000mm 在 ori=0
 // 落到场地正东" (数值验证: 换参等价于改公式, 方向不镜像)。

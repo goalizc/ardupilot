@@ -27,11 +27,13 @@ static void put_u32(std::vector<uint8_t> &b, uint32_t v)
 static void put_i16(std::vector<uint8_t> &b, int16_t v) { put_u16(b, (uint16_t)v); }
 static void put_i32(std::vector<uint8_t> &b, int32_t v) { put_u32(b, (uint32_t)v); }
 
-// v3 36-byte header (no segments).  The counts and the CRC are patched by
-// finalise(); the stored crc32 is the last 4 bytes, at absolute 36..39.
-// absolute offsets of the patched fields:
-//   12 frame_count, 16 position_count, 20 light_count, 36 crc32
-static std::vector<uint8_t> build_v3(uint32_t duration_ms)
+// v3 36-byte header with 'n_segments' declared in segment_count; the caller
+// appends that many 12-byte segment entries before the frames.  The counts
+// and the CRC are patched by finalise(); the stored crc32 is the last 4
+// bytes, at absolute 36..39.  absolute offsets of the patched fields:
+//   12 frame_count, 16 position_count, 20 light_count, 32 segment_count,
+//   36 crc32
+static std::vector<uint8_t> build_v3(uint32_t duration_ms, uint8_t n_segments = 0)
 {
     std::vector<uint8_t> b;
     b.insert(b.end(), {'S', 'H', 'O', 'W'});
@@ -44,10 +46,22 @@ static std::vector<uint8_t> build_v3(uint32_t duration_ms)
     put_u32(b, 0);              // light_count    (patched by finalise)
     put_u32(b, 0);              // event_count
     put_u32(b, 0);              // max_dev_um
-    put_u8(b, 0);               // segment_count
+    put_u8(b, n_segments);      // segment_count
     b.insert(b.end(), 3, 0);    // reserved
     b.insert(b.end(), 4, 0);    // crc32 (patched by finalise)
     return b;
+}
+
+// 12-byte segment table entry (name[4] | start_ms | end_ms), inside the
+// CRC span: it sits between the header and the event stream
+static void put_segment(std::vector<uint8_t> &b, const char *name,
+                        uint32_t start_ms, uint32_t end_ms)
+{
+    for (int i = 0; i < 4; i++) {
+        put_u8(b, (uint8_t)name[i]);
+    }
+    put_u32(b, start_ms);
+    put_u32(b, end_ms);
 }
 
 // 17-byte position frame
@@ -88,6 +102,21 @@ static void finalise(std::vector<uint8_t> &b, uint32_t n_pos, uint32_t n_light)
 static std::vector<uint8_t> make_file(uint32_t n_pos, uint32_t duration_ms)
 {
     std::vector<uint8_t> b = build_v3(duration_ms);
+    for (uint32_t i = 0; i < n_pos; i++) {
+        put_position(b, i * 10, (int32_t)(i * 100));
+    }
+    put_light(b, duration_ms - 1, 255);
+    finalise(b, n_pos, 1);
+    return b;
+}
+
+// same as make_file() but with a real 12-byte segment entry between the
+// header and the frames (segment_count == 1), so the file exercises the
+// table the reader must skip
+static std::vector<uint8_t> make_file_with_segment(uint32_t n_pos, uint32_t duration_ms)
+{
+    std::vector<uint8_t> b = build_v3(duration_ms, 1);
+    put_segment(b, "TAKE", 0, duration_ms / 2);
     for (uint32_t i = 0; i < n_pos; i++) {
         put_position(b, i * 10, (int32_t)(i * 100));
     }
@@ -166,6 +195,56 @@ TEST(ShowStreamReader, VerifyBadCrc)
     ShowStreamReader r;
     EXPECT_FALSE(r.load_and_verify(src));
     EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_CRC);
+    r.close();
+}
+
+// a v3 file that really carries a segment table (segment_count == 1) must
+// verify and play from the first frame after the table.  The parser is
+// handed only the 40-byte header, so it cannot compare the declared table
+// against a file length it does not know; the reader skips the table with
+// magic + header + segment_count * SEGMENT_SIZE.
+TEST(ShowStreamReader, VerifyGoodFileWithSegmentTable)
+{
+    const uint32_t dur = 1000;
+    std::vector<uint8_t> f = make_file_with_segment(10, dur);
+    // the table really is on disk, between the header and the event stream
+    EXPECT_EQ(f.size(), (size_t)(ShowFile::SEGMENT_TABLE_OFFSET
+                                 + ShowFile::SEGMENT_SIZE
+                                 + 10 * ShowFile::POSITION_FRAME_SIZE
+                                 + ShowFile::LIGHT_FRAME_SIZE));
+    MemSource src(f);
+    ShowStreamReader r;
+    EXPECT_TRUE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::NONE);
+    EXPECT_EQ(r.segment_count(), 1);
+    EXPECT_EQ(r.position_count(), 10U);
+    EXPECT_EQ(r.light_count(), 1U);
+    // playback starts at the first frame after the table, not inside it
+    ASSERT_TRUE(r.start());
+    const ShowFile::PositionFrame *frames = nullptr;
+    uint16_t count = 0;
+    ASSERT_TRUE(r.position_view(frames, count));
+    ASSERT_GT(count, 0U);
+    EXPECT_EQ(frames[0].t_ms, 0U);
+    EXPECT_EQ(frames[0].x_mm, 0);
+    r.close();
+}
+
+// truncation is still detected once the parser no longer checks the table:
+// a header that declares a segment table the file does not carry must be
+// rejected as TRUNCATED (the reader runs off the end while skipping it)
+TEST(ShowStreamReader, RejectsSegmentTablePastEof)
+{
+    // 4 segments (48 bytes) declared, only 2 (24 bytes) present, nothing
+    // after them: magic+header+table wants 88 bytes from a 64-byte file
+    std::vector<uint8_t> f = build_v3(1000, 4);
+    put_segment(f, "TAKE", 0, 500);
+    put_segment(f, "LAND", 500, 1000);
+    finalise(f, 0, 0);
+    MemSource src(f);
+    ShowStreamReader r;
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::TRUNCATED);
     r.close();
 }
 

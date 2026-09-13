@@ -5,6 +5,11 @@
 /*
   Drone show choreography file format v3 - time-ordered event stream.
 
+  The definitions in this header are normative: they state what the bytes
+  mean and what any reader must do with them to reproduce the designed
+  path.  They are not a description of the current state of any particular
+  implementation in this tree.
+
   File layout (little-endian, fixed-size integers, no padding):
     magic:        "SHOW" (4 bytes, NOT covered by the CRC)
     header:       36 bytes (version, flags, drone_id, duration_ms,
@@ -33,16 +38,17 @@
 
   Coordinates are in the show frame: x = east, y = north, z = up,
   millimetres.  The show frame is rotated onto the field by
-  AC_ShowManager::show_xy_to_north_east(); POSITION and the derived
-  velocity feedforward both go through that one transform.
+  AC_ShowManager::show_xy_to_north_east(); POSITION and any velocity
+  feedforward derived from it must go through that one transform.
 
   The stream is played sequentially from storage with a sliding window
   (see ShowStreamReader); no frame count limit is imposed beyond the
-  uint32 header fields and what fits on the storage medium.  Load-time
-  structural checks (strictly increasing t_ms, first position frame at
-  t == 0, implied speed) live in ShowStreamReader; the rest of the
-  semantic validation (tolerance, last sample >= duration_ms, feasibility)
-  is the responsibility of the show authoring tool.
+  uint32 header fields and what fits on the storage medium.  A reader
+  must perform the load-time structural checks (strictly increasing
+  t_ms, first position frame at t == 0, implied speed) before playing;
+  the rest of the semantic validation (tolerance, last sample >=
+  duration_ms, feasibility) is the responsibility of the show authoring
+  tool.
 */
 
 namespace ShowFile {

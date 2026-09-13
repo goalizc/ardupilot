@@ -1,6 +1,6 @@
 #include "ShowPlayer.h"
 
-// set_track - set the keyframe track to play
+// set_track - set the position track to play
 void ShowPlayer::set_track(const ShowFile::PositionFrame *keyframes, uint16_t count)
 {
     _keyframes = keyframes;
@@ -22,7 +22,7 @@ bool ShowPlayer::evaluate(uint32_t t_ms, ShowFile::PositionFrame &out) const
         return true;
     }
 
-    // find the bracketing keyframes
+    // find the bracketing positions
     uint16_t i = 0;
     while (i + 1 < _count && _keyframes[i + 1].t_ms < t_ms) {
         i++;

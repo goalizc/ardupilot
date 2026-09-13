@@ -39,11 +39,9 @@ static void put_i32(std::vector<uint8_t> &b, int32_t v)
 // verifies.
 struct Builder {
     std::vector<uint8_t> b;
-    uint8_t flags;
 
     explicit Builder(uint16_t drone_id, uint32_t duration_ms, uint8_t flags_in = 0)
     {
-        this->flags = flags_in;
         b.insert(b.end(), {'S', 'H', 'O', 'W'});
         put_u8(b, ShowFile::FORMAT_VERSION);
         put_u8(b, flags_in);

@@ -109,7 +109,7 @@ bool ShowFileParser::parse_header(const uint8_t *data, uint32_t len)
         return false;
     }
     // absolute 33..35 (header 29..31): three reserved bytes, written as 0 and
-    // not interpreted.  They are also outside the CRC span [4,36).
+    // not interpreted.  They sit inside the CRC span [4,36) and are covered.
     if (end - p < 3) {
         _failure = Failure::TRUNCATED;
         return false;
@@ -131,14 +131,12 @@ bool ShowFileParser::parse_header(const uint8_t *data, uint32_t len)
         _failure = Failure::BAD_FRAME_COUNT;
         return false;
     }
-    // the segment table is display metadata inside the CRC-covered span; the
-    // firmware does not interpret it, but the count must still fit in the
-    // buffer handed to us so a truncated file is reported as TRUNCATED.
-    if ((uint64_t)len < (uint64_t)ShowFile::SEGMENT_TABLE_OFFSET +
-                        (uint64_t)_segment_count * ShowFile::SEGMENT_SIZE) {
-        _failure = Failure::TRUNCATED;
-        return false;
-    }
+    // The segment table that follows the header is display metadata inside
+    // the CRC-covered span, and the parser cannot judge it: it is handed
+    // only the header, so the length of the file (and therefore whether the
+    // declared table fits) is unknown here.  Skipping the table and
+    // reporting a file that ends inside it as TRUNCATED is the reader's
+    // job; see ShowStreamReader::skip_header().
 
     _loaded = true;
     return true;
