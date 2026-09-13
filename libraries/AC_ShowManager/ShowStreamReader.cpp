@@ -35,8 +35,11 @@ ShowStreamReader::ShowStreamReader()
     _failure = ShowFileParser::Failure::NONE;
 }
 
-// the IO thread locks _sem and reads _src, so it must be stopped before
-// the object goes away
+// The destructor asks the IO thread to stop.  That is not a join: the HAL
+// offers none, so a thread that outlives the bounded wait in close() can
+// still be running when the object (including _sem) is freed.  What this
+// class guarantees is only that it never invalidates _src out from under a
+// live thread; stopping the thread itself is best effort.
 ShowStreamReader::~ShowStreamReader()
 {
     close();
@@ -65,8 +68,25 @@ bool ShowStreamReader::skip_header()
 //           parsing real frames into the buffer.
 // A parse failure while filling fails the verification, so a successful
 // load means the file is valid AND the first playback block is ready.
+// Refused (false) while an IO thread from an earlier start() is still alive.
 bool ShowStreamReader::load_and_verify(BlockSource &src)
 {
+    {
+        WITH_SEMAPHORE(_sem);
+        if (_threaded && _io_thread_alive) {
+            // An IO thread created by an earlier start() has not exited: it
+            // is still reading through _src/_io, and it and this call would
+            // each compute a read offset and length from the same _io_len.
+            // Both then advance _io_len, which can be pushed past the _io
+            // staging buffer and turn into an out-of-bounds read (end = _io +
+            // _io_len) and write.  Refuse, and leave every field (including
+            // _src and the parse state) untouched.  _failure is deliberately
+            // not set, so the caller may report the previous load's result;
+            // the false return is the signal.
+            return false;
+        }
+    }
+
     _src = &src;
     if (!src.open()) {
         _failure = ShowFileParser::Failure::TRUNCATED;
@@ -280,13 +300,15 @@ void ShowStreamReader::io_thread_main()
         {
             WITH_SEMAPHORE(_sem);
             _io_busy = false;
+            _refill_pending = false;
             if (r == REFILL_STOPPED) {
-                // stopping: leave the slot empty rather than count a partial
-                // block, and exit
+                // stopping: do not publish a partial block, and leave the
+                // whole slot (both counts) empty rather than a light count
+                // with no position frames
                 _block_count[target] = 0;
+                _light_count[target] = 0;
                 break;
             }
-            _refill_pending = false;
             if (r < 0) {
                 _block_count[target] = 0;   // retried on the next request
             } else if (_block_count[target] > 0) {

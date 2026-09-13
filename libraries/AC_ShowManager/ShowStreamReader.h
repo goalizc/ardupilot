@@ -59,7 +59,8 @@ public:
 
     ShowStreamReader();
     CLASS_NO_COPY(ShowStreamReader);
-    // the IO thread locks _sem, so it must never outlive the object
+    // asks the IO thread to stop; the HAL has no join, so shutting the thread
+    // down is best effort (see close())
     ~ShowStreamReader();
 
     // run the refills on a dedicated IO thread (required in flight:
@@ -112,17 +113,30 @@ public:
 
     void close();
 
-    // unit-test accessors
+    // unit-test accessors.  The three IO-thread flags are read under _sem:
+    // the thread writes them under _sem, so a plain read here would be a data
+    // race and could sample a stale value
     uint8_t test_playing() const { return _playing; }
     uint16_t test_block_count(uint8_t buf) const { return _block_count[buf]; }
     uint16_t test_light_count(uint8_t buf) const { return _light_count[buf]; }
     bool test_anchor() const { return _have_anchor; }
-    bool test_busy() const { return _io_busy; }
-    bool test_fill_first() const { return _fill_first; }
-    bool test_refill_pending() const { return _refill_pending; }
-    // true when the IO thread has no refill in flight.  Read under _sem, so
-    // unlike test_busy()/test_refill_pending() it may be polled from another
-    // thread and the two flags are sampled together
+    bool test_busy() const
+    {
+        WITH_SEMAPHORE(_sem);
+        return _io_busy;
+    }
+    bool test_fill_first() const
+    {
+        WITH_SEMAPHORE(_sem);
+        return _fill_first;
+    }
+    bool test_refill_pending() const
+    {
+        WITH_SEMAPHORE(_sem);
+        return _refill_pending;
+    }
+    // true when the IO thread has no refill in flight; both flags are sampled
+    // together under _sem so a poll cannot mix a stale value with a fresh one
     bool test_io_idle() const
     {
         WITH_SEMAPHORE(_sem);

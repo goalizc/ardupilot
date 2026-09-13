@@ -410,6 +410,15 @@ TEST(ShowStreamReader, ExhaustsOnPrematureEof)
 }
 
 
+// microseconds elapsed on the host clock since 't0'
+static int64_t real_us_since(const struct timespec &t0)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return (int64_t)(now.tv_sec - t0.tv_sec) * 1000000 +
+           (now.tv_nsec - t0.tv_nsec) / 1000;
+}
+
 // Wait for the IO thread to have no refill in flight, on the real clock.
 //
 // hal.scheduler->delay() cannot be used to synchronise with the IO thread in
@@ -424,19 +433,29 @@ static bool wait_io_idle(ShowStreamReader &r, uint32_t timeout_ms = 2000)
 {
     struct timespec t0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
-    for (;;) {
-        if (r.test_io_idle()) {
-            return true;
-        }
-        struct timespec now;
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        const int64_t elapsed_us = (int64_t)(now.tv_sec - t0.tv_sec) * 1000000 +
-                                   (now.tv_nsec - t0.tv_nsec) / 1000;
-        if (elapsed_us >= (int64_t)timeout_ms * 1000) {
+    while (!r.test_io_idle()) {
+        if (real_us_since(t0) >= (int64_t)timeout_ms * 1000) {
             return false;
         }
         usleep(100);
     }
+    return true;
+}
+
+// Wait for the IO thread to have exited, on the real clock.  close()'s own
+// wait is bounded and does not yield in this HAL, so a test that needs the
+// thread gone has to poll for it rather than sleep for a guessed interval.
+static bool wait_io_thread_exit(ShowStreamReader &r, uint32_t timeout_ms = 2000)
+{
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    while (r.test_io_thread_alive()) {
+        if (real_us_since(t0) >= (int64_t)timeout_ms * 1000) {
+            return false;
+        }
+        usleep(100);
+    }
+    return true;
 }
 
 // threaded mode: refills happen on the IO thread; playback must start as
@@ -479,6 +498,10 @@ TEST(ShowStreamReader, ThreadedPlaysToEof)
     EXPECT_FALSE(exhausted);
     EXPECT_TRUE(r.eof());
     r.close();
+    // close() cannot force the thread to exit (bounded, non-yielding wait in
+    // this HAL), and a thread that outlives the test would run against the
+    // next test's reader, which reuses the same stack storage.  Wait for it.
+    ASSERT_TRUE(wait_io_thread_exit(r));
 }
 
 // Regression for the close()/IO-thread race.  start() immediately followed by
@@ -507,13 +530,14 @@ TEST(ShowStreamReader, CloseImmediatelyAfterStartKeepsSourceAlive)
     EXPECT_FALSE(r.loaded());
     // the wait in close() is bounded and does not yield in this HAL, so the
     // thread is usually still alive here: a source it can still dereference
-    // must not have been closed or nulled
+    // must not have been closed or nulled.  The check is conditional by
+    // construction - if the thread won the race and exited first, close()
+    // legitimately released the source, and the assertion would be vacuous.
     if (r.test_io_thread_alive()) {
         EXPECT_TRUE(r.test_has_source());
     }
     // ... and a thread that is still alive must observe the stop and exit
-    usleep(200000);
-    EXPECT_FALSE(r.test_io_thread_alive());
+    ASSERT_TRUE(wait_io_thread_exit(r));
 }
 
 // start() must refuse to create a second IO thread while one from an earlier
@@ -534,9 +558,31 @@ TEST(ShowStreamReader, SecondStartIsRefusedWhileTheIoThreadLives)
     EXPECT_FALSE(r.start());      // must not create a second IO thread ...
     EXPECT_TRUE(r.started());     // ... and must not disturb the running one
     r.close();
-    // let the thread observe the stop and exit before ~ShowStreamReader()
-    usleep(200000);
-    EXPECT_FALSE(r.test_io_thread_alive());
+    // the thread must observe the stop and exit before ~ShowStreamReader()
+    ASSERT_TRUE(wait_io_thread_exit(r));
+}
+
+// load_and_verify() is public and, like start(), must not run against a live
+// IO thread: it re-points _src and refills block 0 on the calling thread,
+// while the thread is doing the same through the shared _io/_io_len/_io_pos.
+// Both sides advance _io_len, so it can be pushed past the _io staging buffer
+// and the next read length / end pointer go out of bounds.
+TEST(ShowStreamReader, ReloadIsRefusedWhileTheIoThreadLives)
+{
+    const uint32_t n = SHOW_STREAM_WINDOW_FRAMES;
+    std::vector<uint8_t> f = make_file(n, n * 10);
+    MemSource src(f);
+    MemSource src2(f);
+    ShowStreamReader r;
+    r.enable_io_thread(true);
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+    ASSERT_TRUE(r.test_io_thread_alive());
+    // must refuse, and must not touch the source it was handed
+    EXPECT_FALSE(r.load_and_verify(src2));
+    EXPECT_EQ(src2.pos(), 0U);
+    r.close();
+    ASSERT_TRUE(wait_io_thread_exit(r));
 }
 
 // ------------------------------------------------------------------ //
