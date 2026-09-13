@@ -58,6 +58,8 @@ public:
     };
 
     ShowStreamReader();
+    // the IO thread locks _sem, so it must never outlive the object
+    ~ShowStreamReader();
 
     // run the refills on a dedicated IO thread (required in flight:
     // ArduPilot forbids file IO on the main thread while armed).  When
@@ -142,7 +144,11 @@ private:
     bool _io_stop;           // stop request for the IO thread
     bool _io_busy;           // IO thread is currently refilling
     bool _fill_first;        // the first refill fills the playing slot
-    bool _io_thread_alive;   // IO thread has not exited yet
+    bool _io_thread_alive;   // the IO thread exists or has not exited yet;
+                             // set (under _sem) before thread_create() and
+                             // cleared by the thread just before it exits, so
+                             // a false value always means "the thread can no
+                             // longer touch _src"
 
     // per-buffer block data
     ShowFile::PositionFrame _block[2][SHOW_STREAM_WINDOW_FRAMES];

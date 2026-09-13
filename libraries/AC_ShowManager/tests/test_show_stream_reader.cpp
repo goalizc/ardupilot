@@ -6,6 +6,7 @@
 
 #include <vector>
 #include <string.h>
+#include <unistd.h>
 
 const AP_HAL::HAL& hal = AP_HAL::get_HAL();
 
@@ -446,6 +447,31 @@ TEST(ShowStreamReader, ThreadedPlaysToEof)
     EXPECT_FALSE(exhausted);
     EXPECT_TRUE(r.eof());
     r.close();
+}
+
+// Regression for the close()/IO-thread race: the IO thread must never touch
+// the source after close() has released it.  start() followed immediately by
+// close() leaves the thread created but not yet scheduled; close() used to
+// observe _io_thread_alive == false (the flag was set only from inside the
+// thread), return without waiting and null _src, and the thread then faulted
+// in _src->rewind().  The sleep gives a thread that ignored the stop request
+// the chance to fault here, in this process, instead of corrupting whatever
+// runs next.
+TEST(ShowStreamReader, CloseImmediatelyAfterStart)
+{
+    const uint32_t n = SHOW_STREAM_WINDOW_FRAMES;
+    std::vector<uint8_t> f = make_file(n, n * 10);
+    MemSource src(f);
+    ShowStreamReader r;
+    r.enable_io_thread(true);
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+    // deliberately no update()/test_wait_idle(): the IO thread has normally
+    // not been scheduled yet at this point
+    r.close();
+    usleep(200000);
+    EXPECT_FALSE(r.started());
+    EXPECT_FALSE(r.loaded());
 }
 
 // ------------------------------------------------------------------ //

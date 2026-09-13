@@ -35,6 +35,13 @@ ShowStreamReader::ShowStreamReader()
     _failure = ShowFileParser::Failure::NONE;
 }
 
+// the IO thread locks _sem and reads _src, so it must be stopped before
+// the object goes away
+ShowStreamReader::~ShowStreamReader()
+{
+    close();
+}
+
 // skip_header - discard magic + header + segments so the source is
 // positioned at the first event frame.
 bool ShowStreamReader::skip_header()
@@ -162,9 +169,20 @@ bool ShowStreamReader::start()
         _fill_first = true;
         _last_success_ms = AP_HAL::millis();   // startup grace period
         _started = true;
+        {
+            // claim the thread as alive *before* it exists.  close() waits
+            // on this flag, and the new thread only sets it from inside
+            // itself, so without this a close() racing the first scheduling
+            // of the thread would not wait at all and would then null _src
+            // under it.
+            WITH_SEMAPHORE(_sem);
+            _io_thread_alive = true;
+        }
         if (!hal.scheduler->thread_create(
                 FUNCTOR_BIND_MEMBER(&ShowStreamReader::io_thread_main, void),
                 "show-io", 4096, AP_HAL::Scheduler::PRIORITY_IO, 0)) {
+            WITH_SEMAPHORE(_sem);
+            _io_thread_alive = false;   // no thread: nothing to wait for
             _started = false;
             return false;
         }
@@ -191,6 +209,15 @@ void ShowStreamReader::io_thread_main()
 {
     {
         WITH_SEMAPHORE(_sem);
+        // a stop request may already be pending: close() can have run in the
+        // window between start() claiming this thread and the thread being
+        // scheduled.  In that case _src may already be closed and nulled, so
+        // the first thing this thread does is check, *before* touching the
+        // source, and leave without doing anything.
+        if (_io_stop) {
+            _io_thread_alive = false;
+            return;
+        }
         _io_thread_alive = true;
     }
     // all file operations live on this thread: reposition the file to
@@ -471,7 +498,12 @@ void ShowStreamReader::close()
         _io_stop = true;
     }
     if (_threaded) {
-        // wait for the IO thread to observe the stop flag and exit
+        // wait for the IO thread to observe the stop flag and exit.  The
+        // flag was set before thread_create() (see start()) and is only
+        // cleared by the thread itself as its last act, so a false value
+        // here means the thread has already returned - either it saw the
+        // stop at entry and never touched the source, or it finished its
+        // loop.  _src can then be closed and nulled safely.
         for (uint8_t i = 0; i < 100; i++) {
             bool alive;
             {
@@ -490,7 +522,10 @@ void ShowStreamReader::close()
     _src = nullptr;
     _started = false;
     _loaded = false;
-    _io_stop = false;
+    // _io_stop is deliberately left set: a thread that has not been
+    // scheduled yet must still see the stop request when it runs, otherwise
+    // it would touch the source that was just closed.  start() clears it for
+    // the next run.
 }
 
 // test_wait_idle - block until a pending refill finishes (unit tests)
