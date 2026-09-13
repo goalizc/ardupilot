@@ -517,14 +517,13 @@ TEST(ShowStreamReader, StartRefusesWhenTheFirstBlockHasNoPositionFrame)
     MemSource src(f);
     ShowStreamReader r;
     ASSERT_TRUE(r.load_and_verify(src));
-    // Reads this test controls, counted from 1: load_and_verify() consumes 16
-    // (the header plus its CRC pass, which reaches EOF), then start() makes
-    // #17 and #18 in skip_header(), #19 is refill_block's first read (the 512
-    // lights that fill the staging buffer), and #20 is the one that fails.  The
-    // attempt already parsed those lights, so it returns 1 with
-    // _block_count[0] == 0: the `_block_count[0] == 0` guard is what refuses it,
-    // and without that guard start() returns true on a block that holds no
-    // position frame.
+    // The injection is relative to start(): its skip_header() takes two reads
+    // (which are let through), the next read pulls in the 512 leading light
+    // bytes and is consumed by the parse loop, and the read after that fails.
+    // The attempt has already parsed those lights, so refill_block() returns 1
+    // (not an IO error) with _block_count[0] == 0 - which makes the
+    // `_block_count[0] == 0` guard, not the r < 0 test, the thing that refuses
+    // start().  Removing that guard makes this test fail.
     src.fail_after_reads(3, 1);
     EXPECT_FALSE(r.start()) << "start() accepted a block with no position frame";
     EXPECT_FALSE(r.started());
@@ -1232,13 +1231,14 @@ TEST(ShowStreamReader, RecoversWhenTheFirstFillYieldsNothing)
     ShowStreamReader r;
     r.enable_io_thread(true);
     ASSERT_TRUE(r.load_and_verify(src));
-    // load_and_verify() consumes 22 reads (the header plus its CRC pass, then
-    // the structural walk and the block-0 refill).  The IO thread then makes
-    // #23 and #24 in its own skip_header(), and #25 - its first refill_block
-    // read - is the one that fails, so that attempt parses nothing and returns
-    // an IO error.  (This fixture's 128 position frames are reached inside the
-    // walk, so the first fill after start() is the IO thread's, not a
-    // load-time one.)
+    // load_and_verify() ends at EOF, so the first reads after start() are the
+    // IO thread's: its skip_header() takes two, which the injection lets
+    // through, and the third - the first read of its first refill_block() - is
+    // the one that fails.  That attempt parses nothing and returns an IO error,
+    // which is what the first fill must survive.  (Counting reads here would
+    // pin the number of reads load_and_verify() makes, which is not what this
+    // case is about: the injection is relative to start(), so any change to the
+    // load pass keeps the same shape.)
     src.fail_after_reads(2, 1);
     ASSERT_TRUE(r.start());
 
