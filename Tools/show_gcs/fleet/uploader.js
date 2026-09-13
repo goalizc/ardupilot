@@ -1,7 +1,7 @@
 // fleet/uploader - drive a MAVLink FTP session to completion for one
 // vehicle.  `handler` is the vehicle's link handler exposing
 // sendFileTransfer(sysid, fab) and onFtpAck(cb) (link/fleet_link.js).
-// Sequence: OpenFileWO(path) -> Write(chunks) -> Rename -> Terminate.
+// Sequence: OpenFileWO(path) -> Write(chunks) -> Terminate.
 const { FTP_OP, encodeFab, decodeFab } = require('../link/ftp.js');
 // A single FTP WRITE carries at most 239 bytes of data (the 251-byte FAB
 // minus the 12-byte FTP header).  The firmware's FTP size field is a
@@ -54,22 +54,30 @@ function runUpload(handler, sysid, path, bytes, opts = {}) {
                 setImmediate(doWrite);
             } else if (prev === 'write') {
                 if (offset >= bytes.length) {
-                    step = 'rename';
-                    send(FTP_OP.RENAME, 0, 0, null);
+                    // No RENAME.  OPEN_FILE_WO already opened the FINAL path
+                    // (/show/show.bin), so the rename was both redundant and a
+                    // protocol error: the firmware's Rename handler rejects a
+                    // zero-size request with InvalidDataSize
+                    // (GCS_FTP.cpp:657-677), which made a fully written file
+                    // report failure.
+                    step = 'term';
+                    send(FTP_OP.TERMINATE, 0, 0, null);
+                    finish({ ok: true });
                 } else {
                     setImmediate(doWrite);
                 }
-            } else if (prev === 'rename') {
-                step = 'term';
-                send(FTP_OP.TERMINATE, 0, 0, null);
-                finish({ ok: true });
             }
         };
         const doWrite = () => {
             const data = bytes.slice(offset, offset + CHUNK);
-            send(FTP_OP.WRITE, data.length, offset, data);
+            // Record the chunk as written BEFORE sending: a synchronous ACK
+            // (unit-test fake, or a same-tick reply) re-enters ackCb inside
+            // send(), and it must observe the post-write offset to know this
+            // was the last chunk.  Otherwise it queues a further write and the
+            // session ends with a spurious zero-size WRITE.
             offset += data.length;
             if (offset >= bytes.length) offset = bytes.length;
+            send(FTP_OP.WRITE, data.length, offset - data.length, data);
         };
 
         handler.onFtpAck(ackCb);
