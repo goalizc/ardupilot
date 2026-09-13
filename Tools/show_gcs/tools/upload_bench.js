@@ -41,16 +41,17 @@ async function runPool(items, limit, fn) {
 
 // summarise - the aggregate the evidence document quotes.  wallMs is the
 // slowest drone (the push is over when the last one finishes), while
-// perDroneMs is the mean of the individual transfer times.  A drone that
-// failed never transferred, so it contributes no transfer time; when every
-// drone succeeds this is the plain mean of all the per-drone times.
+// perDroneMs is the mean of the SUCCESSFUL transfers only: a failed run's ms
+// is a timeout, not a transfer time, and folding it into the average would
+// understate or overstate it exactly when failures exist.  It is 0 when no
+// run succeeded; failures are reported separately by `failed`.
 function summarise(runs) {
     const ok = runs.filter((r) => r.ok).length;
     const bytes = runs.reduce((a, r) => a + (r.bytes || 0), 0);
     const chunks = runs.reduce((a, r) => a + (r.chunks || 0), 0);
     // wallMs times the slowest attempt, a timed-out one included
     const times = runs.map((r) => r.ms || 0);
-    const xfer = runs.map((r) => (r.ok ? (r.ms || 0) : 0));
+    const xfer = runs.filter((r) => r.ok).map((r) => r.ms || 0);
     return {
         drones: runs.length,
         ok,

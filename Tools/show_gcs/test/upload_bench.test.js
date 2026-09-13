@@ -46,5 +46,35 @@ test('summarise aggregates the run records', () => {
     // roundTrips = chunks + 2 per drone (OPEN + TERMINATE)
     assert.strictEqual(s.roundTrips, 3 * 127);
     assert.strictEqual(s.wallMs, 300);          // slowest drone, not the sum
-    assert.strictEqual(s.perDroneMs, 100);      // mean of the per-drone times
+    // mean of the SUCCESSFUL transfers only: (100 + 200) / 2.  The failed
+    // run's 300 ms is a timeout, not a transfer time, so it is excluded --
+    // averaging all attempts would give 200 and scoring the failure as 0
+    // would give 100.
+    assert.strictEqual(s.perDroneMs, 150);
+    assert.notStrictEqual(s.perDroneMs, 200);   // not the mean of all attempts
+    assert.notStrictEqual(s.perDroneMs, 100);   // not failures counted as 0
 });
+
+test('summarise defines perDroneMs over successes only, never over failures',
+    () => {
+        // one success and one timeout: the success alone gives 100, all
+        // attempts would give 200, and scoring the timeout as 0 would give 50
+        const mixed = summarise([
+            { ok: true, ms: 100 }, { ok: false, ms: 300 }]);
+        assert.strictEqual(mixed.perDroneMs, 100);
+        assert.notStrictEqual(mixed.perDroneMs, 200);
+        assert.notStrictEqual(mixed.perDroneMs, 50);
+        // a timeout still delays the fleet, so it sets the wall time
+        assert.strictEqual(mixed.wallMs, 300);
+        assert.strictEqual(mixed.failed, 1);
+
+        // no successes at all: there is no transfer time to average
+        const none = summarise([{ ok: false, ms: 300 }]);
+        assert.strictEqual(none.perDroneMs, 0);
+        assert.strictEqual(none.wallMs, 300);
+        assert.strictEqual(none.ok, 0);
+
+        const empty = summarise([]);
+        assert.strictEqual(empty.perDroneMs, 0);
+        assert.strictEqual(empty.wallMs, 0);
+    });
