@@ -256,7 +256,6 @@ private:
     static constexpr int8_t REFILL_BAD_SPEED = -6;
 
     void io_thread_main();
-    void maybe_refill_locked();      // caller holds _sem
     void switch_buffers_locked(uint32_t t_ms);   // caller holds _sem
     // move the frames of a block that can never become the playing window
     // (a tail block holding no position frame) into the playing slot

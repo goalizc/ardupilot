@@ -24,7 +24,6 @@ public:
         UNSUPPORTED_VERSION,
         BAD_CRC,
         TRUNCATED,
-        EXTRA_DATA,
         UNKNOWN_EVENT,
         BAD_FRAME_COUNT,
         // structural checks done incrementally while streaming

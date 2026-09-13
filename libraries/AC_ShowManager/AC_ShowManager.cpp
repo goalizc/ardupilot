@@ -551,8 +551,6 @@ const char *AC_ShowManager::failure_string(ShowFileParser::Failure failure) cons
         return "bad checksum";
     case ShowFileParser::Failure::TRUNCATED:
         return "truncated file";
-    case ShowFileParser::Failure::EXTRA_DATA:
-        return "extra data";
     case ShowFileParser::Failure::UNKNOWN_EVENT:
         return "unknown event type";
     case ShowFileParser::Failure::BAD_FRAME_COUNT:
