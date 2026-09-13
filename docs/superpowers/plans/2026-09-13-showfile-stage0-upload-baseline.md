@@ -376,14 +376,19 @@ async function runPool(items, limit, fn) {
             out[i] = await fn(items[i], i);
         }
     };
-    const n = Math.max(1, Math.min(limit, items.length));
+    // A non-finite limit (e.g. `--concurrency x` -> Number('x') = NaN) would give
+    // Array.from({length: NaN}) = zero workers: fn never runs and the promise
+    // resolves an array of holes.  Fall back to serial.
+    const lim = Number.isFinite(limit) ? limit : 1;
+    const n = Math.max(1, Math.min(lim, items.length));
     await Promise.all(Array.from({ length: n }, worker));
     return out;
 }
 
 // summarise - the aggregate the evidence document quotes.  wallMs is the
-// slowest attempt (the push is over when the last one finishes, success or
-// not), while perDroneMs is the mean of the SUCCESSFUL transfers only: a
+// slowest single-drone attempt (timeouts included); the whole-pool wall time is
+// reported separately by the CLI as poolWallMs, because the two differ whenever
+// concurrency < drones.  perDroneMs is the mean of the SUCCESSFUL transfers only: a
 // failed run's ms is a timeout, not a transfer time, and folding it into the
 // average would understate or overstate it exactly when failures exist.
 function summarise(runs) {
@@ -480,14 +485,21 @@ async function main() {
         return { sysid: h.sysid, ok: !!r.ok, reason: r.reason,
             ms: Date.now() - s, bytes: bytes.length, chunks: plan.chunks };
     });
-    const wallMs = Date.now() - t0;
+    // The pool-wide timer gets its OWN key.  It must NOT overwrite
+    // summarise().wallMs (the max per-drone attempt time, timeouts included):
+    // the evidence document quotes this JSON, and one key carrying two meanings
+    // is unreadable — with `--drones 6 --concurrency 4` it would be four serial
+    // waves under one reading and one slow drone under the other.
+    const poolWallMs = Date.now() - t0;
     const summary = summarise(runs);
     for (const r of runs) {
         console.log(`  sys${r.sysid} ${r.ok ? 'ok' : 'FAIL'} ` +
             `${r.ms} ms${r.reason ? ' ' + r.reason : ''}`);
     }
-    console.log(JSON.stringify({ ...summary, wallMs, concurrency:
-        a.concurrency, kb: a.kb }, null, 2));
+    console.log(JSON.stringify({ ...summary, poolWallMs,
+        wallMsMeaning: 'slowest single-drone attempt (timeouts included)',
+        poolWallMsMeaning: 'whole-pool wall time (all drones, concurrency aware)',
+        concurrency: a.concurrency, kb: a.kb }, null, 2));
     process.exit(summary.failed ? 1 : 0);
 }
 
@@ -505,7 +517,7 @@ Expected: PASS 3/3。
 - [ ] **Step 5: 跑全量单测并确认没破坏 CI 的"只增不减"**
 
 Run: `cd /home/goalizc/ardupilot/Tools/show_gcs && node --test test/ 2>&1 | tail -4`
-Expected: `pass 241`（237 + 本任务 3 条 + 语义守卫 1 条），`fail 0`。
+Expected: `pass 242`（237 + 本任务 3 条 + 语义守卫 1 条 + NaN 守卫 1 条），`fail 0`。
 
 - [ ] **Step 6: 提交**
 
