@@ -19,12 +19,92 @@
 - 上传窗口是**配置项**，本期不拍数字（spec §7.5）；本计划只产出测量结果与建议。
 - 基线（2026-09-13 实测）：`cd Tools/show_gcs && node --test test/` = **235 pass / 0 fail**；`ui_drive --enable-unsafe-swiftshader` = **101/101**。只增不减。
 - 跑 SITL 相关命令必须带 `BUILDLOGS=<repo>/sitl/buildlogs`（否则 autotest 会试图写工作区外的 `/home/goalizc/buildlogs` 而直接退出）。
-- 本机无 GPU 时 `ui_drive` 需 `--enable-unsafe-swiftshader`；命令见 Task 3 Step 6。
+- 本机无 GPU 时 `ui_drive` 需 `--enable-unsafe-swiftshader`；命令见 Task 4 Step 6。
 - 上传目标路径固定 `/show/show.bin`；MAVLink FTP 单次 WRITE 上限 239 字节（`fleet/uploader.js:10` 的 `CHUNK`），**不得调大**（固件 size 字段是 uint8）。
 
 ---
 
-### Task 1: 修掉上传末尾的非法 RENAME
+### Task 1: 修 FTP opcode 表（数值抄错 → 上传从未成功过）
+
+**Files:**
+- Modify: `Tools/show_gcs/link/ftp.js:5-8`
+- Test: `Tools/show_gcs/test/ftp.test.js`（追加一条）
+
+**Interfaces:**
+- Consumes: 固件权威枚举（生成的 MAVLink 头）`build/sitl/libraries/GCS_MAVLink/include/mavlink/v2.0/common/common.h`：
+  `MAV_FTP_OPCODE_TERMINATESESSION=1`(:2234)、`MAV_FTP_OPCODE_WRITEFILE=7`(:2240)、`MAV_FTP_OPCODE_OPENFILEWO=11`(:2244)、`MAV_FTP_OPCODE_RENAME=13`(:2246)、`MAV_FTP_OPCODE_CALCFILECRC=14`(:2247)。
+- Produces: `FTP_OP = { TERMINATE: 1, RENAME: 13, OPEN_FILE_WO: 11, WRITE: 7, ACK: 128, NAK: 129 }`，且**数值被测试钉死**（而不是只钉符号一致性）。
+
+- [ ] **Step 1: 写失败测试（钉死数值）**
+
+`Tools/show_gcs/test/ftp.test.js` 追加：
+
+```js
+// The opcodes are MAVLink WIRE values, not an internal enum: a wrong number is
+// rejected by the firmware's default branch (GCS_FTP.cpp:679-687 -> NAK
+// UnknownCommand), which is exactly how this file shipped a table that had
+// never transferred a byte.  Pin the NUMBERS.  The pre-existing tests only
+// round-tripped FTP_OP.WRITE into a FAB and back, which is invariant under any
+// wrong value — that is why the wrong table stayed green.
+test('FTP opcodes match the generated MAVLink enum', () => {
+    assert.strictEqual(FTP_OP.TERMINATE, 1);
+    assert.strictEqual(FTP_OP.WRITE, 7);
+    assert.strictEqual(FTP_OP.OPEN_FILE_WO, 11);
+    assert.strictEqual(FTP_OP.RENAME, 13);
+    assert.strictEqual(FTP_OP.ACK, 128);
+    assert.strictEqual(FTP_OP.NAK, 129);
+});
+```
+
+- [ ] **Step 2: 跑测试确认失败**
+
+Run: `cd /home/goalizc/ardupilot/Tools/show_gcs && node --test test/ftp.test.js`
+Expected: FAIL 4 条 —— `TERMINATE` 2≠1、`WRITE` 117≠7、`OPEN_FILE_WO` 115≠11、`RENAME` 5≠13；`ACK`/`NAK` 两条本就正确、应 PASS。
+
+- [ ] **Step 3: 改表**
+
+`Tools/show_gcs/link/ftp.js` 第 5-8 行的 `FTP_OP` 换成：
+
+```js
+// MAVLink FTP opcodes.  These are WIRE VALUES from the generated MAVLink
+// enum (MAV_FTP_OPCODE_* in common.h); the firmware switches on them and
+// answers UnknownCommand for anything it does not know, so they must match
+// byte for byte.  test/ftp.test.js pins each number.
+const FTP_OP = {
+    TERMINATE: 1, RENAME: 13,
+    OPEN_FILE_WO: 11, WRITE: 7, ACK: 128, NAK: 129,
+};
+```
+
+- [ ] **Step 4: 跑测试确认通过**
+
+Run: `cd /home/goalizc/ardupilot/Tools/show_gcs && node --test test/ftp.test.js`
+Expected: PASS（原有用例 + 新增 1 条）。
+
+- [ ] **Step 5: 留证据——数值不是凭空来的**
+
+Run:
+```bash
+cd /home/goalizc/ardupilot && grep -n "MAV_FTP_OPCODE_\(TERMINATESESSION\|WRITEFILE\|OPENFILEWO\|RENAME\|CALCFILECRC\|ACK\|NAK\)" \
+  build/sitl/libraries/GCS_MAVLink/include/mavlink/v2.0/common/common.h
+```
+Expected: 打印出 1/7/11/13/14/128/129。**把这段原文抄进报告**（若该路径不存在，先 `./waf configure --board sitl` 生成 mavlink 头再比对）。测试钉的是常量，常量必须来源于固件枚举——两者都要有。
+
+- [ ] **Step 6: 跑全量单测**
+
+Run: `cd /home/goalizc/ardupilot/Tools/show_gcs && node --test test/ 2>&1 | tail -4`
+Expected: `pass 236`（235 + 1），`fail 0`。
+
+- [ ] **Step 7: 提交**
+
+```bash
+git add Tools/show_gcs/link/ftp.js Tools/show_gcs/test/ftp.test.js
+git commit -m "Tools: show_gcs fix the FTP opcode table to match the MAVLink enum"
+```
+
+---
+
+### Task 2: 删掉上传末尾的非法 RENAME
 
 **Files:**
 - Modify: `Tools/show_gcs/fleet/uploader.js:51-66`
@@ -167,14 +247,14 @@ git commit -m "Tools: show_gcs stop sending an invalid FTP rename after an uploa
 
 ---
 
-### Task 2: 上传基准工具（合成文件 + 并发驱动 + 统计）
+### Task 3: 上传基准工具（合成文件 + 并发驱动 + 统计）
 
 **Files:**
 - Create: `Tools/show_gcs/tools/upload_bench.js`
 - Create: `Tools/show_gcs/test/upload_bench.test.js`
 
 **Interfaces:**
-- Consumes: Task 1 的 `runUpload(handler, sysid, path, bytes, opts)`；`link/udp_collector.js` 的 `UdpCollector`、`link/fleet_link.js` 的 `makeHandler`；`fleet/manager.js` 的 `FleetManager`；`fleet/uploader.js` 的 `CHUNK`。
+- Consumes: Task 2 的 `runUpload(handler, sysid, path, bytes, opts)`；`link/udp_collector.js` 的 `UdpCollector`、`link/fleet_link.js` 的 `makeHandler`；`fleet/manager.js` 的 `FleetManager`；`fleet/uploader.js` 的 `CHUNK`。
 - Produces:
   - `planUpload(sizeBytes) -> {chunks: number, roundTrips: number}`（纯函数）
   - `runPool(items, limit, fn) -> Promise<Array>`（纯并发限制器）
@@ -421,14 +501,14 @@ git commit -m "Tools: show_gcs add a fleet upload benchmark"
 
 ---
 
-### Task 3: 跑基线实测并出决策证据
+### Task 4: 跑基线实测并出决策证据
 
 **Files:**
 - Create: `docs/superpowers/plans/2026-09-13-showfile-upload-baseline-evidence.md`
-- Test: 无新增单测（本任务是测量与归档；工具本身的单测在 Task 2）
+- Test: 无新增单测（本任务是测量与归档；工具本身的单测在 Task 3）
 
 **Interfaces:**
-- Consumes: Task 2 的 CLI（`--drones/--kb/--port/--concurrency/--timeout/--path/--wait`）。
+- Consumes: Task 3 的 CLI（`--drones/--kb/--port/--concurrency/--timeout/--path/--wait`）。
 - Produces: 一份含**原始输出**的证据文档，给出 ε 默认值、分片策略、是否压缩的建议与依据。
 
 - [ ] **Step 1: 起 3 架 SITL 机队**
@@ -504,7 +584,7 @@ git commit -m "docs: record the fleet upload baseline and its decisions"
 
 ## 执行顺序
 
-T1 → T2 → T3。T2 依赖 T1 修好的 uploader（否则测的是坏路径）；T3 依赖 T2 的工具。
+T1 → T2 → T3 → T4。**T1（opcode 表）是任何上传能成功的前提**：不修它，每个请求都被固件 NAK `UnknownCommand`，T4 采到的基线全是 `nak:7` 的假数据。T2 去掉多余的非法 RENAME；T3 依赖 T2 修好的 uploader（否则测的是坏路径）；T4 依赖 T3 的工具。
 
 ## 本计划不覆盖的部分（已按子系统拆成后续计划）
 
@@ -516,7 +596,7 @@ T1 → T2 → T3。T2 依赖 T1 修好的 uploader（否则测的是坏路径）
 
 ## Self-Review
 
-- **spec 覆盖**：§7.2（修 Rename）→ Task 1；§7.3 的度量与算式（分片/往返）→ Task 2（`planUpload` 把 spec 表格里的 1881/125 锁进单测）；§8.1（第 1 条验收：千架上传基线实测）→ Task 3；§7.5（窗口是配置项、不拍数字）→ 本计划只产出建议而不断言阈值。**未覆盖**：§7.4 的 CRC 跳过（阶段 3）、§3/§5/§6 的格式与工具端（阶段 1/2）——已在"本计划不覆盖的部分"列明，不是遗漏。
-- **无占位符**：每个代码步骤都给了完整可粘贴的代码；每个验证步骤给了命令与期望输出。Task 3 的证据内容有明确条目，但**不含预设数字**（要求填实测值）——这不是占位符，而是本任务的性质。
-- **类型/命名一致**：`planUpload/runPool/summarise/makeBenchBuffer/parseArgs` 在 Task 2 定义并被其单测消费；`runUpload(handler, sysid, path, bytes, opts)` 签名 Task 1 前后不变；`CHUNK = 239` 为唯一分片常量；`TERMINATE` 无 ACK 的假设与 Task 1 的假固件、`fleet/uploader.js` 现行为一致。
-- **已知风险**：① `sitl_fleet_up.sh` 起 100 架可能受本机资源限制（Task 3 Step 4 要求如实记录未做）；② SITL 的文件系统映射需在 Step 3 实测确认；③ `runPool` 的并发上限受 GCS 单进程与 UDP 端口约束，`--concurrency` 超过实例数无意义（Step 4 用 10/10）。
+- **spec 覆盖**：§7.2 的两个正确性缺陷（**opcode 表 D5**、多余的非法 RENAME）→ Task 1/2；§7.3 的度量与算式（分片/往返）→ Task 3（`planUpload` 把 spec 表格里的 1881/125 锁进单测）；§8.1（第 1 条验收：千架上传基线实测）→ Task 4；§7.5（窗口是配置项、不拍数字）→ 本计划只产出建议而不断言阈值。**未覆盖**：§7.4 的 CRC 跳过（阶段 3）、§3/§5/§6 的格式与工具端（阶段 1/2）——已在"本计划不覆盖的部分"列明，不是遗漏。
+- **无占位符**：每个代码步骤都给了完整可粘贴的代码；每个验证步骤给了命令与期望输出。Task 4 的证据内容有明确条目，但**不含预设数字**（要求填实测值）——这不是占位符，而是本任务的性质。
+- **类型/命名一致**：`planUpload/runPool/summarise/makeBenchBuffer/parseArgs` 在 Task 3 定义并被其单测消费；`runUpload(handler, sysid, path, bytes, opts)` 签名在 Task 2 前后不变；`CHUNK = 239` 为唯一分片常量；`TERMINATE` 无 ACK 的假设与 Task 2 的假固件、`fleet/uploader.js` 现行为一致；`FTP_OP` 的数值由 Task 1 钉死并被 T2/T3 共享。
+- **已知风险**：① `sitl_fleet_up.sh` 起 100 架可能受本机资源限制（Task 4 Step 4 要求如实记录未做）；② SITL 的文件系统映射需在 Step 3 实测确认；③ `runPool` 的并发上限受 GCS 单进程与 UDP 端口约束，`--concurrency` 超过实例数无意义（Step 4 用 10/10）；④ 生成的 mavlink 头在未 configure 过的检出里可能不存在，Task 1 Step 5 已给出前置命令。

@@ -115,6 +115,15 @@ FAILED 1 tests: ['test.Copter.test_show_trajectory']
 - `test/showlib.test.js:95-100` 那条 "a version 1 file still parses" 用 `buildShow(..., {version: 1})`，**只是把 v2 缓冲的版本字节改成 1** → 名副其实的假绿灯。
 - 策略上也自相矛盾：GCS 能入库/显示一个**飞机必然拒收**的文件。
 
+### D5 ✅【缺陷】FTP opcode **数值**抄错，GCS 的上传路径从未传过一个字节
+> 2026-09-13 由起草阶段 3 计划的代理发现，**控制器按生成的 MAVLink 枚举独立复核**。
+
+- `Tools/show_gcs/link/ftp.js:6-7` 写的是 `TERMINATE: 2, RENAME: 5, OPEN_FILE_WO: 115, WRITE: 117`（`ACK:128`/`NAK:129` 正确）。
+- 权威值来自生成的枚举 `build/sitl/libraries/GCS_MAVLink/include/mavlink/v2.0/common/common.h`：`TERMINATESESSION=1`(:2234)、`WRITEFILE=7`(:2240)、`OPENFILEWO=11`(:2244)、`RENAME=13`(:2246)、`CALCFILECRC=14`(:2247)。
+- **115/117 在枚举里根本不存在**，所以 `OPEN_FILE_WO`/`WRITE` 都落进 `GCS_FTP.cpp:679-687` 的 `default:` → NAK `UnknownCommand`。
+- 推论（推翻本稿旧结论）：**不是"字节已落盘、只是回报错误"，而是从来没有写进去过**。修正后的顺序是：先修 opcode 表 + 删掉多余 RENAME，再确认字节落盘，最后才谈吞吐基线。
+- 为什么一直没被发现：现有 235 条测试只钉**符号**一致性（把 `FTP_OP.WRITE` 编码再解码读回来），没有任何一条钉**数值**与固件枚举一致。
+
 ### 小项（已确认或高可信，均不影响"能不能飞"，但会被后续实现者踩到）
 1. ✅ `AC_ShowManager.h:70` 的 `stream_close()` **全仓零调用点**（死代码）；`ShowStreamReader::close()` 本身是干净的（置 `_io_stop` 后轮询等 `_io_thread_alive` 变假，线程在 `:242` 置假）。"同一 reader 二次线程化 start"**无测试覆盖**（gtest 8 处 `start()` 分属不同 reader，仅 1 处开 IO 线程）——控制器读过代码判定逻辑正确，但**未实测**。
 2. 🔎 `refill_block` 的 `-2`（损坏）与 `-1`（IO 错）在两个调用点被归并 → 飞行中损坏无独立上报，退化为 2 s 宽限后 error→LAND。
@@ -198,7 +207,7 @@ ShowFile.h  →  ShowFileParser.cpp  →  ShowStreamReader.cpp(:41-42,84-115)
 
 - **F（Skybrush 对比）**：已补齐（§6.5）。`modules/libskybrush` 未 checkout，`.skyb` 的容器字节布局 / 压缩 / 轨迹内部表示仍不可知（未做网络检索）。
 - 真机上 `/show/show.bin` 与固件期望的 `/SHOW/show.bin` 的**大小写折叠**行为、以及 `/show` 目录是否先存在（🔎 C 未能验证）。
-- FTP `Rename`（`uploader.js:56-58` 发 `size=0`，而 `GCS_FTP.cpp:657-676` 以 `InvalidDataSize` 拒绝）被拒后的会话状态（🔎 C）；即"字节已落到目标路径但上传器报失败"。
+- FTP `Rename`（`uploader.js:56-58` 发 `size=0`，而 `GCS_FTP.cpp:657-676` 以 `InvalidDataSize` 拒绝）被拒后的会话状态（🔎 C）。**注意**：C 当时推断"字节已落到目标路径但上传器报失败"，该结论已被 D5 推翻——若 opcode 表本身就是错的，则一个字节也没写进去；Rename 的 `InvalidDataSize` 只有在 opcode 修好之后才会成为下一个拦路者。
 - `parseShow` 对恶意/畸形缓冲**无逐帧边界检查**（`showlib.js:37` 起），是否可被构造为抛异常（🔎 C）。
 - "同一 reader 二次线程化 start"、"`SHOW_STREAM_WINDOW_FRAMES` 覆盖后 25B 常量不跟随" 均无测试（🔎 B + ✅ 部分）。
 - 除 `test_show_trajectory` 外，其余 SHOW SITL 用例在 HEAD 的真实状态未实测。

@@ -5,7 +5,7 @@
 > 关系：取代 `drone_show_firmware_design.md` 中的 D2 格式决策与 D5 轨迹控制决策；D7（灯光）由本 spec 修订；D9/D10/D11 不变
 > **本 spec 只定义，不实现**
 
-## 1. 为什么要改：四条已核实的缺陷
+## 1. 为什么要改：五条已核实的缺陷
 
 | 编号 | 缺陷 | 出处 |
 |---|---|---|
@@ -13,8 +13,10 @@
 | D2 | **位置与速度坐标系不一致**：位置路径经 `show_xy_to_north_east()` 交换东/北，速度路径（`mode_show.cpp:388`）没有 → ori=0 即东/北互换 | `AC_ShowManager.cpp:548-556` vs `mode_show.cpp:388` |
 | D3 | **GCS 自产 `.show` 的 CRC 恒为 0**（`make_showset.js:28-37,59` 零填充，全 `Tools/show_gcs/` 无 CRC 计算）→ 固件 `BAD_CRC` 必拒 | 调研稿 §4 |
 | D4 | **GCS 假 v1 兼容**：`showlib.js:18-24` 接受 1/2 并声称共享 28B 头（错），其"v1 仍可解析"测试只是把 v2 缓冲的版本号改成 1 | 调研稿 §4 |
+| D5 | **`link/ftp.js` 的 FTP opcode 表与固件不符**：`TERMINATE:2`≠1、`OPEN_FILE_WO:115`≠11、`WRITE:117`≠7、`RENAME:5`≠13（115/117 在枚举里**不存在**）→ 每个请求都落进 `GCS_FTP.cpp:679-687` 的 `default:` 分支，被 NAK `UnknownCommand`。**GCS 的上传路径从未传过一个字节** | 按生成的枚举 `build/sitl/.../common/common.h:2234,2240,2244,2246` 核对；`Tools/show_gcs/link/ftp.js:6-7` |
 
 **根因（一句话）**：文档原本规定"工具端做样条＋离线微分生成 vel/acc，播放器只查表插值"（`drone_show_feasibility_report.md:224`），实现却成了"固件飞折线、作者填的 vel 当速度前馈"——**职责边界没划清，两侧都不自洽**。本 spec 要把它划清：**工具端保证"文件就是设计路径"（可证），固件只做查表插值与派生前馈。**
+**同一病根的第二例**：D3/D4/D5 都是"同一份协议/格式在两侧各写一遍"——CRC 算法在 JS 侧漏实现（D3）、版本策略两侧不一致（D4）、**MAVLink opcode 数值在 JS 侧手抄了一遍且抄错**（D5）。所以本 spec 的跨端防线不是"再仔细一点"，而是 §8.5 的黄金文件与**在测试里钉死数值**。
 
 ## 2. 目标与非目标
 
@@ -225,9 +227,12 @@ FF    = v_seg × SHOW_VEL_FF_GAIN                 // 参数沿用
 
 **SD 卡只作兜底**：故障机恢复、首次 provisioning。若要使用，必须按机映射并留痕。
 
-### 7.2 先修上传路径的正确性缺陷
+### 7.2 先修上传路径的两个正确性缺陷（否则本地采到的全是假数据）
 
-`uploader.js:56-58` 的最后一个 FTP 操作是 `RENAME`，带 `size=0`、无路径参数，而 `GCS_FTP.cpp:657-676` 对 `request.size == 0` 直接回 `InvalidDataSize` → **字节其实已落到目标路径，上传器却报失败**。实施时必须按固件期望的字段发（先读 `GCS_FTP.cpp` 各分支），**并且在没有修好之前不要采集任何吞吐数据**——那会是假数据。
+1. **opcode 表错（D5）**：`link/ftp.js:6-7` 的 `TERMINATE(2)/OPEN_FILE_WO(115)/WRITE(117)/RENAME(5)` 与 MAVLink 枚举不符（应为 **1/11/7/13**；`ACK=128`、`NAK=129` 本来就对），固件一律回 `UnknownCommand` → **上传从未成功过一字节**。除改表之外，必须**在测试里钉死这四个数值**：现有 235 条测试只钉了符号一致性（把 `FTP_OP.WRITE` 传进去再读回来），所以数值抄错也能一路绿灯。
+2. **多余的非法 RENAME**：`uploader.js:56-58` 在写完最后一个分片后发 `RENAME(size=0)`，而 `GCS_FTP.cpp:657-677` 要求 `data = "old\0new\0"`、`size = 两名长度含 NUL`，`size == 0` 直接 `InvalidDataSize`。因为 `OPEN_FILE_WO` 打开的**就是最终路径** `/show/show.bin`，这一步本身多余——**删掉**即可（不必去构造一个合法的 rename）。
+
+**两者都修好之前不要采集任何吞吐数据**（否则是 `nak:7` 的假基线，见 §8.1）。实测顺序因此固定为：**修 opcode 表 + 删 RENAME → 确认字节真的落盘 → 再测基线**。
 
 ### 7.3 传输工程（今天完全没有）
 
