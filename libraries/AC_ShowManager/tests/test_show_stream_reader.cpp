@@ -10,7 +10,7 @@
 const AP_HAL::HAL& hal = AP_HAL::get_HAL();
 
 // ------------------------------------------------------------------ //
-// byte writers (v2 file construction helpers, mirrored from the parser
+// byte writers (v3 file construction helpers, mirrored from the parser
 // test so this file stays self-contained)
 static void put_u8(std::vector<uint8_t> &b, uint8_t v) { b.push_back(v); }
 static void put_u16(std::vector<uint8_t> &b, uint16_t v)
@@ -27,7 +27,11 @@ static void put_u32(std::vector<uint8_t> &b, uint32_t v)
 static void put_i16(std::vector<uint8_t> &b, int16_t v) { put_u16(b, (uint16_t)v); }
 static void put_i32(std::vector<uint8_t> &b, int32_t v) { put_u32(b, (uint32_t)v); }
 
-static std::vector<uint8_t> build_v2(uint32_t duration_ms)
+// v3 36-byte header (no segments).  The counts and the CRC are patched by
+// finalise(); the stored crc32 is the last 4 bytes, at absolute 36..39.
+// absolute offsets of the patched fields:
+//   12 frame_count, 16 position_count, 20 light_count, 36 crc32
+static std::vector<uint8_t> build_v3(uint32_t duration_ms)
 {
     std::vector<uint8_t> b;
     b.insert(b.end(), {'S', 'H', 'O', 'W'});
@@ -35,15 +39,18 @@ static std::vector<uint8_t> build_v2(uint32_t duration_ms)
     put_u8(b, 0);
     put_u16(b, 7);
     put_u32(b, duration_ms);
-    put_u32(b, 0);
-    put_u32(b, 0);
-    put_u32(b, 0);
-    put_u8(b, 0);
-    b.insert(b.end(), 3, 0);
-    b.insert(b.end(), 4, 0);
+    put_u32(b, 0);              // frame_count    (patched by finalise)
+    put_u32(b, 0);              // position_count (patched by finalise)
+    put_u32(b, 0);              // light_count    (patched by finalise)
+    put_u32(b, 0);              // event_count
+    put_u32(b, 0);              // max_dev_um
+    put_u8(b, 0);               // segment_count
+    b.insert(b.end(), 3, 0);    // reserved
+    b.insert(b.end(), 4, 0);    // crc32 (patched by finalise)
     return b;
 }
 
+// 17-byte position frame
 static void put_position(std::vector<uint8_t> &b, uint32_t t_ms, int32_t x)
 {
     put_u8(b, ShowFile::EVENT_POSITION);
@@ -51,17 +58,13 @@ static void put_position(std::vector<uint8_t> &b, uint32_t t_ms, int32_t x)
     put_i32(b, x);
     put_i32(b, 0);
     put_i32(b, -5000);
-    put_i16(b, 0);
-    put_i16(b, 0);
-    put_i16(b, 0);
-    put_i16(b, 0);
 }
 
+// 8-byte light frame (overall colour; v3 has no per-pixel index)
 static void put_light(std::vector<uint8_t> &b, uint32_t t_ms, uint8_t r)
 {
     put_u8(b, ShowFile::EVENT_LIGHT);
     put_u32(b, t_ms);
-    put_u8(b, 0);
     put_u8(b, r);
     put_u8(b, 0);
     put_u8(b, 0);
@@ -69,13 +72,13 @@ static void put_light(std::vector<uint8_t> &b, uint32_t t_ms, uint8_t r)
 
 static void finalise(std::vector<uint8_t> &b, uint32_t n_pos, uint32_t n_light)
 {
-    const uint32_t n_events = n_pos + n_light;
+    const uint32_t n_frames = n_pos + n_light;
     for (int i = 0; i < 4; i++) {
-        b[4 + 8 + i] = (n_events >> (8 * i)) & 0xff;
-        b[4 + 12 + i] = (n_pos >> (8 * i)) & 0xff;
-        b[4 + 16 + i] = (n_light >> (8 * i)) & 0xff;
+        b[12 + i] = (n_frames >> (8 * i)) & 0xff;   // frame_count
+        b[16 + i] = (n_pos >> (8 * i)) & 0xff;      // position_count
+        b[20 + i] = (n_light >> (8 * i)) & 0xff;    // light_count
     }
-    uint32_t crc = ShowFileParser::crc_accumulate(b.data(), b.size(), 0, 0);
+    const uint32_t crc = ShowFileParser::crc_accumulate(b.data(), b.size(), 0, 0);
     for (int i = 0; i < 4; i++) {
         b[4 + ShowFile::CRC_OFFSET + i] = (crc >> (8 * i)) & 0xff;
     }
@@ -84,7 +87,7 @@ static void finalise(std::vector<uint8_t> &b, uint32_t n_pos, uint32_t n_light)
 // n position frames at 10ms spacing plus one light frame near the end
 static std::vector<uint8_t> make_file(uint32_t n_pos, uint32_t duration_ms)
 {
-    std::vector<uint8_t> b = build_v2(duration_ms);
+    std::vector<uint8_t> b = build_v3(duration_ms);
     for (uint32_t i = 0; i < n_pos; i++) {
         put_position(b, i * 10, (int32_t)(i * 100));
     }
@@ -149,7 +152,7 @@ TEST(ShowStreamReader, VerifyGoodFile)
     MemSource src(f);
     ShowStreamReader r;
     EXPECT_TRUE(r.load_and_verify(src));
-    EXPECT_EQ(r.keyframe_count(), 10U);
+    EXPECT_EQ(r.position_count(), 10U);
     EXPECT_EQ(r.light_count(), 1U);
     EXPECT_TRUE(r.loaded());
     r.close();
@@ -177,7 +180,7 @@ TEST(ShowStreamReader, PlaysAcrossBlocks)
     ShowStreamReader r;
     ASSERT_TRUE(r.load_and_verify(src));
     ASSERT_TRUE(r.start());
-    const ShowFile::Keyframe *frames = nullptr;
+    const ShowFile::PositionFrame *frames = nullptr;
     uint16_t count = 0;
     uint8_t last_playing = r.test_playing();
     bool saw_anchor = false;
@@ -243,7 +246,7 @@ TEST(ShowStreamReader, RecoversFromTransientReadFailure)
     // after start, fail the refill reads a few times
     const uint32_t calls_before = src.read_calls();
     src.fail_next_reads(3);
-    const ShowFile::Keyframe *frames = nullptr;
+    const ShowFile::PositionFrame *frames = nullptr;
     uint16_t count = 0;
     uint32_t t = 0;
     bool ever_exhausted = false;
@@ -274,7 +277,7 @@ TEST(ShowStreamReader, ExhaustsOnPersistentFailure)
     ASSERT_TRUE(r.start());
     src.fail_forever();
 
-    const ShowFile::Keyframe *frames = nullptr;
+    const ShowFile::PositionFrame *frames = nullptr;
     uint16_t count = 0;
     bool exhausted = false;
     // walk past the first window; the refill never succeeds
@@ -303,13 +306,13 @@ TEST(ShowStreamReader, ExhaustsOnPrematureEof)
     ShowStreamReader r;
     ASSERT_TRUE(r.load_and_verify(src));
     ASSERT_TRUE(r.start());
-    // cut the file cleanly after 250 position frames (each 25 bytes, after
-    // the 32-byte magic+header+crc prefix): reads past that return EOF on
+    // cut the file cleanly after 250 position frames (each 17 bytes, after
+    // the 40-byte magic+header prefix): reads past that return EOF on
     // a frame boundary, so the reader sees a clean early EOF
     const uint32_t kept = 250;
-    src.truncate(32U + kept * 25U);
+    src.truncate(ShowFile::SEGMENT_TABLE_OFFSET + kept * ShowFile::POSITION_FRAME_SIZE);
 
-    const ShowFile::Keyframe *frames = nullptr;
+    const ShowFile::PositionFrame *frames = nullptr;
     uint16_t count = 0;
     bool exhausted = false;
     // walk well past the truncated data + the 2s grace period
@@ -340,7 +343,7 @@ TEST(ShowStreamReader, ThreadedPlaysToEof)
     ASSERT_TRUE(r.start());
 
     // wait for the first block (IO thread) then play through
-    const ShowFile::Keyframe *frames = nullptr;
+    const ShowFile::PositionFrame *frames = nullptr;
     uint16_t count = 0;
     uint32_t t = 0;
     bool saw_data = false;

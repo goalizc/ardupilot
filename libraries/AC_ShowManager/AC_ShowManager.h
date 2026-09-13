@@ -45,7 +45,7 @@ public:
     ShowFileParser::Failure failure() const { return _reader.failure(); }
     uint16_t drone_id() const { return _reader.drone_id(); }
     uint32_t duration_ms() const { return _reader.duration_ms(); }
-    uint32_t keyframe_count() const { return _reader.keyframe_count(); }
+    uint32_t position_count() const { return _reader.position_count(); }
     uint32_t light_count() const { return _reader.light_count(); }
     uint8_t segment_count() const { return _reader.segment_count(); }
 
@@ -57,7 +57,7 @@ public:
     // true while a position frame at t_ms is available
     bool stream_can_evaluate(uint32_t t_ms) const { return _reader.can_evaluate(t_ms); }
     // playing position window (anchor + frames); false when none
-    bool stream_position_view(const ShowFile::Keyframe *&frames, uint16_t &count) const {
+    bool stream_position_view(const ShowFile::PositionFrame *&frames, uint16_t &count) const {
         return _reader.position_view(frames, count);
     }
     // playing light window; false when none
@@ -109,9 +109,9 @@ public:
     static void show_xy_to_north_east(float orientation_deg, int32_t x_east_mm,
                                       int32_t y_north_mm, float &north_m, float &east_m);
 
-    // convert a show keyframe to a global Location (WGS84) using the
+    // convert a show position sample to a global Location (WGS84) using the
     // configured show origin and orientation
-    bool show_to_global_location(const ShowFile::Keyframe &kf, Location &loc) const;
+    bool show_to_global_location(const ShowFile::PositionFrame &kf, Location &loc) const;
 
     // effective show orientation in degrees (unset -1 becomes 0)
     float orientation_deg_effective() const { return MAX((float)_orientation_deg, 0.0f); }

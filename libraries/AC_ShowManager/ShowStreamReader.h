@@ -8,7 +8,7 @@
 #include "ShowFileParser.h"
 
 /*
-  ShowStreamReader - windowed, dual-buffered reader for the v2
+  ShowStreamReader - windowed, dual-buffered reader for the v3
   event-stream show file.
 
   The whole file is verified (CRC) before flight, then played by
@@ -80,7 +80,7 @@ public:
 
     // assemble the playing window (previous block's last position frame
     // as anchor, then this block's frames) into a contiguous view.
-    bool position_view(const ShowFile::Keyframe *&frames, uint16_t &count) const;
+    bool position_view(const ShowFile::PositionFrame *&frames, uint16_t &count) const;
     // light frames of the playing block (best effort, no anchor)
     bool light_view(const ShowFile::LightEvent *&frames, uint16_t &count) const;
 
@@ -102,7 +102,7 @@ public:
     ShowFileParser::Failure failure() const { return _failure; }
     uint16_t drone_id() const { return _parser.drone_id(); }
     uint32_t duration_ms() const { return _parser.duration_ms(); }
-    uint32_t keyframe_count() const { return _parser.keyframe_count(); }
+    uint32_t position_count() const { return _parser.position_count(); }
     uint32_t light_count() const { return _parser.light_count(); }
     uint8_t segment_count() const { return _parser.segment_count(); }
     uint32_t event_count() const { return _parser.event_count(); }
@@ -144,18 +144,18 @@ private:
     bool _io_thread_alive;   // IO thread has not exited yet
 
     // per-buffer block data
-    ShowFile::Keyframe _block[2][SHOW_STREAM_WINDOW_FRAMES];
+    ShowFile::PositionFrame _block[2][SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _block_count[2];
     ShowFile::LightEvent _light[2][SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _light_count[2];
 
     // interpolation anchor: last position frame of the previous block
     // (kept across a window switch so cross-block interpolation works)
-    ShowFile::Keyframe _anchor;
+    ShowFile::PositionFrame _anchor;
     bool _have_anchor;
 
     // assembled contiguous views for position_view()/light_view()
-    mutable ShowFile::Keyframe _view[SHOW_STREAM_WINDOW_FRAMES + 1];
+    mutable ShowFile::PositionFrame _view[SHOW_STREAM_WINDOW_FRAMES + 1];
     mutable ShowFile::LightEvent _light_view[2 * SHOW_STREAM_WINDOW_FRAMES];
     // light frames from the previous window that had not fired yet when
     // the window switched (t > current show time); carried over

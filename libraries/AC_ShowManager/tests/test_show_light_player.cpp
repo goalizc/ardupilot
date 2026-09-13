@@ -17,7 +17,7 @@ TEST(ShowLightPlayer, NoTrackReturnsOff)
 TEST(ShowLightPlayer, BeforeFirstEventIsOff)
 {
     ShowLightPlayer p;
-    ShowFile::LightEvent ev{1000, 0, 255, 0, 0};
+    ShowFile::LightEvent ev{1000, 0, 255, 0, false};
     p.set_track(&ev, 1);
     uint8_t r = 0, g = 0, b = 0;
     EXPECT_FALSE(p.evaluate(0, r, g, b));
@@ -28,8 +28,8 @@ TEST(ShowLightPlayer, HoldsColorBetweenEvents)
 {
     ShowLightPlayer p;
     ShowFile::LightEvent ev[] = {
-        {1000, 0, 255, 0, 0},
-        {5000, 0, 0, 255, 0},
+        {1000, 255, 0, 0, false},
+        {5000, 0, 255, 0, false},
     };
     p.set_track(ev, 2);
     uint8_t r = 0, g = 0, b = 0;
@@ -47,33 +47,14 @@ TEST(ShowLightPlayer, HoldsColorBetweenEvents)
     EXPECT_EQ(r, 0); EXPECT_EQ(g, 255); EXPECT_EQ(b, 0);
 }
 
-TEST(ShowLightPlayer, IgnoresPerPixelEvents)
+TEST(ShowLightPlayer, MultipleEvents)
 {
     ShowLightPlayer p;
     ShowFile::LightEvent ev[] = {
-        {1000, 0, 255, 0, 0},
-        {2000, 1, 0, 0, 255},   // per-pixel: ignored by the overall-colour player
-        {3000, 0, 0, 255, 0},
-    };
-    p.set_track(ev, 3);
-    uint8_t r = 0, g = 0, b = 0;
-    EXPECT_TRUE(p.evaluate(1000, r, g, b));
-    EXPECT_EQ(r, 255);
-    // 2000..2999: the per-pixel event must not change the overall colour
-    EXPECT_TRUE(p.evaluate(2500, r, g, b));
-    EXPECT_EQ(r, 255); EXPECT_EQ(g, 0); EXPECT_EQ(b, 0);
-    EXPECT_TRUE(p.evaluate(3000, r, g, b));
-    EXPECT_EQ(g, 255);
-}
-
-TEST(ShowLightPlayer, MultipleOverallEvents)
-{
-    ShowLightPlayer p;
-    ShowFile::LightEvent ev[] = {
-        {0, 0, 255, 0, 0},
-        {100, 0, 0, 255, 0},
-        {200, 0, 0, 0, 255},
-        {300, 0, 255, 255, 255},
+        {0, 255, 0, 0, false},
+        {100, 0, 255, 0, false},
+        {200, 0, 0, 255, false},
+        {300, 255, 255, 255, false},
     };
     p.set_track(ev, 4);
     uint8_t r = 0, g = 0, b = 0;

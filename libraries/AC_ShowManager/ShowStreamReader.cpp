@@ -66,9 +66,11 @@ bool ShowStreamReader::load_and_verify(BlockSource &src)
         return false;
     }
 
-    uint8_t hdr[32];
+    // v3: the header (36 bytes) plus the magic is 40 bytes, so the first
+    // read must cover 4 + HEADER_SIZE to parse the header in one go
+    uint8_t hdr[4 + ShowFile::HEADER_SIZE];
     int32_t got = src.read(hdr, sizeof(hdr));
-    if (got < 32) {
+    if (got < (int32_t)sizeof(hdr)) {
         _failure = ShowFileParser::Failure::TRUNCATED;
         src.close();
         return false;
@@ -111,7 +113,7 @@ bool ShowStreamReader::load_and_verify(BlockSource &src)
     }
 
     // ---- pass 2: rewind to the head and fill block 0 ----
-    _expected_kf = _parser.keyframe_count();
+    _expected_kf = _parser.position_count();
     if (!src.rewind()) {
         _failure = ShowFileParser::Failure::TRUNCATED;
         src.close();
@@ -261,13 +263,14 @@ int8_t ShowStreamReader::refill_block(uint8_t buf)
             const uint8_t *end = _io + _io_len;
             uint8_t type;
             uint32_t t_ms;
-            ShowFile::Keyframe kf;
+            ShowFile::PositionFrame pf;
             ShowFile::LightEvent le;
-            if (_parser.parse_event(p, end, type, t_ms, kf, le)) {
+            ShowFile::Event ev;
+            if (_parser.parse_event(p, end, type, t_ms, pf, le, ev)) {
                 _io_pos = p - _io;
                 any = true;
                 if (type == ShowFile::EVENT_POSITION) {
-                    _block[buf][_block_count[buf]] = kf;
+                    _block[buf][_block_count[buf]] = pf;
                     _block_count[buf]++;
                     _kf_filled++;
                 } else if (type == ShowFile::EVENT_LIGHT) {
@@ -276,7 +279,7 @@ int8_t ShowStreamReader::refill_block(uint8_t buf)
                         _light_count[buf]++;
                     }
                 }
-            } else if (_io_len - _io_pos >= 25) {
+            } else if (_io_len - _io_pos >= ShowFile::SHOW_MAX_FRAME_SIZE) {
                 // more than a full (largest) frame is buffered but the
                 // frame could not be parsed: unknown event type or
                 // corrupt frame (a shorter tail is a partial frame that
@@ -373,7 +376,7 @@ void ShowStreamReader::switch_buffers_locked(uint32_t t_ms)
 
 // position_view - playing window as a contiguous array; when an anchor
 // from the previous block is present it is prepended.
-bool ShowStreamReader::position_view(const ShowFile::Keyframe *&frames,
+bool ShowStreamReader::position_view(const ShowFile::PositionFrame *&frames,
                                      uint16_t &count) const
 {
     if (!_started || _block_count[_playing] == 0) {

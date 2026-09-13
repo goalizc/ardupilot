@@ -58,13 +58,17 @@ void ShowFileParser::reset()
     _failure = Failure::NONE;
     _drone_id = 0;
     _duration_ms = 0;
-    _event_count = 0;
-    _keyframe_count = 0;
+    _frame_count = 0;
+    _position_count = 0;
     _light_count = 0;
+    _event_count = 0;
     _segment_count = 0;
+    _max_dev_um = 0;
+    _flags = 0;
 }
 
-// parse_header - magic, 28-byte header and segments; metadata only
+// parse_header - magic, the 36-byte v3 header and the segment table count;
+// metadata only (the segment bytes themselves are skipped by the caller)
 bool ShowFileParser::parse_header(const uint8_t *data, uint32_t len)
 {
     reset();
@@ -72,7 +76,7 @@ bool ShowFileParser::parse_header(const uint8_t *data, uint32_t len)
     const uint8_t *p = data;
     const uint8_t *end = data + len;
 
-    // magic
+    // magic (not covered by the CRC)
     if (len < 4 || p[0] != ShowFile::MAGIC[0] || p[1] != ShowFile::MAGIC[1] ||
         p[2] != ShowFile::MAGIC[2] || p[3] != ShowFile::MAGIC[3]) {
         _failure = Failure::INVALID_MAGIC;
@@ -85,16 +89,34 @@ bool ShowFileParser::parse_header(const uint8_t *data, uint32_t len)
     }
 
     uint8_t version;
-    uint8_t flags;
-    if (!read_u8(p, end, version) || !read_u8(p, end, flags) ||
+    // absolute 4..28 (header 0..23): version, flags, drone_id, duration_ms,
+    // frame_count, position_count, light_count, event_count
+    if (!read_u8(p, end, version) || !read_u8(p, end, _flags) ||
         !read_u16(p, end, _drone_id) || !read_u32(p, end, _duration_ms) ||
-        !read_u32(p, end, _event_count) || !read_u32(p, end, _keyframe_count) ||
-        !read_u32(p, end, _light_count) || !read_u8(p, end, _segment_count)) {
+        !read_u32(p, end, _frame_count) || !read_u32(p, end, _position_count) ||
+        !read_u32(p, end, _light_count) || !read_u32(p, end, _event_count)) {
         _failure = Failure::TRUNCATED;
         return false;
     }
-    // skip 3 reserved bytes and the stored crc32 (bytes 21..28)
+    // absolute 28..31 (header 24..27): max_dev_um, a full u32
+    if (!read_u32(p, end, _max_dev_um)) {
+        _failure = Failure::TRUNCATED;
+        return false;
+    }
+    // absolute 32 (header 28): segment_count
+    if (!read_u8(p, end, _segment_count)) {
+        _failure = Failure::TRUNCATED;
+        return false;
+    }
+    // absolute 33..35 (header 29..31): three reserved bytes, written as 0 and
+    // not interpreted.  They are also outside the CRC span [4,36).
+    if (end - p < 3) {
+        _failure = Failure::TRUNCATED;
+        return false;
+    }
     p += 3;
+    // absolute 36..39 (header 32..35): the stored crc32.  It is verified by
+    // ShowStreamReader against the whole-file CRC pass; not interpreted here.
     if (end - p < 4) {
         _failure = Failure::TRUNCATED;
         return false;
@@ -105,20 +127,26 @@ bool ShowFileParser::parse_header(const uint8_t *data, uint32_t len)
         _failure = Failure::UNSUPPORTED_VERSION;
         return false;
     }
-    if (_event_count != (uint64_t)_keyframe_count + _light_count) {
-        _failure = Failure::BAD_EVENT_COUNT;
+    if (_frame_count != (uint64_t)_position_count + _light_count + _event_count) {
+        _failure = Failure::BAD_FRAME_COUNT;
+        return false;
+    }
+    // the segment table is display metadata inside the CRC-covered span; the
+    // firmware does not interpret it, but the count must still fit in the
+    // buffer handed to us so a truncated file is reported as TRUNCATED.
+    if ((uint64_t)len < (uint64_t)ShowFile::SEGMENT_TABLE_OFFSET +
+                        (uint64_t)_segment_count * ShowFile::SEGMENT_SIZE) {
+        _failure = Failure::TRUNCATED;
         return false;
     }
 
-    // segments themselves are display metadata inside the CRC-covered
-    // span; they are not interpreted here (only their count is kept).
     _loaded = true;
     return true;
 }
 
-// crc_accumulate - crc32 over one block at a known file offset,
-// skipping the magic bytes [0,4) and the stored-crc field
-// [4+CRC_OFFSET, 4+CRC_OFFSET+4) (absolute file offsets)
+// crc_accumulate - crc32 over one block at a known file offset, skipping
+// the magic bytes [0,4) and the stored-crc field [36,40) (absolute file
+// offsets).  This is the CRC span of spec 3: [4,36) union [40,EOF).
 uint32_t ShowFileParser::crc_accumulate(const uint8_t *data, uint32_t len,
                                         uint32_t file_offset, uint32_t crc)
 {
@@ -136,41 +164,55 @@ uint32_t ShowFileParser::crc_accumulate(const uint8_t *data, uint32_t len,
     return crc;
 }
 
-// parse_event - parse one v2 event frame and advance p past it
+// parse_event - parse one frame and advance p past it.  See the header
+// comment for the "no partial consumption" contract.
 bool ShowFileParser::parse_event(const uint8_t *&p, const uint8_t *end,
                                  uint8_t &type, uint32_t &t_ms,
-                                 ShowFile::Keyframe &kf, ShowFile::LightEvent &le) const
+                                 ShowFile::PositionFrame &pf,
+                                 ShowFile::LightEvent &le,
+                                 ShowFile::Event &ev) const
 {
-    if (!read_u8(p, end, type)) {
-        return false;
-    }
-    if (!read_u32(p, end, t_ms)) {
+    // parse into q and only commit p once the whole frame is known to be
+    // there, so a frame that spans the read boundary consumes nothing
+    const uint8_t *q = p;
+    if (!read_u8(q, end, type) || !read_u32(q, end, t_ms)) {
         return false;
     }
     switch (type) {
     case ShowFile::EVENT_POSITION: {
-        // payload: pos x/y/z (12) + vel x/y/z (6) + yaw (2) = 20 bytes
-        if (end - p < 20) {
+        // payload: x/y/z int32 = 12 bytes (frame total 17)
+        pf.t_ms = t_ms;
+        if (!read_i32(q, end, pf.x_mm) || !read_i32(q, end, pf.y_mm) ||
+            !read_i32(q, end, pf.z_mm)) {
             return false;
         }
-        kf.t_ms = t_ms;
-        if (!read_i32(p, end, kf.pos_x_mm) || !read_i32(p, end, kf.pos_y_mm) ||
-            !read_i32(p, end, kf.pos_z_mm) ||
-            !read_i16(p, end, kf.vel_x_mms) || !read_i16(p, end, kf.vel_y_mms) ||
-            !read_i16(p, end, kf.vel_z_mms) || !read_i16(p, end, kf.yaw_cd)) {
-            return false;
-        }
+        p = q;
         return true;
     }
     case ShowFile::EVENT_LIGHT: {
-        if (end - p < 4) {
-            return false;
-        }
+        // payload: r/g/b uint8 = 3 bytes (frame total 8)
         le.t_ms = t_ms;
-        if (!read_u8(p, end, le.index) || !read_u8(p, end, le.r) ||
-            !read_u8(p, end, le.g) || !read_u8(p, end, le.b)) {
+        if (!read_u8(q, end, le.r) || !read_u8(q, end, le.g) ||
+            !read_u8(q, end, le.b)) {
             return false;
         }
+        le.fired = false;
+        p = q;
+        return true;
+    }
+    case ShowFile::EVENT_ACTION: {
+        // payload: code u16, p1/p2/p3 i16 = 10 bytes (frame total 13)
+        ev.t_ms = t_ms;
+        if (!read_u16(q, end, ev.code) || ev.code == 0x0000) {
+            // 0x0000 is not a legal event code (spec 6.5)
+            return false;
+        }
+        if (!read_i16(q, end, ev.p1) || !read_i16(q, end, ev.p2) ||
+            !read_i16(q, end, ev.p3)) {
+            return false;
+        }
+        ev.fired = false;
+        p = q;
         return true;
     }
     default:
