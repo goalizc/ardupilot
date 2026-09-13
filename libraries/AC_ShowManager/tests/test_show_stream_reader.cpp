@@ -86,13 +86,31 @@ static void put_light(std::vector<uint8_t> &b, uint32_t t_ms, uint8_t r)
     put_u8(b, 0);
 }
 
-static void finalise(std::vector<uint8_t> &b, uint32_t n_pos, uint32_t n_light)
+// 13-byte EVENT_ACTION frame (type 3: code u16, p1/p2/p3 i16)
+static void put_event(std::vector<uint8_t> &b, uint32_t t_ms, uint16_t code,
+                      int16_t p1, int16_t p2, int16_t p3)
 {
-    const uint32_t n_frames = n_pos + n_light;
+    put_u8(b, ShowFile::EVENT_ACTION);
+    put_u32(b, t_ms);
+    put_u16(b, code);
+    put_i16(b, p1);
+    put_i16(b, p2);
+    put_i16(b, p3);
+}
+
+// n_event is the third count in the header's frame_count invariant
+// (frame_count == position_count + light_count + event_count); the previous
+// two-argument form left event_count at 0, which the parser rejects as soon
+// as a file carries an EVENT_ACTION frame
+static void finalise(std::vector<uint8_t> &b, uint32_t n_pos, uint32_t n_light,
+                     uint32_t n_event = 0)
+{
+    const uint32_t n_frames = n_pos + n_light + n_event;
     for (int i = 0; i < 4; i++) {
         b[12 + i] = (n_frames >> (8 * i)) & 0xff;   // frame_count
         b[16 + i] = (n_pos >> (8 * i)) & 0xff;      // position_count
         b[20 + i] = (n_light >> (8 * i)) & 0xff;    // light_count
+        b[24 + i] = (n_event >> (8 * i)) & 0xff;    // event_count
     }
     const uint32_t crc = ShowFileParser::crc_accumulate(b.data(), b.size(), 0, 0);
     for (int i = 0; i < 4; i++) {
@@ -686,6 +704,219 @@ TEST(ShowStreamReader, RejectsCorruptFrame)
     ShowStreamReader r;
     EXPECT_FALSE(r.load_and_verify(src));
     EXPECT_EQ(r.failure(), ShowFileParser::Failure::UNKNOWN_EVENT);
+    r.close();
+}
+
+// ------------------------------------------------------------------ //
+// v3 EVENT_ACTION delivery (spec 6.5): each typed action must reach the
+// caller exactly once, including when its frame sits in a window that is
+// switched away from before the event comes due.
+
+// collector for the event callback; records the payload as well as the
+// identity so the frame contents can be pinned, not just the count
+struct EventSink {
+    uint32_t t_ms[32];
+    uint32_t codes[32];
+    int16_t p1[32];
+    int16_t p2[32];
+    int16_t p3[32];
+    uint16_t n;
+};
+
+static bool collect_event(const ShowFile::Event &ev, void *arg)
+{
+    EventSink *s = (EventSink *)arg;
+    if (s->n < 32) {
+        s->t_ms[s->n] = ev.t_ms;
+        s->codes[s->n] = ev.code;
+        s->p1[s->n] = ev.p1;
+        s->p2[s->n] = ev.p2;
+        s->p3[s->n] = ev.p3;
+        s->n++;
+    }
+    return true;
+}
+
+// v3 file with n_pos position frames at 10 ms spacing plus a PAIR of
+// EVENT_ACTION frames at every event time (offset + k * period) that falls
+// inside the position span.  The pair shares one t_ms and two consecutive
+// codes, which is what pins "a same-t_ms event is delivered in frame
+// order".  The vectors describe the exact stream order the reader must
+// reproduce; the position frames are interleaved in the same t_ms order so
+// the file stays a well-formed time-ordered stream.
+static std::vector<uint8_t> make_file_with_events(uint32_t n_pos, uint32_t duration_ms,
+                                                  uint32_t event_period_ms, uint32_t event_offset_ms,
+                                                  std::vector<uint32_t> &ev_times,
+                                                  std::vector<uint16_t> &ev_codes)
+{
+    std::vector<uint8_t> b = build_v3(duration_ms);
+    uint32_t next_event = event_offset_ms;
+    uint32_t k = 0;
+    for (uint32_t i = 0; i < n_pos; i++) {
+        const uint32_t t = i * 10;
+        while (next_event <= t && next_event < duration_ms) {
+            for (uint16_t j = 0; j < 2; j++) {
+                const uint16_t code = (uint16_t)(0x0100 + 2 * k + j);
+                put_event(b, next_event, code, (int16_t)k, (int16_t)j, 0);
+                ev_times.push_back(next_event);
+                ev_codes.push_back(code);
+            }
+            k++;
+            next_event += event_period_ms;
+        }
+        put_position(b, t, (int32_t)(i * 100));
+    }
+    finalise(b, n_pos, 0, (uint32_t)ev_times.size());
+    return b;
+}
+
+TEST(ShowStreamReader, DeliversEachEventExactlyOnce)
+{
+    const uint32_t n = 2 * SHOW_STREAM_WINDOW_FRAMES;
+    const uint32_t dur = n * 10;
+    std::vector<uint32_t> times;
+    std::vector<uint16_t> codes;
+    std::vector<uint8_t> f = make_file_with_events(n, dur, 500, 0, times, codes);
+    ASSERT_EQ(times.size(), 12U);       // 6 event times over 2.56 s, in pairs
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+
+    EventSink sink {};
+    uint32_t t = 0;
+    while (t <= dur) {
+        r.update(t);
+        r.event_view(t, collect_event, &sink);
+        t += 10;
+    }
+    ASSERT_EQ(sink.n, times.size());
+    // every code appears exactly once
+    for (uint16_t i = 0; i < sink.n; i++) {
+        uint16_t repeats = 0;
+        for (uint16_t j = 0; j < sink.n; j++) {
+            if (sink.codes[j] == sink.codes[i]) {
+                repeats++;
+            }
+        }
+        EXPECT_EQ(repeats, 1) << "code " << sink.codes[i] << " fired " << repeats << " times";
+    }
+    // ... and all of them fired in frame order (non-decreasing t_ms, and a
+    // same-t_ms pair in the order it appears in the file)
+    for (uint16_t i = 1; i < sink.n; i++) {
+        EXPECT_LE(sink.t_ms[i - 1], sink.t_ms[i]);
+    }
+    for (uint16_t i = 0; i < sink.n; i++) {
+        EXPECT_EQ(sink.t_ms[i], times[i]) << "event " << i << " out of frame order";
+        EXPECT_EQ(sink.codes[i], codes[i]) << "event " << i << " out of frame order";
+    }
+    r.close();
+}
+
+TEST(ShowStreamReader, FiredStateSurvivesWindowSwitch)
+{
+    // 3 windows of position frames (1280 ms each) and an event pair at
+    // 1250/2450/3650 ms: inside its window, but after the last 100 ms
+    // evaluation tick, so the switch to the next window happens before the
+    // pair is due and the frames must be carried over rather than dropped.
+    const uint32_t n = 3 * SHOW_STREAM_WINDOW_FRAMES;
+    const uint32_t dur = n * 10;
+    std::vector<uint32_t> times;
+    std::vector<uint16_t> codes;
+    std::vector<uint8_t> f = make_file_with_events(n, dur, 1200, 1250, times, codes);
+    ASSERT_EQ(times.size(), 6U);        // 3 pairs
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+
+    EventSink first {};
+    uint32_t t = 0;
+    bool saw_carry = false;
+    while (t <= dur) {
+        r.update(t);
+        r.event_view(t, collect_event, &first);
+        if (r.test_pending_event_count() > 0) {
+            saw_carry = true;   // a not-yet-due pair migrated with the window
+        }
+        t += 100;
+    }
+    EXPECT_TRUE(saw_carry);
+    ASSERT_EQ(first.n, times.size());
+    for (uint16_t i = 0; i < first.n; i++) {
+        EXPECT_EQ(first.t_ms[i], times[i]);
+        EXPECT_EQ(first.codes[i], codes[i]);
+    }
+
+    // a second full pass over the same times must deliver nothing
+    EventSink second {};
+    t = 0;
+    while (t <= dur) {
+        r.update(t);
+        r.event_view(t, collect_event, &second);
+        t += 100;
+    }
+    EXPECT_EQ(second.n, 0U) << "events were re-delivered after a window switch";
+    r.close();
+}
+
+TEST(ShowStreamReader, EventViewDeliversNothingBeforeItsTime)
+{
+    const uint32_t n = SHOW_STREAM_WINDOW_FRAMES;
+    const uint32_t dur = n * 10;
+    std::vector<uint32_t> times;
+    std::vector<uint16_t> codes;
+    // pairs at 0 ms and 1000 ms, both inside the single window
+    std::vector<uint8_t> f = make_file_with_events(n, dur, 1000, 0, times, codes);
+    ASSERT_EQ(times.size(), 4U);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+
+    EventSink sink {};
+    // the audit finding: event_view() must not read reader state before
+    // start().  load_and_verify() has already buffered block 0, so without
+    // the guard the 0 ms pair would be consumed and marked fired here.
+    r.event_view(0, collect_event, &sink);
+    EXPECT_EQ(sink.n, 0U) << "event_view delivered before start()";
+
+    ASSERT_TRUE(r.start());
+    // the first pair is due at t = 0, so it fires on the first tick ...
+    r.event_view(0, collect_event, &sink);
+    EXPECT_EQ(sink.n, 2U);
+    // ... asking for the same time again must not re-deliver it ...
+    r.event_view(0, collect_event, &sink);
+    EXPECT_EQ(sink.n, 2U);
+    // ... and no later pair may fire before its own time
+    r.event_view(999, collect_event, &sink);
+    EXPECT_EQ(sink.n, 2U);
+    r.event_view(1000, collect_event, &sink);
+    EXPECT_EQ(sink.n, 4U);
+    r.close();
+}
+
+TEST(ShowStreamReader, UnknownEventCodeIsDeliveredForTheCallerToIgnore)
+{
+    // The reader does not know the tool's code space: it delivers every
+    // well-formed event and leaves the "unknown code, warn once" policy to
+    // AC_ShowManager.  This pins that contract.  0x4242 is outside every
+    // range ShowFile.h defines.
+    std::vector<uint8_t> f = build_v3(1000);
+    put_position(f, 0, 0);
+    put_event(f, 0, 0x4242, 1, 2, 3);
+    finalise(f, 1, 0, 1);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_EQ(r.event_count(), 1U);
+    ASSERT_TRUE(r.start());
+    EventSink sink {};
+    r.event_view(0, collect_event, &sink);
+    ASSERT_EQ(sink.n, 1U);
+    EXPECT_EQ(sink.codes[0], 0x4242U);
+    EXPECT_EQ(sink.p1[0], 1);
+    EXPECT_EQ(sink.p2[0], 2);
+    EXPECT_EQ(sink.p3[0], 3);
     r.close();
 }
 

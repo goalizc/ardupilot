@@ -88,6 +88,15 @@ public:
     // light frames of the playing block (best effort, no anchor)
     bool light_view(const ShowFile::LightEvent *&frames, uint16_t &count) const;
 
+    // deliver every event whose time has been reached and that has not been
+    // delivered yet (t_ms >= event time, spec 6.5), in frame order, calling
+    // cb once per event.  A delivered event is marked and can never be
+    // delivered again, including across a window switch: the "already fired"
+    // flag travels with the frame when it is carried over as a pending event.
+    // cb == nullptr is allowed (the event is still consumed, so the caller
+    // cannot use this to peek).  Does nothing before start().
+    void event_view(uint32_t t_ms, bool (*cb)(const ShowFile::Event &ev, void *arg), void *arg);
+
     // true once the first block is playable (started and at least one
     // position frame is buffered, or EOF).  ModeShow requires this before
     // beginning the performance.
@@ -119,6 +128,8 @@ public:
     uint8_t test_playing() const { return _playing; }
     uint16_t test_block_count(uint8_t buf) const { return _block_count[buf]; }
     uint16_t test_light_count(uint8_t buf) const { return _light_count[buf]; }
+    uint16_t test_event_count(uint8_t buf) const { return _event_count[buf]; }
+    uint16_t test_pending_event_count() const { return _pending_event_count; }
     bool test_anchor() const { return _have_anchor; }
     bool test_busy() const
     {
@@ -191,6 +202,13 @@ private:
     uint16_t _block_count[2];
     ShowFile::LightEvent _light[2][SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _light_count[2];
+    // events of the current block.  Same capacity rule as the light array:
+    // a block covers SHOW_STREAM_WINDOW_FRAMES position frames, so a show
+    // with more events than position frames in one window loses the excess -
+    // the accepted trade-off recorded in the design (the constant is not
+    // changed here).
+    ShowFile::Event _event[2][SHOW_STREAM_WINDOW_FRAMES];
+    uint16_t _event_count[2];
 
     // interpolation anchor: last position frame of the previous block
     // (kept across a window switch so cross-block interpolation works)
@@ -204,6 +222,11 @@ private:
     // the window switched (t > current show time); carried over
     ShowFile::LightEvent _pending_light[SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _pending_light_count;
+    // events from the previous window that had not fired when the window
+    // switched; the 'fired' flag travels with the frame, which is what makes
+    // "fire once" survive the switch
+    ShowFile::Event _pending_event[SHOW_STREAM_WINDOW_FRAMES];
+    uint16_t _pending_event_count;
 
     uint8_t _playing;
     uint8_t _refilling;

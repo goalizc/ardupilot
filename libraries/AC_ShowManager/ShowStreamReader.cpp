@@ -23,6 +23,8 @@ ShowStreamReader::ShowStreamReader()
     _pending_light_count = 0;
     _block_count[0] = _block_count[1] = 0;
     _light_count[0] = _light_count[1] = 0;
+    _event_count[0] = _event_count[1] = 0;
+    _pending_event_count = 0;
     _last_refill_ms = 0;
     _io_len = 0;
     _io_pos = 0;
@@ -190,6 +192,8 @@ bool ShowStreamReader::start()
     _pending_light_count = 0;
     _block_count[0] = _block_count[1] = 0;
     _light_count[0] = _light_count[1] = 0;
+    _event_count[0] = _event_count[1] = 0;
+    _pending_event_count = 0;
     _eof = false;
     _eof_premature = false;
     _kf_filled = 0;
@@ -336,6 +340,7 @@ int8_t ShowStreamReader::refill_block(uint8_t buf, bool stop_aware)
 {
     _block_count[buf] = 0;
     _light_count[buf] = 0;
+    _event_count[buf] = 0;
 
     for (;;) {
         if (stop_aware) {
@@ -370,6 +375,11 @@ int8_t ShowStreamReader::refill_block(uint8_t buf, bool stop_aware)
                     if (_light_count[buf] < SHOW_STREAM_WINDOW_FRAMES) {
                         _light[buf][_light_count[buf]] = le;
                         _light_count[buf]++;
+                    }
+                } else if (type == ShowFile::EVENT_ACTION) {
+                    if (_event_count[buf] < SHOW_STREAM_WINDOW_FRAMES) {
+                        _event[buf][_event_count[buf]] = ev;
+                        _event_count[buf]++;
                     }
                 }
             } else if (_io_len - _io_pos >= ShowFile::SHOW_MAX_FRAME_SIZE) {
@@ -459,10 +469,21 @@ void ShowStreamReader::switch_buffers_locked(uint32_t t_ms)
                 }
             }
         }
+        // carry events that have not fired yet across the switch; the
+        // 'fired' flag is part of the copied frame
+        _pending_event_count = 0;
+        for (uint16_t i = 0; i < _event_count[_playing]; i++) {
+            if (!_event[_playing][i].fired) {
+                if (_pending_event_count < SHOW_STREAM_WINDOW_FRAMES) {
+                    _pending_event[_pending_event_count++] = _event[_playing][i];
+                }
+            }
+        }
         _playing = _refilling;
         _refilling = 1 - _playing;
         _block_count[_refilling] = 0;
         _light_count[_refilling] = 0;
+        _event_count[_refilling] = 0;
         _refill_pending = true;
     }
 }
@@ -503,6 +524,38 @@ bool ShowStreamReader::light_view(const ShowFile::LightEvent *&frames,
     frames = _light_view;
     count = n;
     return count > 0;
+}
+
+// event_view - deliver every event that has come due and has not been
+// delivered yet.  In frame order: the events carried over from the previous
+// window first (they appear earlier in the stream), then the playing block's
+// own events.  A delivered event is marked so it can never fire again, even
+// after the window that held it has been switched away from.
+void ShowStreamReader::event_view(uint32_t t_ms,
+                                  bool (*cb)(const ShowFile::Event &ev, void *arg),
+                                  void *arg)
+{
+    if (!_started) {
+        return;
+    }
+    for (uint16_t i = 0; i < _pending_event_count; i++) {
+        ShowFile::Event &ev = _pending_event[i];
+        if (!ev.fired && ev.t_ms <= t_ms) {
+            ev.fired = true;
+            if (cb != nullptr) {
+                cb(ev, arg);
+            }
+        }
+    }
+    for (uint16_t i = 0; i < _event_count[_playing]; i++) {
+        ShowFile::Event &ev = _event[_playing][i];
+        if (!ev.fired && ev.t_ms <= t_ms) {
+            ev.fired = true;
+            if (cb != nullptr) {
+                cb(ev, arg);
+            }
+        }
+    }
 }
 
 // ready_to_play - first block available?
