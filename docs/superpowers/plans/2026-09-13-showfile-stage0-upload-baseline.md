@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - 改动只在 `Tools/show_gcs/` 与 `docs/` 内；**不改固件**、不碰 `modules/`、不动任何参数索引。
-- 提交前缀：`Tools/show_gcs`（`Tools/show_gcs/**`）或 `docs:`（`docs/**`）；**一次提交只碰一个子系统**。
+- 提交前缀：CI 取**冒号前**那段作为子系统名，并要求该提交内**所有**文件都属于它。所以 `Tools/show_gcs/**` 的提交写作 **`Tools: show_gcs …`**（前缀是 `Tools`，冒号后是描述），`docs/**` 的提交写作 `docs:`。**不要**写成 `Tools/show_gcs: …`（`Tools/show_gcs` 不在允许列表里，CI 会拒）。
 - 零构建：不引打包器、不加依赖、不改 `renderer/index.html` 的 CSP。
 - **不修好 Rename 缺陷之前，不得采集任何吞吐数据**（spec §7.2：那是假数据）。
 - 上传窗口是**配置项**，本期不拍数字（spec §7.5）；本计划只产出测量结果与建议。
@@ -526,24 +526,26 @@ cd /home/goalizc/ardupilot/Tools/show_gcs && node tools/fleet_probe.js 3 14650 6
 ```
 Expected: 终端 B 打印 3 架 `hb=yes`。
 
-- [ ] **Step 2: 单机两种大小各测一次**
+- [ ] **Step 2: 单机两种大小各测一次（必须从小到大）**
+
+> **为什么要按这个顺序**：固件 `OpenFileWO` 用 `O_WRONLY|O_CREAT` 打开（`GCS_FTP.cpp:447-470`），**没有 `O_TRUNC`** —— 用一个更小的文件覆盖更大的文件会**留下陈旧尾巴**（旧文件的后半段仍在），大小校验必然不符、CRC 也会错。所以先从 29 KB 开始（此时机上没有文件，是干净的），再跑 439 KB（变大，整文件都被覆盖）。这也正是阶段 3 T5「陈旧尾巴修复」为何必要。
 
 Run:
 ```bash
 cd /home/goalizc/ardupilot/Tools/show_gcs
-node tools/upload_bench.js --drones 1 --kb 439 --concurrency 1 --wait 30
 node tools/upload_bench.js --drones 1 --kb 29  --concurrency 1 --wait 30
+node tools/upload_bench.js --drones 1 --kb 439 --concurrency 1 --wait 30
 ```
-Expected: 两次都 `ok`，`chunks` 分别为 **1881** 与 **125**，并各自打印单机耗时。**把两次的完整 JSON 原样抄进证据文档**。
+Expected: 两次都 `ok`，`chunks` 分别为 **125** 与 **1881**，并各自打印单机耗时。**把两次的完整 JSON 原样抄进证据文档**。
 
 - [ ] **Step 3: 确认字节真的落到机上（不能只看 ACK）**
 
-`OPEN_FILE_WO` 打在 `/show/show.bin`，SITL 的文件系统根就是 SITL 进程的工作目录。Run:
+`OPEN_FILE_WO` 打在 `/show/show.bin`，SITL 的文件系统根就是 SITL 进程的工作目录。Run（在**每次**上传后各跑一次，顺序与 Step 2 相同）:
 ```bash
 ls -l /home/goalizc/ardupilot/show/show.bin 2>/dev/null \
   || find /home/goalizc/ardupilot -name 'show.bin' -newermt '-10 minutes' 2>/dev/null
 ```
-Expected: 找到刚写入的文件，大小与 `--kb` 一致（439 KB → 449536 字节；29 KB → 29696 字节）。**把实际路径与 `ls -l` 输出抄进证据文档**；若路径与上面不同，记录实测路径（这正是要写下来的事实）。
+Expected: 29 KB 那次之后文件应为 **29696** 字节；439 KB 那次之后应为 **449536** 字节。**把实际路径与两次 `ls -l` 输出抄进证据文档**；若路径与上面不同，记录实测路径（这正是要写下来的事实）。若第一次之后就发现大小不对，**先停下来查 stale tail，不要带着它继续跑**。
 
 - [ ] **Step 4: 10 机并发两种大小各测一次**
 
