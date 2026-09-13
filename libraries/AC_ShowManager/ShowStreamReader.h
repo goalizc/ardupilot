@@ -30,6 +30,11 @@
       it has been consumed, so the stream cannot be resumed.  It sets _failure,
       and can_evaluate()/ready_to_play() then report false immediately so the
       caller aborts on the next tick instead of waiting out the grace period.
+    - a corrupt or unparsable frame is the third case: refill_block() returns -2
+      without setting _failure, and the attempt is not compacted, so the position
+      frames that attempt had already parsed are dropped.  The caller sees only
+      the delay (the retry is rate limited) and no failure, so this case rides the
+      grace period in can_evaluate() rather than stopping the show at once.
     - before the first block is in place there is no playing window to cover
       the show time, so nothing can be promoted and playing cannot begin.  The
       first fill therefore keeps targeting the playing slot until it yields a
@@ -96,13 +101,15 @@ public:
 
     // verify the whole file (header + CRC) and then run the incremental
     // structural checks of spec 6.6 over the WHOLE event stream before
-    // playback. Leaves the source open and rewound to byte 0 on success;
-    // closes it on failure.  The stream is ordered by t_ms (ShowFile.h), so a
-    // frame of any type may not carry an earlier time than a frame already
-    // parsed; the first position frame must sit at t == 0; the position track
-    // must increase strictly; and no two adjacent position samples may imply a
-    // speed above the limit set by set_max_speed_mms().  A rejected file leaves
-    // _failure set and loaded() false.
+    // playback.  On success the source is left OPEN at the position pass 3 read
+    // to (pass 3 reads ahead of block 0), not rewound: every start() rewinds it
+    // itself, synchronously or on the IO thread.  Closes it on failure.  The
+    // stream is ordered by t_ms (ShowFile.h), so a frame of any type may not
+    // carry an earlier time than a frame already parsed; the first position
+    // frame must sit at t == 0; the position track must increase strictly; and
+    // no two adjacent position samples may imply a speed above the limit set by
+    // set_max_speed_mms().  A rejected file leaves _failure set and loaded()
+    // false.
     bool load_and_verify(BlockSource &src);
 
     // Implied-speed gate (spec 6.6.3): reject a file whose consecutive

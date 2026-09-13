@@ -893,9 +893,9 @@ bool ShowStreamReader::can_evaluate(uint32_t t_ms) const
         return false;
     }
     if (_failure != ShowFileParser::Failure::NONE) {
-        // the stream was rejected (a structural check, or a frame that cannot
-        // be parsed): stop at once instead of riding out the grace period
-        // below, so the caller aborts on the next tick and lands the vehicle
+        // the stream was rejected by a structural check: stop at once instead
+        // of riding out the grace period below, so the caller aborts on the
+        // next tick and lands the vehicle
         return false;
     }
     if (_eof) {
