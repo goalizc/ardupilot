@@ -977,14 +977,13 @@ bool ShowFileParser::parse_header(const uint8_t *data, uint32_t len)
         _failure = Failure::BAD_FRAME_COUNT;
         return false;
     }
-    // the segment table is display metadata inside the CRC-covered span; the
-    // firmware does not interpret it, but the count must still fit in the
-    // buffer handed to us so a truncated file is reported as TRUNCATED.
-    if ((uint64_t)len < (uint64_t)ShowFile::SEGMENT_TABLE_OFFSET +
-                        (uint64_t)_segment_count * ShowFile::SEGMENT_SIZE) {
-        _failure = Failure::TRUNCATED;
-        return false;
-    }
+    // ⚠️ 执行期修订（**D8**）：这里原有的一段"段表必须落在缓冲内"的边界检查
+    //     if (len < SEGMENT_TABLE_OFFSET + segment_count * SEGMENT_SIZE) -> TRUNCATED
+    // 是**错的**，已删除：parse_header 的唯一生产调用者只递进 40 字节（4+HEADER_SIZE，
+    // 见 ShowStreamReader::load_and_verify），所以任何 segment_count >= 1 的文件都会被
+    // 误判为 TRUNCATED（v2 没有这个检查，属回归）。本函数拿不到文件长度，无权做这个判断；
+    // 段表截断由读取端的 skip_header() 跳过段表时读到 EOF 检出（TRUNCATED）。
+    // 已在 tests/test_show_stream_reader.cpp 补 segment_count==1 的读取层用例钉住两侧。
 
     _loaded = true;
     return true;
@@ -1699,6 +1698,8 @@ Expected: **编译失败**——`error: 'position_count' is not a member of 'Sho
 > 判为损坏（`Failure::TRUNCATED` 语义），**不能**当成"帧跨块、等下一块"。判据只能用
 > `ShowFile::SHOW_MAX_FRAME_SIZE`，不得出现写死数字。理由与 Task 1 的修订说明见本任务 Interfaces
 > 的 D5 条与 Task 1 Step 5 的代码注释。
+>
+> ⚠️ **D9 条目**：`skip_header()` 里的段表尺寸写死 `* 12`，换成 `ShowFile::SEGMENT_SIZE`。
 
 逐处替换（其余代码**保持不变**）：
 
@@ -3915,6 +3916,11 @@ T1 (格式+解析器 + 库内机械迁移，一次原子 AC_ShowManager 提交)
   仍可能有**语义**失败用例，T1 Step 7 要求逐条列出并归到后续任务；② `./waf copter` 在 T1 与 T1b 之间
   **一个提交宽**编不过（`ShowFile::Keyframe` 被删而 `mode_show.cpp` 属另一子系统），这是仓库
   "一次提交只碰一个子系统"强制的。
+- **`ModeShow` 在阶段 1 完全没有运行级验证**（T1b 评审指出）：`ArduCopter/**` 不参与 `./waf tests`，
+  而 SITL 的 SHOW 用例要到阶段 2 生成 v3 文件后才可能跑（阶段 1 它们仍红且原因是 `UNSUPPORTED_VERSION`）。
+  所以 T1b/T3b/T8 对 `mode_show.cpp` 的改动只有**编译级 + 评审级**验证，v3 固件路径的**首次运行级验证
+  发生在阶段 2**。这不是可以在这里补上的缺口（没有可用的夹具），但必须写进阶段 1 的验收语与给用户的
+  交付说明：**阶段 1 结束时"固件能飞 v3 舞步"这件事尚未被任何运行时测试证明**。
 - SITL SHOW 用例仍红：T9 Step 3 要求把真实输出抄进报告，并明确"不许为了让它们绿而改 `Tools/autotest/**`"。
 - `log_Show` 加列只做到"编译 + 结构串自检"级验证（没有 C++ 单测覆盖 AP_Logger 的 FMT 自检）：T7 Step 3 明写验证边界与阶段 2 的补测。
 - 事件/灯光的窗口容量沿用 `SHOW_STREAM_WINDOW_FRAMES`：若某个 v3 文件在 128 个位置帧的跨度内塞进多于 128 个灯光或事件帧，超出部分被静默丢弃（与 v2 的灯光行为一致，spec §6.0 要求读取路径不变）。**未加新常量**是刻意的决定（避免第二个可调参数），已写在 T5 的 Interfaces 里；若将来实测撞到，再引入一个独立的 `SHOW_MAX_EVENTS` 具名常量处理（不要在 T5 里预先加一个未被任何测试或文件驱动的常量）。
@@ -3930,5 +3936,7 @@ T1 (格式+解析器 + 库内机械迁移，一次原子 AC_ShowManager 提交)
 | **D5** | `parse_event` 里 `end - p < SHOW_MAX_FRAME_SIZE` 的前置闸门会**误拒**缓冲末尾的合法 13 字节 EVENT | 计划设计错误（判据放错了层） | 从 `parse_event` 删除；**该判据归读取端**，作为 Task 2 Step 4 的必做项（已写入 Task 2 的 Interfaces 与 Step 4） |
 | **D6** | CRC 算法钉死用例把 `"ABCD"` 喂在文件偏移 0，而 `crc_accumulate` 跳过 `[0,4)` → 期望值退化为 0 | 计划文字错误（测试自欺） | 改到偏移 ≥ 4，期望 `0xfa53ffb9`（控制器独立复核过该值） |
 | **D7** | 任务描述要求 `static_assert(sizeof(PositionFrame)==17/LightEvent==8/Event==13)` | 计划文字错误（内存尺寸是 16/8/16，断言不可能成立） | 删除；只保留 `static_assert(sizeof(Segment)==12)` |
+| **D8** | Task 1 Step 5 的 `parse_header` 代码里有"段表必须落在缓冲内"的检查，而唯一生产调用者只递进 40 字节 → **任何 `segment_count >= 1` 的 v3 文件都被误判 `TRUNCATED`**（v2 无此检查，属回归） | **计划设计错误**（代码块自身与 `ShowFileParser.h` 注释声明的契约矛盾；评审给出 Critical） | 删除该检查；`ShowFileParser.h` 的契约（"data must hold at least the header; 段表由读取端跳过"）是正确的一方。新增 `segment_count==1` 的**读取层**用例（既有夹具全是 0，正是漏检原因）与"段表被截断仍须拒绝"用例；代码块处已加警示 |
+| **D9** | `ShowStreamReader::skip_header()` 里段表尺寸写死 `* 12` | 计划文字/实现遗漏（阶段 2 才清理具名常量） | 归 **Task 2** Step 4（与 D5 同批），本阶段内换成 `ShowFile::SEGMENT_SIZE` |
 
 **未决**：`./waf copter` 从 T1 到 T1b 之间编不过（一个提交宽），受"一次提交只碰一个子系统"限制，**不可消除**；T1b 已把窗口缩到最小。
