@@ -52,15 +52,26 @@ function fakeHandler() {
         sendFileTransfer: (sysid, fab) => {
             const f = decodeFab(fab);
             sent.push(f);
-            if (f.opcode === FTP_OP.RENAME && !firmwareRenameOk(f)) {
+            const malformedRename = f.opcode === FTP_OP.RENAME
+                && !firmwareRenameOk(f);
+            if (malformedRename) {
+                // The firmware answers a bad Rename with an InvalidDataSize
+                // NAK, so this fake must too.  It is queued like every other
+                // reply and therefore leaves through the flush below -- the
+                // negative control awaits that flush and counts the call, so
+                // this branch cannot silently stop being exercised.
                 queued.push(encodeFab((f.seq + 1) & 0xffff, 0, FTP_OP.NAK,
                     NAK_INVALID_DATA_SIZE, f.opcode, 0, 0,
                     Buffer.from([NAK_INVALID_DATA_SIZE])));
-                return;
-            }
-            // TERMINATE is not answered, same as the firmware; every other
-            // opcode is ACKed with the reply's OWN seq = request seq + 1.
-            if (f.opcode !== FTP_OP.TERMINATE) {
+            } else if (f.opcode !== FTP_OP.TERMINATE) {
+                // TERMINATE is the one reply this fake deliberately omits.  The
+                // firmware does ACK TerminateSession (GCS_FTP.cpp:342-349, push
+                // at :152), but runUpload resolves the moment it sends
+                // TERMINATE, so a faithful ACK would always land after the
+                // session settled -- on whichever callback onFtpAck() was
+                // handed next.  That adds timing coupling between sessions, not
+                // coverage, so every opcode except TERMINATE is ACKed here with
+                // the reply's OWN seq = request seq + 1.
                 queued.push(encodeFab((f.seq + 1) & 0xffff, 0, FTP_OP.ACK, 0,
                     f.opcode, 0, 0, Buffer.alloc(0)));
             }
@@ -87,17 +98,29 @@ test('runUpload drives open -> write(s) -> terminate', async () => {
 });
 
 // Negative control: proves the fake above really does reject a zero-size
-// rename, so the assertion in the first test cannot pass vacuously.
-test('the fake firmware rejects a zero-size rename (negative control)', () => {
-    const h = fakeHandler();
-    h.onFtpAck((_sysid, fab) => {
-        const f = decodeFab(fab);
-        assert.strictEqual(f.opcode, FTP_OP.NAK);
-        assert.strictEqual(f.data[0], NAK_INVALID_DATA_SIZE);
+// rename, so "the firmware would have refused that rename" is measured here
+// rather than assumed.  The counter is the point: the NAK arrives on the
+// scheduled flush, so the assertions below only run if the test waits for it.
+// Without the counter, asserting from inside the callback would pass by never
+// being called at all.
+test('the fake firmware rejects a zero-size rename (negative control)',
+    async () => {
+        const h = fakeHandler();
+        let calls = 0;
+        h.onFtpAck((_sysid, fab) => {
+            calls++;
+            const f = decodeFab(fab);
+            assert.strictEqual(f.opcode, FTP_OP.NAK);
+            assert.strictEqual(f.data[0], NAK_INVALID_DATA_SIZE);
+        });
+        h.sendFileTransfer(3, encodeFab(1, 0, FTP_OP.RENAME, 0, 0, 0, 0,
+            Buffer.alloc(0)));
+        assert.strictEqual(calls, 0,
+            'a reply leaves on the scheduled flush, not inside send');
+        await new Promise((r) => setImmediate(r));
+        assert.strictEqual(calls, 1,
+            'the queued NAK must actually reach the callback');
     });
-    h.sendFileTransfer(3, encodeFab(1, 0, FTP_OP.RENAME, 0, 0, 0, 0,
-        Buffer.alloc(0)));
-});
 
 // The vehicle caches its previous reply and re-sends it when a request only
 // matches (sysid, compid, session, seq+1) — it does NOT compare opcode or
@@ -105,7 +128,7 @@ test('the fake firmware rejects a zero-size rename (negative control)', () => {
 // upload, so a second upload's first OPEN was answered out of that cache and
 // never executed on the vehicle.  These tests pin both halves of the fix:
 // a handler-wide monotonic seq, and a reply that must name the opcode we
-// actually sent.
+// actually sent AND carry the seq we are owed.
 test('two sequential uploads through one handler do not reuse seq values',
     async () => {
         const h = fakeHandler();
@@ -132,7 +155,6 @@ test('a reply for a request we did not send is ignored, NAK included',
         const h = fakeHandler();
         const p = runUpload(h, 3, '/show/show.bin', Buffer.alloc(240, 0x5a));
         assert.strictEqual(h.sent.length, 1, 'one OPEN goes out');
-        const openSeq = h.sent[0].seq;
         // Let the OPEN's own ACK (and the single WRITE it triggers) land; from
         // here on we watch only what happens AFTER that write.
         await new Promise((r) => setImmediate(r));
@@ -151,6 +173,42 @@ test('a reply for a request we did not send is ignored, NAK included',
             'stale NAK must neither abort the upload nor advance it');
         // The genuine reply for the outstanding WRITE (own seq = request + 1)
         // is the one that finishes the upload.
+        h.pump(3, encodeFab((write.seq + 1) & 0xffff, 0, FTP_OP.ACK, 0,
+            FTP_OP.WRITE, 0, 0, Buffer.alloc(0)));
+        const done = await p;
+        assert.ok(done.ok, JSON.stringify(done));
+        assert.ok(h.sent.some((f) => f.opcode === FTP_OP.TERMINATE),
+            'the upload finished with a TERMINATE');
+    });
+
+// The guard above has two clauses and each needs its own test: the stale-reply
+// test uses the wrong reqOpcode, so deleting the seq clause would leave it
+// green.  Here the reqOpcode is right and only the seq is wrong.
+test('a reply with our opcode but the wrong seq is ignored, NAK included',
+    async () => {
+        const h = fakeHandler();
+        const p = runUpload(h, 3, '/show/show.bin', Buffer.alloc(240, 0x5a));
+        assert.strictEqual(h.sent.length, 1, 'one OPEN goes out');
+        await new Promise((r) => setImmediate(r));
+        await new Promise((r) => setImmediate(r));
+        const write = h.sent.find((f) => f.opcode === FTP_OP.WRITE);
+        assert.ok(write, 'the write is in flight');
+        h.sent.length = 0;
+        // We are owed write.seq + 1.  Both replies below name the WRITE we are
+        // waiting on, so only the seq clause can reject them: a NAK that got
+        // through would abort a healthy upload, an ACK that got through would
+        // advance it.
+        const wrongSeq = (write.seq + 5) & 0xffff;
+        h.pump(3, encodeFab(wrongSeq, 0, FTP_OP.NAK, 1, FTP_OP.WRITE, 0, 0,
+            Buffer.from([10])));
+        assert.strictEqual(
+            h.sent.filter((f) => f.opcode === FTP_OP.WRITE).length, 0,
+            'a wrong-seq NAK must not abort the upload');
+        h.pump(3, encodeFab(wrongSeq, 0, FTP_OP.ACK, 0, FTP_OP.WRITE, 0, 0,
+            Buffer.alloc(0)));
+        assert.strictEqual(h.sent.length, 0,
+            'a wrong-seq ACK must not advance the upload');
+        // The genuine reply for the outstanding WRITE is the one that does.
         h.pump(3, encodeFab((write.seq + 1) & 0xffff, 0, FTP_OP.ACK, 0,
             FTP_OP.WRITE, 0, 0, Buffer.alloc(0)));
         const done = await p;

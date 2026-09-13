@@ -20,10 +20,12 @@ const { FTP_OP, FAB_LEN, FTP_PREFIX_LEN, decodeFab, encodeFab } =
 const PREFIX_LEN = 3;
 
 // feedReply - push one FTP reply through the link handler the way a vehicle
-// sends it, and return the (sysid, fab) pair onFtpAck was called with.
-// sendFileTransfer() is the product's own packer, so this reproduces the
-// library's 254-byte m.payload exactly: target_network(1) + target_system(1)
-// + target_component(1) + the 251-byte FAB.
+// sends it, and return the (sysid, fab) pair onFtpAck was called with plus the
+// raw frames the handler packed on its way out.  Two different packs are in
+// play and they must not be confused: the reply that gets ingested is packed
+// here by a separate VEHICLE-side processor, while the frames in `sent` come
+// from the product's own sendFileTransfer().  The prefix test below asserts on
+// those outbound frames, so this file no longer collects them unread.
 function feedReply(fab) {
     const { mavlink20, MAVLink20Processor } = require('../mavlink.js');
     const vehicle = new MAVLink20Processor(undefined, 3, 1);   // sysid 3
@@ -35,12 +37,23 @@ function feedReply(fab) {
     let got = null;
     handler.onFtpAck((sysid, payload) => { got = { sysid, payload }; });
     handler.ingest(Buffer.from(msg.pack(vehicle)), 3);
+    return { got, sent };
+}
+
+// decodeSent - parse a frame the handler packed (same helper shape as
+// test/fleet_link.test.js:74-82 and test/uploader.test.js).
+function decodeSent(buf) {
+    const { MAVLink20Processor } = require('../mavlink.js');
+    const dec = new MAVLink20Processor(undefined, 255, 0);
+    let got = null;
+    dec.on('message', (m) => { got = m; });
+    dec.parseBuffer(buf);
     return got;
 }
 
 test('onFtpAck strips the 3-byte MAVLink FTP prefix and passes a bare FAB',
     () => {
-        const got = feedReply(encodeFab(7, 0, FTP_OP.ACK, 0,
+        const { got } = feedReply(encodeFab(7, 0, FTP_OP.ACK, 0,
             FTP_OP.OPEN_FILE_WO, 0, 0, Buffer.alloc(0)));
         assert.ok(got, 'onFtpAck must be called for an FTP reply');
         assert.strictEqual(got.sysid, 3);
@@ -54,8 +67,8 @@ test('onFtpAck strips the 3-byte MAVLink FTP prefix and passes a bare FAB',
 test('onFtpAck keeps the NAK error code and its reqOpcode', () => {
     // NAK code 10 = MAV_FTP_ERR_FILENOTFOUND, the reply the vehicles gave in
     // the stage-0 evidence run (GCS_FTP.cpp:715-733, :840-845).
-    const got = feedReply(encodeFab(8, 0, FTP_OP.NAK, 1, FTP_OP.OPEN_FILE_WO,
-        0, 0, Buffer.from([10])));
+    const { got } = feedReply(encodeFab(8, 0, FTP_OP.NAK, 1,
+        FTP_OP.OPEN_FILE_WO, 0, 0, Buffer.from([10])));
     assert.ok(got);
     const f = decodeFab(got.payload);
     assert.strictEqual(f.opcode, FTP_OP.NAK);
@@ -77,6 +90,29 @@ test('the wire payload really does carry a 3-byte prefix (negative control)',
         assert.ok(wrong.opcode !== FTP_OP.ACK && wrong.opcode !== FTP_OP.NAK,
             'an offset-0 parse must not look like an ACK or a NAK');
     });
+
+// The 254-byte shape the F1 fix strips is produced by the product's own
+// packer, not only by the test's message constructor:
+// sendFileTransfer(targetSysid, fab) packs target_network(0),
+// target_system(targetSysid), target_component(1) and then the raw 251-byte
+// FAB.  Pinning it keeps the outbound frames this file collects from being
+// dead weight, and pins the prefix shape the strip has to remove.
+test('sendFileTransfer packs the FAB behind the same 3-byte prefix', () => {
+    const fab = encodeFab(9, 0, FTP_OP.ACK, 0, FTP_OP.WRITE, 0, 0,
+        Buffer.alloc(0));
+    const { sent } = feedReply(fab);
+    assert.strictEqual(sent.length, 1, 'one FTP frame goes out');
+    const frame = decodeSent(sent[0]);
+    assert.ok(frame, 'the packed frame decodes');
+    const payload = Buffer.from(frame.payload);
+    assert.strictEqual(payload.length, PREFIX_LEN + FAB_LEN,
+        'the packer must produce the 254-byte payload the strip expects');
+    assert.deepStrictEqual(Array.from(payload.subarray(0, PREFIX_LEN)),
+        [0, 255, 1],
+        'target_network, target_system and target_component come first');
+    assert.ok(payload.subarray(PREFIX_LEN).equals(fab),
+        'the FAB must follow the prefix byte for byte');
+});
 
 // The 3 must not be duplicated as two independent magic numbers: the codec
 // owns it and the message layer must agree with it.
