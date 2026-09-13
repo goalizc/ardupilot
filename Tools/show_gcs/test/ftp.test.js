@@ -71,3 +71,22 @@ test('FtpSession gives up after maxTries', () => {
     ses.tick(now + 300); ses.tick(now + 400);    // exceed timeout -> tries exhausted
     assert.strictEqual(ses._pending, null);   // gave up
 });
+
+// ftp.test.js 追加。
+// 注意：本文件顶部第 5 行**已经**导入了 FTP_OP，第 3 行导入了 assert ——
+// 这里绝不能再写 `const { FTP_OP } = require('../link/ftp.js')`：重复的 const
+// 声明会让整个测试文件 SyntaxError（本仓库已经因为同类问题炸过一次）。
+// The opcodes are MAVLink WIRE values, not an internal enum: a wrong number is
+// rejected by the firmware's default branch (GCS_FTP.cpp:679-687 -> NAK
+// UnknownCommand), which is exactly how this file shipped a table that had
+// never transferred a byte.  Pin the NUMBERS.  The pre-existing tests only
+// round-tripped FTP_OP.WRITE into a FAB and back, which is invariant under any
+// wrong value — that is why the wrong table stayed green.
+test('FTP opcodes match the generated MAVLink enum', () => {
+    assert.strictEqual(FTP_OP.TERMINATE, 1);
+    assert.strictEqual(FTP_OP.WRITE, 7);
+    assert.strictEqual(FTP_OP.OPEN_FILE_WO, 11);
+    assert.strictEqual(FTP_OP.RENAME, 13);
+    assert.strictEqual(FTP_OP.ACK, 128);
+    assert.strictEqual(FTP_OP.NAK, 129);
+});

@@ -2,9 +2,13 @@
 // Payload layout matches AC_ShowManager GCS_FTP::handle_file_transfer_protocol:
 //   byte 0-1 seq (LE u16), 2 session, 3 opcode, 4 size, 5 req_opcode,
 //   6 burst, 7 reserved, 8-11 offset (LE u32), 12+ data.
+// MAVLink FTP opcodes.  These are WIRE VALUES from the generated MAVLink
+// enum (MAV_FTP_OPCODE_* in common.h); the firmware switches on them and
+// answers UnknownCommand for anything it does not know, so they must match
+// byte for byte.  test/ftp.test.js pins each number.
 const FTP_OP = {
-    TERMINATE: 2, RENAME: 5,
-    OPEN_FILE_WO: 115, WRITE: 117, ACK: 128, NAK: 129,
+    TERMINATE: 1, RENAME: 13,
+    OPEN_FILE_WO: 11, WRITE: 7, ACK: 128, NAK: 129,
 };
 const FAB_LEN = 251;
 
