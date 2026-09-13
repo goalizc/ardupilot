@@ -663,7 +663,7 @@ const struct LogStructure Copter::log_structure[] = {
 // @Field: FileFlags: Show file header flags (bit0 = the tool verified the position path to the tolerance)
 
     { LOG_SHOW_MSG, sizeof(log_Show),
-      "SHOW", "QQBIffffffffIB", "TimeUS,GpsEpoch,Stage,ElapsedMs,TN,TE,TD,AN,AE,AD,ErrXY,ErrZ,MaxDevUm,FileFlags", "ss-smmmmmmmmm-", "F-------------" },
+      "SHOW", "QQBIffffffffIB", "TimeUS,GpsE,Stage,ElMs,TN,TE,TD,AN,AE,AD,ErrXY,ErrZ,Dev,Flags", "ss-smmmmmmmmm-", "F-------------" },
 
 // @LoggerMessage: SHEV
 // @Description: Drone show stage transition event
