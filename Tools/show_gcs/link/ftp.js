@@ -11,6 +11,16 @@ const FTP_OP = {
     OPEN_FILE_WO: 11, WRITE: 7, ACK: 128, NAK: 129,
 };
 const FAB_LEN = 251;
+// The MAVLink message layer wraps the bare 251-byte FAB in
+// FILE_TRANSFER_PROTOCOL's own payload: target_network(1) + target_system(1)
+// + target_component(1) + the FAB.  The codec below stays a BARE-FAB codec on
+// purpose — its round-trip tests and every caller of encodeFab/decodeFab work
+// on the 251-byte frame, and the offset belongs to the message layering, not
+// to the codec.  Strip this prefix once, at the wire boundary in
+// link/fleet_link.js.  Reading a received payload from offset 0 misreads the
+// opcode as buf[3] — the FAB's seq-low byte — so no ACK or NAK is ever
+// recognised.
+const FTP_PREFIX_LEN = 3;
 
 function encodeFab(seq, session, opcode, size, reqOpcode, burst, offset, data) {
     const b = Buffer.alloc(FAB_LEN);
@@ -108,4 +118,5 @@ class FtpSession {
     }
 }
 
-module.exports = { FTP_OP, FAB_LEN, encodeFab, decodeFab, FtpSession };
+module.exports = { FTP_OP, FAB_LEN, FTP_PREFIX_LEN, encodeFab, decodeFab,
+    FtpSession };

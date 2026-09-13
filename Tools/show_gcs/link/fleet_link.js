@@ -4,6 +4,7 @@
 const { mavlink20, MAVLink20Processor } = require('../mavlink.js');
 const P = require('../protocol.js');
 const telemetry = require('./telemetry.js');
+const { FTP_PREFIX_LEN, FAB_LEN } = require('./ftp.js');
 
 // makeHandler(manager, sendFn, opts) -> handler.
 // sendFn(buf) writes bytes to the vehicle.  ingest(bytes, sysidHint):
@@ -112,7 +113,18 @@ function makeHandler(manager, sendFn, opts) {
         } else if (m.name === 'COMMAND_ACK' && onAck) {
             onAck(srcSysid, m.result);
         } else if (m.name === 'FILE_TRANSFER_PROTOCOL') {
-            if (onFtpAck) onFtpAck(srcSysid, m.payload);
+            // The generated library overwrites the `payload` field with the
+            // WHOLE 254-byte message payload (mavlink.js:14886), i.e. the
+            // 3-byte target_network/target_system/target_component prefix is
+            // still in front of the FAB.  Hand the callback a bare 251-byte
+            // FAB so it matches what sendFileTransfer takes and what
+            // decodeFab reads; an offset-0 read would take the opcode from
+            // the FAB's seq-low byte and recognise neither ACK nor NAK.
+            // The length test keeps this safe for a short/cropped payload.
+            const fab = m.payload &&
+                m.payload.length >= FTP_PREFIX_LEN + FAB_LEN
+                ? m.payload.slice(FTP_PREFIX_LEN) : m.payload;
+            if (onFtpAck) onFtpAck(srcSysid, fab);
         } else if (m.name === 'PARAM_VALUE') {
             manager.onParamValue(srcSysid,
                 m.param_id.replace(/\0/g, '').trim(), m.param_value, now);
