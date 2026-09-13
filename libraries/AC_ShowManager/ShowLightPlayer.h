@@ -8,13 +8,12 @@
   ShowLightPlayer - evaluates the overall-colour light track of a
   choreography at a given show-clock position.
 
-  The light track is a list of discrete events (ShowFile::LightEvent).
-  v3 has no per-pixel index: every frame is an overall-colour sample.
-  This player delivers the colour of the latest sample at or before the
-  show clock and holds it (step hold): the colour changes only when the
-  show clock reaches the next sample.  The colour ramp defined between
-  samples in ShowFile.h is not implemented here.  Before the first event
-  the light is off (evaluate returns false).
+  The light track is a list of discrete samples (ShowFile::LightEvent).
+  v3 has no per-pixel index: every frame is an overall-colour sample,
+  and the colour is linearly interpolated between two adjacent samples,
+  channel by channel, on the sRGB byte values, so a gradient needs only
+  its two endpoints.  Before the first sample the light is off (evaluate
+  returns false); from the last sample on the colour is held.
 */
 class ShowLightPlayer {
 public:
