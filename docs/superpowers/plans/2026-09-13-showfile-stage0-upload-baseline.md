@@ -40,6 +40,10 @@
 `Tools/show_gcs/test/ftp.test.js` 追加：
 
 ```js
+// ftp.test.js 追加。
+// 注意：本文件顶部第 5 行**已经**导入了 FTP_OP，第 3 行导入了 assert ——
+// 这里绝不能再写 `const { FTP_OP } = require('../link/ftp.js')`：重复的 const
+// 声明会让整个测试文件 SyntaxError（本仓库已经因为同类问题炸过一次）。
 // The opcodes are MAVLink WIRE values, not an internal enum: a wrong number is
 // rejected by the firmware's default branch (GCS_FTP.cpp:679-687 -> NAK
 // UnknownCommand), which is exactly how this file shipped a table that had
