@@ -42,18 +42,16 @@ ShowStreamReader::ShowStreamReader()
 
 // reset_structural_checks - clear the incremental structural-check state
 // (spec 6.6).  Every place that starts a new parse from byte 0 calls this:
-// the constructor, load_and_verify() before its pass-2 walk and start().
+// the constructor, load_and_verify() before each of its walks and start().
 // refill_block() deliberately does NOT call it, because a retry continues the
 // block it was filling.  _max_speed_mms is NOT cleared: it is configuration
 // (set_max_speed_mms()) that outlives a single load, while everything reset
 // here is per-parse state.
 void ShowStreamReader::reset_structural_checks()
 {
+    _have_any_frame = false;
+    _last_any_t_ms = 0;
     _have_last_pos = false;
-    _last_light_buf = 2;
-    _last_event_buf = 2;
-    _last_light_t_ms = 0;
-    _last_event_t_ms = 0;
     _pos_segments = 0;
     _failure_segment = 0;
 }
@@ -85,13 +83,18 @@ bool ShowStreamReader::skip_header()
     return true;
 }
 
-// load_and_verify - verify the file in two passes, as one operation:
+// load_and_verify - verify the file in three passes, as one operation:
 //   pass 1: parse the header and CRC the whole file (sequential read);
-//   pass 2: rewind to the head, skip the header and fill block 0 by
-//           parsing real frames into the buffer.
-// A parse failure while filling fails the verification, so a successful
-// load means the file is valid AND the first playback block is ready.
-// Refused (false) while an IO thread from an earlier start() is still alive.
+//   pass 2: rewind to the head, skip the header and run the incremental
+//           structural checks (spec 6.6) over the WHOLE event stream,
+//           keeping no frames;
+//   pass 3: rewind again, skip the header and fill block 0 by parsing real
+//           frames into the buffer, ready for playback.
+// The walk in pass 2 is sequential and never seeks to the tail, so a file
+// whose violation sits in a later block is rejected here rather than during
+// the show.  A parse failure in pass 3 fails the verification too, so a
+// successful load means the file is valid AND the first playback block is
+// ready.  Refused (false) while an IO thread from an earlier start() is alive.
 bool ShowStreamReader::load_and_verify(BlockSource &src)
 {
     {
@@ -103,9 +106,11 @@ bool ShowStreamReader::load_and_verify(BlockSource &src)
             // Both then advance _io_len, which can be pushed past the _io
             // staging buffer and turn into an out-of-bounds read (end = _io +
             // _io_len) and write.  Refuse, and leave every field (including
-            // _src and the parse state) untouched.  _failure is deliberately
-            // not set, so the caller may report the previous load's result;
-            // the false return is the signal.
+            // _src and the parse state) untouched.  The previous run's reason
+            // is cleared so the caller cannot report a rejection that belongs
+            // to a file this call never read; the false return is the signal.
+            _failure = ShowFileParser::Failure::NONE;
+            _failure_segment = 0;
             return false;
         }
     }
@@ -162,7 +167,7 @@ bool ShowStreamReader::load_and_verify(BlockSource &src)
         return false;
     }
 
-    // ---- pass 2: rewind to the head and fill block 0 ----
+    // ---- pass 2: rewind to the head and check the whole event stream ----
     _expected_kf = _parser.position_count();
     if (!src.rewind()) {
         _failure = ShowFileParser::Failure::TRUNCATED;
@@ -176,17 +181,47 @@ bool ShowStreamReader::load_and_verify(BlockSource &src)
     }
     _io_len = 0;
     _io_pos = 0;
+    // the structural checks restart for the walk, and the failure is cleared
+    // with them: refill_block()'s corrupt-frame path returns -2 without setting
+    // a reason, and the rejection the *previous* load reported must not be read
+    // back as this one's
+    reset_structural_checks();
+    _failure = ShowFileParser::Failure::NONE;
+    if (!walk_structural_checks()) {
+        src.close();
+        return false;
+    }
+
+    // ---- pass 3: rewind again and fill block 0 for playback ----
+    // The walk consumed the source to EOF, so this is a second sequential read
+    // of the head; it does not seek to the tail, and the frames of block 0 are
+    // parsed exactly as they would have been without the walk.
+    if (!src.rewind()) {
+        _failure = ShowFileParser::Failure::TRUNCATED;
+        src.close();
+        return false;
+    }
+    if (!skip_header()) {
+        _failure = ShowFileParser::Failure::TRUNCATED;
+        src.close();
+        return false;
+    }
+    _io_len = 0;
+    _io_pos = 0;
     // a reload starts a fresh block 0: refill_block() appends, so the counts
-    // this slot may still hold from an earlier load must be cleared here
+    // this slot may still hold from an earlier load (or from the walk, which
+    // used both slots as scratch) must be cleared here
     _block_count[0] = 0;
     _light_count[0] = 0;
     _event_count[0] = 0;
-    // the structural checks (spec 6.6) also restart here, and the failure is
-    // cleared with them: refill_block()'s corrupt-frame path returns -2
-    // without setting a reason, and the rejection the *previous* load reported
-    // must not be read back as this one's
+    // the walk left the checks at the end of the stream; block 0 re-parses from
+    // the first frame, so they start over.  _kf_filled is reset with them
+    // because pass 3 only parses block 0: a file shorter than one window would
+    // otherwise look truncated to the first refill and set _eof_premature on a
+    // perfectly good stream (start() resets it for the same reason).
     reset_structural_checks();
     _failure = ShowFileParser::Failure::NONE;
+    _kf_filled = 0;
     const int8_t r = refill_block(0);
     if (r < 0) {
         // a structural check that rejected a frame has already left its
@@ -406,6 +441,68 @@ bool ShowStreamReader::implied_speed_ok(const ShowFile::PositionFrame &pf) const
     return speed_mms <= (float)_max_speed_mms;
 }
 
+// check_time_order - spec 6.6.1.  The file is ONE stream ordered by t_ms
+// (ShowFile.h), so every parsed frame is held against the last frame of ANY
+// type: a lower t_ms is a cross-track inversion.  Equality is not a violation
+// (a light and a position frame may share an instant; the authoring side puts
+// the position frame first on a tie, but both orders are accepted here).
+// Returns false with _failure set when the frame is out of order.
+bool ShowStreamReader::check_time_order(uint32_t t_ms)
+{
+    if (_have_any_frame && t_ms < _last_any_t_ms) {
+        _failure = ShowFileParser::Failure::BAD_TIME_ORDER;
+        return false;
+    }
+    return true;
+}
+
+// walk_structural_checks - run the structural checks over the whole event
+// stream without keeping any frames: the parse stacks are the two block slots
+// and are discarded.  The source must already be positioned at the first frame.
+// Returns false with _failure set when a check rejects, when the stream cannot
+// be parsed, or when it is truncated.  It never seeks to the tail: the walk is
+// the same sequential read the CRC pass already performs, so the only extra
+// cost is parsing.
+bool ShowStreamReader::walk_structural_checks()
+{
+    // block 0 is the first stop; buffer 1 is scratch.  Both counts are cleared
+    // by the caller before the walk, and pass 3 clears block 0 again.
+    uint8_t buf = 0;
+    for (;;) {
+        const int8_t r = refill_block(buf);
+        if (r < 0) {
+            if (_failure == ShowFileParser::Failure::NONE) {
+                _failure = ShowFileParser::Failure::UNKNOWN_EVENT;
+            }
+            return false;
+        }
+        if (r == 0) {
+            break;      // EOF with an empty block: the stream was walked
+        }
+        if (_eof) {
+            // the short block was the last one: the stream has been walked
+            break;
+        }
+        if (_block_count[buf] < SHOW_STREAM_WINDOW_FRAMES) {
+            // a short block with no EOF behind it: the producer gave up (a read
+            // error that still yielded frames, or a stop request), so the walk
+            // cannot certify the file
+            _failure = ShowFileParser::Failure::TRUNCATED;
+            return false;
+        }
+        // a full block: this was scratch, throw it away and continue
+        _block_count[buf] = 0;
+        _light_count[buf] = 0;
+        _event_count[buf] = 0;
+        buf = (uint8_t)(1 - buf);
+    }
+    // the walk consumed the stream to EOF; playback has not started, so the
+    // flag has to go back to false for the block-0 fill and the first refill
+    _eof = false;
+    _eof_premature = false;
+    return true;
+}
+
 // refill_block - parse events into 'buf' until it holds
 // SHOW_STREAM_WINDOW_FRAMES position frames, EOF or error.
 // Any unconsumed bytes already read from the source stay in the
@@ -415,7 +512,7 @@ bool ShowStreamReader::implied_speed_ok(const ShowFile::PositionFrame &pf) const
 // must continue that block, because the frames a failed attempt parsed have
 // already been consumed from _io and the source.  The owner of the slot resets
 // the counts when it starts a new block there (start(), load_and_verify(),
-// switch_buffers_locked()).
+// switch_buffers_locked(), walk_structural_checks()).
 //
 // With 'stop_aware' set (the IO thread), a stop request seen before a new
 // read is issued abandons the block and returns REFILL_STOPPED, so at most
@@ -453,9 +550,13 @@ int8_t ShowStreamReader::refill_block(uint8_t buf, bool stop_aware)
                         _failure = ShowFileParser::Failure::BAD_FIRST_FRAME;
                         return REFILL_BAD_FIRST_FRAME;
                     }
-                    // spec 6.6.1: strictly increasing t_ms.  The state is not
-                    // reset between blocks, so a repeat or a step back across
-                    // a block boundary is caught too
+                    // spec 6.6.1 against every frame parsed so far, of any type
+                    if (!check_time_order(pf.t_ms)) {
+                        return REFILL_BAD_TIME_ORDER;
+                    }
+                    // ... and strictly within the position track: two samples
+                    // at one instant would give the segment between them a
+                    // zero length
                     if (_have_last_pos && pf.t_ms <= _last_pos.t_ms) {
                         _failure = ShowFileParser::Failure::BAD_TIME_ORDER;
                         return REFILL_BAD_TIME_ORDER;
@@ -473,36 +574,33 @@ int8_t ShowStreamReader::refill_block(uint8_t buf, bool stop_aware)
                     }
                     _last_pos = pf;
                     _have_last_pos = true;
+                    _last_any_t_ms = pf.t_ms;
+                    _have_any_frame = true;
                     _block[buf][_block_count[buf]] = pf;
                     _block_count[buf]++;
                     _kf_filled++;
                 } else if (type == ShowFile::EVENT_LIGHT) {
-                    // spec 6.6.1 on the light track.  Its state is also kept
-                    // across refills.  Lights are ordered like events, not like
-                    // position samples: equal t_ms is allowed (a colour change
-                    // may share the instant of a position sample), a step back
-                    // is not.  A light's t_ms is independent of the position
-                    // track's, so the two are checked separately
-                    if (_last_light_buf != 2 && le.t_ms < _last_light_t_ms) {
-                        _failure = ShowFileParser::Failure::BAD_TIME_ORDER;
+                    // spec 6.6.1: a light is held against the whole stream
+                    // (its t_ms is not independent of the position track's),
+                    // and equality is legal - a colour change may share the
+                    // instant of a position sample
+                    if (!check_time_order(le.t_ms)) {
                         return REFILL_BAD_TIME_ORDER;
                     }
-                    _last_light_t_ms = le.t_ms;
-                    _last_light_buf = buf;
+                    _last_any_t_ms = le.t_ms;
+                    _have_any_frame = true;
                     if (_light_count[buf] < SHOW_STREAM_WINDOW_FRAMES) {
                         _light[buf][_light_count[buf]] = le;
                         _light_count[buf]++;
                     }
                 } else if (type == ShowFile::EVENT_ACTION) {
-                    // spec 6.6.1 on the event track.  Only a step back is a
-                    // violation: a same-t_ms pair is legitimate (see
-                    // event_view()) and is only ordered within its block
-                    if (_last_event_buf == buf && ev.t_ms < _last_event_t_ms) {
-                        _failure = ShowFileParser::Failure::BAD_TIME_ORDER;
+                    // spec 6.6.1: same rule as the light track.  A same-t_ms
+                    // pair is legitimate (see event_view()).
+                    if (!check_time_order(ev.t_ms)) {
                         return REFILL_BAD_TIME_ORDER;
                     }
-                    _last_event_t_ms = ev.t_ms;
-                    _last_event_buf = buf;
+                    _last_any_t_ms = ev.t_ms;
+                    _have_any_frame = true;
                     if (_event_count[buf] < SHOW_STREAM_WINDOW_FRAMES) {
                         _event[buf][_event_count[buf]] = ev;
                         _event_count[buf]++;
@@ -762,6 +860,13 @@ bool ShowStreamReader::ready_to_play() const
     if (!_started) {
         return false;
     }
+    if (_failure != ShowFileParser::Failure::NONE) {
+        // a refill has rejected the stream: there is nothing to take off for,
+        // and the _eof disjunct below must not vouch for a stream that was
+        // rejected (a tail that ends in lights only sets _eof with no position
+        // frame buffered)
+        return false;
+    }
     return _block_count[_playing] > 0 || _block_count[_refilling] > 0 || _eof;
 }
 
@@ -770,6 +875,12 @@ bool ShowStreamReader::can_evaluate(uint32_t t_ms) const
 {
     WITH_SEMAPHORE(_sem);
     if (!_started) {
+        return false;
+    }
+    if (_failure != ShowFileParser::Failure::NONE) {
+        // the stream was rejected (a structural check, or a frame that cannot
+        // be parsed): stop at once instead of riding out the grace period
+        // below, so the caller aborts on the next tick and lands the vehicle
         return false;
     }
     if (_eof) {

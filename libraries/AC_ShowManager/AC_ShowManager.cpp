@@ -163,7 +163,7 @@ const AP_Param::GroupInfo AC_ShowManager::var_info[] = {
 
     // @Param: MAX_SPEED
     // @DisplayName: Show maximum implied speed
-    // @Description: Maximum speed in metres per second implied by two adjacent position samples in the show file. A file whose samples imply a higher speed is rejected at load time, so a bad or stale choreography cannot be flown. 0 disables the check. Applies at load time only, not in flight.
+    // @Description: Maximum speed in metres per second implied by two adjacent position samples in the show file. A file whose samples imply a higher speed is rejected by the load-time verification pass, which walks the whole file before playback, so a bad or stale choreography cannot be flown. 0 disables the check. Applies at load time only, not in flight.
     // @Range: 0 40
     // @Increment: 0.5
     // @Units: m/s

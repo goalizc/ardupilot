@@ -11,12 +11,13 @@
   ShowStreamReader - windowed, dual-buffered reader for the v3
   event-stream show file.
 
-  The whole file is verified (CRC) before flight, then played by
-  reading one block at a time sequentially from storage.  A block is up
-  to SHOW_STREAM_WINDOW_FRAMES position frames plus the light frames
-  that fall inside that span.  Two buffers alternate in a pipeline:
-  while one buffer is being played the other is being refilled, so
-  playback never waits on IO unless both buffers are exhausted.
+  The whole file is verified (CRC) and its structural checks are run over the
+  whole stream before flight, then it is played by reading one block at a time
+  sequentially from storage.  A block is up to SHOW_STREAM_WINDOW_FRAMES
+  position frames plus the light frames that fall inside that span.  Two
+  buffers alternate in a pipeline: while one buffer is being played the other
+  is being refilled, so playback never waits on IO unless both buffers are
+  exhausted.
 
   Failure model:
     - a failed refill is retried (rate limited) while the playing
@@ -25,14 +26,22 @@
       as a short (still usable) block, so playback continues without skipping
       any frame.  Only an attempt that parsed nothing is reported as an IO
       error.
+    - a failed structural check is different from either: the frame that broke
+      it has been consumed, so the stream cannot be resumed.  It sets _failure,
+      and can_evaluate()/ready_to_play() then report false immediately so the
+      caller aborts on the next tick instead of waiting out the grace period.
     - before the first block is in place there is no playing window to cover
       the show time, so nothing can be promoted and playing cannot begin.  The
       first fill therefore keeps targeting the playing slot until it yields a
       position frame: an error on the very first read only delays readiness,
-      and the caller sees ready_to_play() false for that period (and
-      can_evaluate() false once the grace period below expires, which aborts
-      the show) rather than a reader that claims to be playable while
-      position_view() has nothing to show.
+      and the caller sees ready_to_play() false for that period rather than a
+      reader that claims to be playable while position_view() has nothing to
+      show.  One case escapes that: if the first fill ends at EOF without a
+      position frame (a file whose whole stream is lights/events, or one
+      truncated before its first position frame), _eof is set while the playing
+      slot stays empty, so ready_to_play()'s EOF disjunct alone would pass the
+      takeoff gate - the _failure gate is what closes it, and can_evaluate()
+      reports false as soon as the grace period below expires.
     - can_evaluate(t) reports whether the next frame at time t is
       available; the caller (ModeShow) aborts the show when it is not
       (i.e. the position window is truly exhausted and not at EOF).
@@ -82,14 +91,15 @@ public:
     void enable_io_thread(bool enable) { _threaded = enable; }
     bool io_thread_enabled() const { return _threaded; }
 
-    // verify the whole file (header + CRC).  Leaves the source open and
-    // rewound to byte 0 on success; closes it on failure.  The incremental
-    // structural checks of spec 6.6 run while frames are parsed, so this walk
-    // also rejects a file that breaks them inside block 0: t_ms must be
-    // strictly increasing within each track, the first position frame must sit
-    // at t == 0, and no two adjacent position samples may imply a speed above
-    // the limit set by set_max_speed_mms().  The rest of the stream is checked
-    // block by block as it is read (see refill_block()).
+    // verify the whole file (header + CRC) and then run the incremental
+    // structural checks of spec 6.6 over the WHOLE event stream before
+    // playback. Leaves the source open and rewound to byte 0 on success;
+    // closes it on failure.  The stream is ordered by t_ms (ShowFile.h), so a
+    // frame of any type may not carry an earlier time than a frame already
+    // parsed; the first position frame must sit at t == 0; the position track
+    // must increase strictly; and no two adjacent position samples may imply a
+    // speed above the limit set by set_max_speed_mms().  A rejected file leaves
+    // _failure set and loaded() false.
     bool load_and_verify(BlockSource &src);
 
     // Implied-speed gate (spec 6.6.3): reject a file whose consecutive
@@ -121,13 +131,15 @@ public:
     void event_view(uint32_t t_ms, bool (*cb)(const ShowFile::Event &ev, void *arg), void *arg);
 
     // true once the first block is playable (started and at least one
-    // position frame is buffered, or EOF).  ModeShow requires this before
-    // beginning the performance.
+    // position frame is buffered, or EOF) and no structural check has failed.
+    // ModeShow requires this before beginning the performance.
     bool ready_to_play() const;
 
-    // true while a position frame at time t is (or will be) available:
-    // the playing window covers t, or the standby block is ready, or the
-    // source is at EOF (end of show is judged by duration upstream).
+    // true while a position frame at time t is (or will be) available: the
+    // playing window covers t, or the standby block is ready, or the source is
+    // at EOF (end of show is judged by duration upstream).  False once a
+    // structural check has failed: the stream it described is gone, so the
+    // caller must stop instead of riding out the grace period below.
     bool can_evaluate(uint32_t t_ms) const;
 
     bool started() const { return _started; }
@@ -203,6 +215,12 @@ private:
     // gone either way.
     int8_t refill_block(uint8_t buf, bool stop_aware = false);
 
+    // the shared time-order check (spec 6.6.1) for ONE parsed frame: it may not
+    // carry an earlier t_ms than any frame already parsed, of any type
+    // (equality is legal).  Leaves the reason in _failure; true when the frame
+    // is in order.
+    bool check_time_order(uint32_t t_ms);
+
     // implied speed between this position frame and the previous one, against
     // _max_speed_mms; called with the ordering checks already passed, so
     // dt > 0 when it divides.  true when the segment is acceptable.
@@ -210,6 +228,12 @@ private:
 
     // drop the incremental structural-check state so a new parse starts clean
     void reset_structural_checks();
+
+    // run the structural checks over the whole event stream, keeping no frames
+    // (the parse stacks land in the two block slots and are discarded).  Returns
+    // false with _failure set when a check rejects, or when the stream cannot
+    // be parsed or is truncated.
+    bool walk_structural_checks();
 
     // refill_block() result meaning "the IO thread was asked to stop"; it is
     // deliberately distinct from -2 (corrupt data) because the caller must
@@ -263,8 +287,9 @@ private:
     // unconditionally resets _pending_light_count/_pending_event_count and
     // re-carries only from the playing slot, so a pending frame is dropped if
     // the caller skips light_view()/event_view() for a whole window.
-    // (A file whose t_ms is not strictly increasing within a track no longer
-    // reaches playback: the structural checks reject it at load time.)
+    // (A file whose t_ms is not ordered, or that breaks any other structural
+    // check, no longer reaches playback: load_and_verify() walks the whole
+    // stream and rejects it before start().)
     ShowFile::PositionFrame _block[2][SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _block_count[2];
     ShowFile::LightEvent _light[2][SHOW_STREAM_WINDOW_FRAMES];
@@ -312,26 +337,40 @@ private:
 
     uint32_t _last_refill_ms;
     uint32_t _last_success_ms;    // last successful refill (main-loop ms)
-    ShowFileParser::Failure _failure;
 
-    // incremental structural checks (spec 6.6): an input range
-    // [_last_pos, pf] is the segment of refill_block()'s block loop, and each
-    // frame's t_ms is checked against the track it belongs to as the frame is
-    // parsed.  The state deliberately persists across refill_block() calls (a
-    // block boundary is not a check boundary): only reset_structural_checks()
-    // clears it, from the constructor, load_and_verify() before the pass-2
-    // walk and start(), which all begin a new parse at byte 0.
-    ShowFile::PositionFrame _last_pos;   // last position frame parsed
-    bool _have_last_pos;
-    uint32_t _last_light_t_ms;
-    uint8_t _last_light_buf;             // 2 = no light frame yet
-    uint32_t _last_event_t_ms;
-    uint8_t _last_event_buf;             // 2 = no event frame yet
-    uint32_t _max_speed_mms;             // 0 = gate disabled
-    uint16_t _pos_segments;              // position segments seen so far
-    uint16_t _failure_segment;           // segment that tripped the gate
     // _playing/_refilling/_eof etc are read/written under _sem when
     // threaded; the IO thread only touches the standby buffer slot.
+    //
+    // _failure/_failure_segment are the exception that is written without the
+    // lock: the structural checks run inside refill_block(), so a CHECK failure
+    // found while the IO thread refills is recorded here off the main thread,
+    // like the rest of the in-flight refill state.  The reader is not a
+    // synchronisation point for these: the loading thread writes them in
+    // load_and_verify() while no thread exists, and any later read by the caller
+    // is a sample of a byte that an abort path may consume immediately.  It is
+    // deliberately not atomic - nothing on the flight path branches on it - but
+    // a caller must not treat it as a lock-protected value.
+    ShowFileParser::Failure _failure;
+    uint16_t _failure_segment;           // segment that tripped the gate
+
+    // incremental structural checks (spec 6.6).  The format orders ONE stream
+    // by t_ms (ShowFile.h), so the tracks are not ordered independently:
+    // check_time_order() holds every parsed frame, of any type, to
+    // t_ms >= _last_any_t_ms (equality is legal, an inversion is not), and the
+    // position track additionally has to increase strictly, which is what keeps
+    // a segment's length non-zero.  The state deliberately persists across
+    // refill_block() calls (a block boundary is not a check boundary): only
+    // reset_structural_checks() clears it, from the constructor,
+    // load_and_verify() before its walks and start(), which all begin a new
+    // parse at byte 0.
+    uint32_t _last_any_t_ms;             // time of the last frame of any type
+    bool _have_any_frame;
+    ShowFile::PositionFrame _last_pos;   // last position frame parsed
+    bool _have_last_pos;
+    uint32_t _max_speed_mms;             // 0 = gate disabled
+    uint16_t _pos_segments;              // position segments seen so far
+    // (the light track needs no state of its own: a light is checked against
+    // the whole stream, and the position track's strict rule uses _last_pos)
 
     // persistent IO staging buffer: bytes read from the source that have
     // not been consumed by the current block are carried across refills

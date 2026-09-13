@@ -503,8 +503,10 @@ TEST(ShowStreamReader, StartRefusesWhenTheFirstBlockHasNoPositionFrame)
     const uint32_t n_pos = SHOW_STREAM_WINDOW_FRAMES;
     const uint32_t dur = n_pos * 10;
     std::vector<uint8_t> f = build_v3(dur);
-    // the file leads with light frames, so the first read fills the staging
-    // buffer with lights only
+    // 100 light frames is 800 bytes, more than the SHOW_STREAM_IO_BUF staging
+    // buffer, so no single read can both exhaust them and reach a position
+    // frame.  The array is also non-decreasing, which the whole-stream ordering
+    // check requires.
     for (uint32_t j = 0; j < 100; j++) {
         put_light(f, 0, (uint8_t)(j + 1));
     }
@@ -515,9 +517,14 @@ TEST(ShowStreamReader, StartRefusesWhenTheFirstBlockHasNoPositionFrame)
     MemSource src(f);
     ShowStreamReader r;
     ASSERT_TRUE(r.load_and_verify(src));
-    // skip_header takes two reads (32 + 8 bytes); the third pulls the lights in
-    // and the fourth is the one that fails, leaving lights parsed but no
-    // position frame
+    // Reads this test controls, counted from 1: load_and_verify() consumes 16
+    // (the header plus its CRC pass, which reaches EOF), then start() makes
+    // #17 and #18 in skip_header(), #19 is refill_block's first read (the 512
+    // lights that fill the staging buffer), and #20 is the one that fails.  The
+    // attempt already parsed those lights, so it returns 1 with
+    // _block_count[0] == 0: the `_block_count[0] == 0` guard is what refuses it,
+    // and without that guard start() returns true on a block that holds no
+    // position frame.
     src.fail_after_reads(3, 1);
     EXPECT_FALSE(r.start()) << "start() accepted a block with no position frame";
     EXPECT_FALSE(r.started());
@@ -1225,8 +1232,13 @@ TEST(ShowStreamReader, RecoversWhenTheFirstFillYieldsNothing)
     ShowStreamReader r;
     r.enable_io_thread(true);
     ASSERT_TRUE(r.load_and_verify(src));
-    // the IO thread's first two reads reposition past the header; the third is
-    // the first fill's, so that attempt parses nothing and returns an IO error
+    // load_and_verify() consumes 22 reads (the header plus its CRC pass, then
+    // the structural walk and the block-0 refill).  The IO thread then makes
+    // #23 and #24 in its own skip_header(), and #25 - its first refill_block
+    // read - is the one that fails, so that attempt parses nothing and returns
+    // an IO error.  (This fixture's 128 position frames are reached inside the
+    // walk, so the first fill after start() is the IO thread's, not a
+    // load-time one.)
     src.fail_after_reads(2, 1);
     ASSERT_TRUE(r.start());
 
@@ -1439,36 +1451,56 @@ TEST(ShowStreamReader, RejectsRepeatedPositionTime)
     r.close();
 }
 
-TEST(ShowStreamReader, RejectsRepeatedPositionTimeAcrossABlockBoundary)
+// set the t_ms of the first frame of the second window in place.  The stream
+// data lives in the caller's vector and MemSource reads through it, so mutating
+// it after a load is how a playback-only failure is reached now that the load
+// itself walks the whole file.
+static void break_first_frame_of_block1(std::vector<uint8_t> &b, uint32_t t_ms)
 {
-    // The check state has to survive a refill, not just cover one block.  The
-    // load only fills block 0, so this compares frame 0 of the second block
-    // against the last frame of the first: the second block is filled by the
-    // playback refill, after a successful load.
+    const uint32_t at = ShowFile::SEGMENT_TABLE_OFFSET
+                        + SHOW_STREAM_WINDOW_FRAMES * ShowFile::POSITION_FRAME_SIZE;
+    for (int i = 0; i < 4; i++) {
+        b[at + 1 + i] = (uint8_t)((t_ms >> (8 * i)) & 0xff);
+    }
+}
+
+TEST(ShowStreamReader, PlaybackRefillRejectsRepeatedTimeAcrossABlockBoundary)
+{
+    // The check state has to survive a refill, not just cover one block: this
+    // compares the first frame of the second window against the last frame of
+    // the first.  The file is valid when it is loaded (the whole-file walk
+    // accepts it) and the second window is broken before start(), so the load
+    // never sees it and the violation is first seen by the PLAYBACK refill.
     const uint32_t n = SHOW_STREAM_WINDOW_FRAMES;
     std::vector<uint8_t> b = build_v3(4000);
-    for (uint32_t i = 0; i < n; i++) {
+    for (uint32_t i = 0; i < n + 1; i++) {
         put_position(b, i * 10, (int32_t)(i * 100));
     }
-    // the first frame of the second block repeats the last time of the first
-    put_position(b, (n - 1) * 10, (int32_t)(n * 100));
-    put_position(b, n * 10, (int32_t)((n + 1) * 100));
-    finalise(b, n + 2, 0);
+    finalise(b, n + 1, 0);
     re_crc(b);
 
-    // a fresh reader would report its own load-time state; use one that has
-    // already walked the same file so any stale state is visible too
-    MemSource warm(b);
-    ShowStreamReader r0;
-    ASSERT_TRUE(r0.load_and_verify(warm));
-    r0.close();
-
+    // 1) the file as authored loads and its failure state is clean ...
     MemSource src(b);
-    ASSERT_TRUE(r0.load_and_verify(src));
-    ASSERT_TRUE(r0.start());
-    r0.update(0);   // fills the standby block, which steps back in time
-    EXPECT_EQ(r0.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
-    r0.close();
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.loaded());
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::NONE);
+    // (no close(): close() clears _loaded, and start() below re-parses through
+    // the same source)
+
+    // 2) ... the first frame of the second window now repeats the last time of
+    // the first.  The load above would reject it now that it walks the whole
+    // stream, so it is applied only after the load, and start() re-parses from
+    // byte 0 (which is why the checks are reset there).
+    break_first_frame_of_block1(b, (n - 1) * 10);
+
+    // start() re-parses from byte 0 through the same source, so block 0 is
+    // rebuilt from the unbroken frames and the standby refill is the first to
+    // read the broken one
+    ASSERT_TRUE(r.start());
+    r.update(0);   // fills the standby block, which steps back in time
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
+    r.close();
 }
 
 TEST(ShowStreamReader, RejectsNonMonotonicLightTimes)
@@ -1522,11 +1554,15 @@ TEST(ShowStreamReader, RejectsFirstPositionFrameNotAtZero)
 
 TEST(ShowStreamReader, AcceptsFirstLightFrameNotAtZero)
 {
-    // spec 5.3.5: the light track is not required to have a frame at t == 0
+    // spec 5.3.5: the light track is not required to have a frame at t == 0.
+    // The fixture used to put the light at 900 ms after a position frame at
+    // 2000 ms, which is a cross-track inversion; the light now sits between two
+    // position frames, so the same "no light at t=0" shape is exercised by a
+    // legal stream.
     std::vector<uint8_t> b = build_v3(2000);
     put_position(b, 0, 0);
-    put_position(b, 2000, 1000);
     put_light(b, 900, 10);
+    put_position(b, 2000, 1000);
     finalise(b, 2, 1);
     re_crc(b);
     MemSource src(b);
@@ -1650,6 +1686,119 @@ TEST(ShowStreamReader, LoadChecksRestartForEveryLoadAndStart)
     // against the last frame of the previous run
     EXPECT_TRUE(r.start());
     EXPECT_EQ(r.failure(), ShowFileParser::Failure::NONE);
+    r.close();
+}
+
+// The format orders ONE stream by t_ms (ShowFile.h: "frame_count frames
+// ordered by t_ms"), so no frame of any type may carry an earlier time than a
+// frame already parsed.  Checking each track only against its own predecessor
+// misses the cross-track inversion below: both tracks look ordered on their
+// own, yet the light is dated before the position frame that precedes it.  Such
+// a file reaches playback and makes ShowLightPlayer hold an earlier colour than
+// the author wrote.
+TEST(ShowStreamReader, RejectsACrossTrackTimeInversion)
+{
+    std::vector<uint8_t> b = build_v3(2000);
+    put_position(b, 0, 0);
+    put_position(b, 2000, 1000);
+    put_light(b, 500, 10);          // earlier than the position frame before it
+    finalise(b, 2, 1);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
+    r.close();
+}
+
+// Equal t_ms across the tracks stays legal: ShowFile.h calls the stream merely
+// "ordered by t_ms", and existing fixtures rely on a light and a position frame
+// sharing one instant.
+TEST(ShowStreamReader, AcceptsACrossTrackTimeTie)
+{
+    std::vector<uint8_t> b = build_v3(2000);
+    put_position(b, 0, 0);
+    put_position(b, 1000, 1000);
+    put_light(b, 1000, 200);        // same instant as the position frame before it
+    put_position(b, 2000, 2000);
+    finalise(b, 3, 1);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    EXPECT_TRUE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::NONE);
+    r.close();
+}
+
+// The load walk covers the WHOLE file, not only the first window: a violation
+// in block k > 0 must be rejected before flight rather than discovered by the
+// refill that reaches it during the show.
+TEST(ShowStreamReader, RejectsATimeOrderViolationInALaterBlock)
+{
+    const uint32_t n = SHOW_STREAM_WINDOW_FRAMES;
+    std::vector<uint8_t> b = build_v3(10000);
+    for (uint32_t i = 0; i <= n; i++) {
+        put_position(b, i * 10, (int32_t)(i * 100));
+    }
+    // first frame of block 1 steps back: block 0 on its own is perfectly ordered
+    put_position(b, (n - 5) * 10, (int32_t)((n + 1) * 100));
+    finalise(b, n + 2, 0);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
+    r.close();
+}
+
+TEST(ShowStreamReader, RejectsASpeedViolationInALaterBlock)
+{
+    const uint32_t n = SHOW_STREAM_WINDOW_FRAMES;
+    std::vector<uint8_t> b = build_v3(10000);
+    for (uint32_t i = 0; i <= n; i++) {
+        put_position(b, i * 10, (int32_t)(i * 100));
+    }
+    // 100 m in 10 ms = 10 km/s, in the first segment of block 1
+    put_position(b, (n + 1) * 10, (int32_t)(n * 100 + 100000));
+    finalise(b, n + 2, 0);
+    re_crc(b);
+    MemSource src(b);
+    ShowStreamReader r;
+    r.set_max_speed_mms(15000);
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::BAD_SPEED);
+    EXPECT_EQ(r.failure_segment_index(), n + 1U);
+    r.close();
+}
+
+// Assert that the failure gate installed by can_evaluate()/ready_to_play()
+// really is the thing that stops playback: with the gate present both must say
+// no the moment a refill has rejected the stream, instead of leaving the caller
+// on the 2s grace period.
+TEST(ShowStreamReader, ViewsStopAsSoonAsARefillRejectsTheStream)
+{
+    const uint32_t n = 2 * SHOW_STREAM_WINDOW_FRAMES;
+    const uint32_t dur = n * 10;
+    std::vector<uint8_t> f = make_file(n, dur);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+
+    // the load would reject the broken window now that it walks the whole
+    // stream, so the file is loaded first and broken afterwards; start() then
+    // re-parses from byte 0 and the playback refill is the first to see it
+    ASSERT_TRUE(r.load_and_verify(src));
+    // t_ms = 0 on a frame that is not the first of the stream
+    break_first_frame_of_block1(f, 0);
+    ASSERT_TRUE(r.start());
+    // the standby refill runs here and rejects the broken block
+    r.update(0);
+    ASSERT_EQ(r.failure(), ShowFileParser::Failure::BAD_TIME_ORDER);
+    // the reader must not keep offering data now: the caller has to stop on the
+    // tick the rejection is seen, not after the 2s grace period
+    EXPECT_FALSE(r.ready_to_play());
+    EXPECT_FALSE(r.can_evaluate(0));
     r.close();
 }
 
