@@ -322,7 +322,11 @@ test('summarise aggregates the run records', () => {
     // roundTrips = chunks + 2 per drone (OPEN + TERMINATE)
     assert.strictEqual(s.roundTrips, 3 * 127);
     assert.strictEqual(s.wallMs, 300);          // slowest drone, not the sum
-    assert.strictEqual(s.perDroneMs, 100);      // mean of the per-drone times
+    // perDroneMs averages the SUCCESSFUL transfers only: the failed run's
+    // 300 ms is a timeout, not a transfer time (mean(100,200) = 150).
+    assert.strictEqual(s.perDroneMs, 150);
+    assert.notStrictEqual(s.perDroneMs, 200);   // NOT all attempts
+    assert.notStrictEqual(s.perDroneMs, 100);   // NOT failures-as-zero
 });
 ```
 
@@ -378,13 +382,16 @@ async function runPool(items, limit, fn) {
 }
 
 // summarise - the aggregate the evidence document quotes.  wallMs is the
-// slowest drone (the push is over when the last one finishes), while
-// perDroneMs is the mean of the individual transfer times.
+// slowest attempt (the push is over when the last one finishes, success or
+// not), while perDroneMs is the mean of the SUCCESSFUL transfers only: a
+// failed run's ms is a timeout, not a transfer time, and folding it into the
+// average would understate or overstate it exactly when failures exist.
 function summarise(runs) {
     const ok = runs.filter((r) => r.ok).length;
     const bytes = runs.reduce((a, r) => a + (r.bytes || 0), 0);
     const chunks = runs.reduce((a, r) => a + (r.chunks || 0), 0);
     const times = runs.map((r) => r.ms || 0);
+    const okTimes = runs.filter((r) => r.ok).map((r) => r.ms || 0);
     return {
         drones: runs.length,
         ok,
@@ -393,8 +400,8 @@ function summarise(runs) {
         chunks,
         roundTrips: chunks + 2 * runs.length,
         wallMs: times.length ? Math.max(...times) : 0,
-        perDroneMs: times.length
-            ? Math.round(times.reduce((a, t) => a + t, 0) / times.length) : 0,
+        perDroneMs: okTimes.length
+            ? Math.round(okTimes.reduce((a, t) => a + t, 0) / okTimes.length) : 0,
     };
 }
 
@@ -498,7 +505,7 @@ Expected: PASS 3/3。
 - [ ] **Step 5: 跑全量单测并确认没破坏 CI 的"只增不减"**
 
 Run: `cd /home/goalizc/ardupilot/Tools/show_gcs && node --test test/ 2>&1 | tail -4`
-Expected: `pass 239`（236 + 3），`fail 0`。
+Expected: `pass 241`（237 + 本任务 3 条 + 语义守卫 1 条），`fail 0`。
 
 - [ ] **Step 6: 提交**
 
