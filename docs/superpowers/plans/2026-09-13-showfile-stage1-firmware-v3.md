@@ -3936,8 +3936,9 @@ git commit -m "Copter: dispatch show events and ignore unknown codes once"
 ### Task 9: 全套回归 + 验收
 
 > ⚠️ **D18（T5–T9 审计修订；见 `docs/superpowers/experience/2026-09-13-t5-t9-audit.md`）**
-> 验收表里的用例数已过时：`test_show_stream_reader` 现在是 **12**，T5 后 **16**，T6 后 **25**（本节写 23）；
-> `test_show_player` 现在是 **17**（本节写 12）；`test_show_parser` 15 与 `test_show_light_player` 7 是对的。
+> 验收表里的用例数已过时：`test_show_stream_reader` 写 D18 时是 **12**（T5 后 16、T6 后 25，本节写 23），
+> **阶段 1 收尾时的实测值是 52**；`test_show_player` 写 D18 时是 **17**（本节写 12，已按实测改）；
+> `test_show_parser` 15 与 `test_show_light_player` 7 是对的。
 > 本步自己的要求（"**如实记录实际数字**，不要照抄上表"）就是唯一救命的条款——**以实际跑出来的输出为准**，
 > 表格里的绝对值一律视为过时。Task 6 的 L3532 那份 `15/23/12/7` 同样有两处错，一并按实际数字处理。
 
