@@ -275,7 +275,7 @@ void ModeShow::_performing_run()
                 _error_start();
                 return;
             }
-            const ShowFile::Keyframe *kfs = nullptr;
+            const ShowFile::PositionFrame *kfs = nullptr;
             uint16_t kf_count = 0;
             if (copter.show_manager.stream_position_view(kfs, kf_count)) {
                 _player.set_track(kfs, kf_count);
@@ -354,7 +354,7 @@ void ModeShow::_send_play_target()
     if (show_elapsed_ms < 0) {
         return;
     }
-    ShowFile::Keyframe kf;
+    ShowFile::PositionFrame kf;
     if (!_player.evaluate((uint32_t)show_elapsed_ms, kf)) {
         GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Show: no trajectory data");
         copter.mode_guided.hold_position();
@@ -380,18 +380,10 @@ void ModeShow::_send_play_target()
     // (the target is ABOVE_HOME, the origin is ABSOLUTE)
     const Vector3f target_ned = ekf_origin.get_distance_NED_alt_frame(target_loc);
 
-    // rotate the choreography velocity into the global frame and scale by
-    // the velocity feedforward gain
-    const float gain = copter.show_manager.vel_ff_gain();
-    const float ori = copter.show_manager.orientation_deg_effective();
-    float vn, ve;
-    AC_ShowManager::rotate_show_NE_mm(ori, kf.vel_x_mms, kf.vel_y_mms, vn, ve);
-    const Vector3f vel_ned(vn * gain * 0.001f, ve * gain * 0.001f, -kf.vel_z_mms * gain * 0.001f);
-
-    const float yaw_rad = radians(ori + kf.yaw_cd * 0.01f);
-
-    if (!copter.mode_guided.set_pos_vel_accel_NED_m(target_ned.topostype(), vel_ned, Vector3f(),
-                                                    true, yaw_rad, false, 0.0f, false)) {
+    // v3 position frames carry no velocity or yaw: pass a zero velocity
+    // feedforward and command position only (segment velocity is Task 3)
+    if (!copter.mode_guided.set_pos_vel_accel_NED_m(target_ned.topostype(), Vector3f(), Vector3f(),
+                                                    false, 0.0f, false)) {
         GCS_SEND_TEXT(MAV_SEVERITY_ERROR, "Show: failed to send target");
         copter.mode_guided.hold_position();
         _error_start();
@@ -409,7 +401,7 @@ void ModeShow::_check_drift()
     if (show_elapsed_ms < 0) {
         return;
     }
-    ShowFile::Keyframe kf;
+    ShowFile::PositionFrame kf;
     if (!_player.evaluate((uint32_t)show_elapsed_ms, kf)) {
         return;
     }
@@ -447,7 +439,7 @@ void ModeShow::_log_show_periodic()
     if (show_elapsed_ms < 0) {
         return;
     }
-    ShowFile::Keyframe kf;
+    ShowFile::PositionFrame kf;
     if (!_player.evaluate((uint32_t)show_elapsed_ms, kf)) {
         return;
     }
