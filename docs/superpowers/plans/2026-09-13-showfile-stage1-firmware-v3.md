@@ -2802,10 +2802,10 @@ v2→v3 的 6 个 hunk 全在解析/载入路径）。
 
 > ⚠️ **D18（T5–T9 审计修订；完整报告 `docs/superpowers/experience/2026-09-13-t5-t9-audit.md`）**
 > 本节代码块写于多次机械迁移之前，实施前必须逐条改正，**以 HEAD 的真实签名/成员为准**：
-> 1. 夹具 `put_position(...)` 的真实签名是 **`put_position(b, t_ms, x, y, z)`**（`tests/test_show_stream_reader.cpp:68`），不是本节写的形式。
+> 1. 夹具 `put_position(...)` 的真实签名是 **`put_position(b, t_ms, x)`**（**3 个参数**，`tests/test_show_stream_reader.cpp:70`），不是本节写的形式。⚠️ **D19**：本 D18 块最初把这里写成 4 参数 `(b, t_ms, x, y, z)`，**那是错的**（审计文本本来是对的，是控制器转写时加多了两个参数）——实施者已按真实签名改正。
 > 2. 夹具 `finalise(...)` 的真实签名是 **`finalise(b, n_pos, n_light)`**（`:87`），**不接收 event_count**。本节若要在夹具里放事件帧，必须自己回填头里的 `event_count`（否则 `frame_count == pos+light+event` 不变式不成立、文件一载入就被拒），或者扩展 `finalise`。
 > 3. 本节说"替换 `EVENT_ACTION` 分支的注释"——**读取器里根本没有 `EVENT_ACTION` 分支**（`ShowStreamReader.cpp:276-281` 只处理 POSITION/LIGHT），事件目前是被 `parse_event` 解析出来后**直接丢弃**的。本任务要做的是**新增交付路径**，不是改注释。
-> 4. **用例数基线已过时**：本节写"10"，HEAD 实际是 **12**；本任务完成后应为 **16**。
+> 4. **用例数基线已过时**（⚠️ **D19**：连本 D18 块自己写的基线也过时了）：本节写"10"；写 D18 时 HEAD 是 12；**T4b 之后真实基线是 15**（新增了 3 个线程用例），所以本任务完成后应为 **19**，不是本块曾写的 16。**一律以实际跑出来的数字为准。**
 > 5. 事件容量沿用 `_event[2][SHOW_STREAM_WINDOW_FRAMES]`：128 个位置帧 ≈ 1280 ms（约 10 ms 间隔），同一毫秒内多于 1 个事件会被静默丢弃——这是已记录的设计取舍，本任务**不要**改容量常量。
 
 **Files:**
