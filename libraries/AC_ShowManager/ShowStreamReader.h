@@ -58,6 +58,7 @@ public:
     };
 
     ShowStreamReader();
+    CLASS_NO_COPY(ShowStreamReader);
     // the IO thread locks _sem, so it must never outlive the object
     ~ShowStreamReader();
 
@@ -111,9 +112,6 @@ public:
 
     void close();
 
-    // unit tests: wait until the IO thread has finished a pending refill
-    void test_wait_idle();
-
     // unit-test accessors
     uint8_t test_playing() const { return _playing; }
     uint16_t test_block_count(uint8_t buf) const { return _block_count[buf]; }
@@ -122,14 +120,37 @@ public:
     bool test_busy() const { return _io_busy; }
     bool test_fill_first() const { return _fill_first; }
     bool test_refill_pending() const { return _refill_pending; }
+    // true when the IO thread has no refill in flight.  Read under _sem, so
+    // unlike test_busy()/test_refill_pending() it may be polled from another
+    // thread and the two flags are sampled together
+    bool test_io_idle() const
+    {
+        WITH_SEMAPHORE(_sem);
+        return !_io_busy && !_refill_pending;
+    }
+    // true while an IO thread exists and has not exited
+    bool test_io_thread_alive() const
+    {
+        WITH_SEMAPHORE(_sem);
+        return _io_thread_alive;
+    }
+    // true while the reader still holds a source it may hand to the thread
+    bool test_has_source() const { return _src != nullptr; }
 
 private:
 
     // parse events from the source into buffer 'buf' until it holds
     // SHOW_STREAM_WINDOW_FRAMES position frames, EOF or error.
     // returns 1 block complete, 0 EOF, -1 IO error, -2 buffered data
-    // that cannot be parsed and is not a partial frame.
-    int8_t refill_block(uint8_t buf);
+    // that cannot be parsed and is not a partial frame, and REFILL_STOPPED
+    // when 'stop_aware' is set and a stop request was seen before a new read
+    // was started (the caller must abandon the block, not retry it).
+    int8_t refill_block(uint8_t buf, bool stop_aware = false);
+
+    // refill_block() result meaning "the IO thread was asked to stop"; it is
+    // deliberately distinct from -2 (corrupt data) because the caller must
+    // stop rather than retry
+    static constexpr int8_t REFILL_STOPPED = -3;
 
     void io_thread_main();
     void maybe_refill_locked();      // caller holds _sem
@@ -144,11 +165,12 @@ private:
     bool _io_stop;           // stop request for the IO thread
     bool _io_busy;           // IO thread is currently refilling
     bool _fill_first;        // the first refill fills the playing slot
-    bool _io_thread_alive;   // the IO thread exists or has not exited yet;
-                             // set (under _sem) before thread_create() and
-                             // cleared by the thread just before it exits, so
-                             // a false value always means "the thread can no
-                             // longer touch _src"
+    bool _io_thread_alive;   // an IO thread exists (or a start() has claimed
+                             // one) and has not exited yet; set under _sem
+                             // before thread_create(), cleared by the thread
+                             // itself just before it exits.  While it is true
+                             // _src must not be closed or nulled, and no
+                             // second IO thread may be created.
 
     // per-buffer block data
     ShowFile::PositionFrame _block[2][SHOW_STREAM_WINDOW_FRAMES];

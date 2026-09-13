@@ -152,6 +152,20 @@ bool ShowStreamReader::start()
     if (!_loaded) {
         return false;
     }
+
+    {
+        WITH_SEMAPHORE(_sem);
+        if (_threaded && _io_thread_alive) {
+            // an IO thread from an earlier start() has not exited.  close()
+            // cannot force it to (the HAL offers no join), so it is still
+            // able to read the source; clearing _io_stop here would also
+            // erase the stop request that is the only thing still bounding
+            // it.  Refuse to start rather than run two threads over the same
+            // _src/_io/_last_refill_ms with no exclusion.
+            return false;
+        }
+    }
+
     _have_anchor = false;
     _pending_light_count = 0;
     _block_count[0] = _block_count[1] = 0;
@@ -164,20 +178,21 @@ bool ShowStreamReader::start()
     _io_pos = 0;
 
     if (_threaded) {
-        _io_stop = false;
-        _io_busy = false;
+        {
+            // clear the stop request of the previous (now finished) run and
+            // claim the thread as alive *before* it exists.  close() waits
+            // on this flag and the thread only sets it from inside itself,
+            // so without the claim a close() racing the first scheduling of
+            // the thread would not wait at all and would then null _src
+            // under it.
+            WITH_SEMAPHORE(_sem);
+            _io_stop = false;
+            _io_busy = false;
+            _io_thread_alive = true;
+        }
         _fill_first = true;
         _last_success_ms = AP_HAL::millis();   // startup grace period
         _started = true;
-        {
-            // claim the thread as alive *before* it exists.  close() waits
-            // on this flag, and the new thread only sets it from inside
-            // itself, so without this a close() racing the first scheduling
-            // of the thread would not wait at all and would then null _src
-            // under it.
-            WITH_SEMAPHORE(_sem);
-            _io_thread_alive = true;
-        }
         if (!hal.scheduler->thread_create(
                 FUNCTOR_BIND_MEMBER(&ShowStreamReader::io_thread_main, void),
                 "show-io", 4096, AP_HAL::Scheduler::PRIORITY_IO, 0)) {
@@ -224,7 +239,13 @@ void ShowStreamReader::io_thread_main()
     // the event stream start before the first refill
     _src->rewind();
     skip_header();
-    while (!_io_stop) {
+    for (;;) {
+        {
+            WITH_SEMAPHORE(_sem);
+            if (_io_stop) {
+                break;
+            }
+        }
         hal.scheduler->delay(5);
         uint8_t target = 255;
         {
@@ -246,15 +267,25 @@ void ShowStreamReader::io_thread_main()
         if (_last_refill_ms != 0 && now_ms - _last_refill_ms < 100) {
             // rate limit retries after failures
             hal.scheduler->delay(100 - (now_ms - _last_refill_ms));
+            WITH_SEMAPHORE(_sem);
             if (_io_stop) {
                 break;
             }
         }
         _last_refill_ms = AP_HAL::millis();
-        const int8_t r = refill_block(target);   // file IO, off the lock
+        // stop_aware: a stop request seen before a new read is started
+        // abandons the block instead of finishing it, so the exposure after
+        // a stop request is at most the one read already in flight
+        const int8_t r = refill_block(target, true);
         {
             WITH_SEMAPHORE(_sem);
             _io_busy = false;
+            if (r == REFILL_STOPPED) {
+                // stopping: leave the slot empty rather than count a partial
+                // block, and exit
+                _block_count[target] = 0;
+                break;
+            }
             _refill_pending = false;
             if (r < 0) {
                 _block_count[target] = 0;   // retried on the next request
@@ -276,12 +307,25 @@ void ShowStreamReader::io_thread_main()
 // SHOW_STREAM_WINDOW_FRAMES position frames, EOF or error.
 // Any unconsumed bytes already read from the source stay in the
 // persistent _io buffer for the next refill.
-int8_t ShowStreamReader::refill_block(uint8_t buf)
+// With 'stop_aware' set (the IO thread), a stop request seen before a new
+// read is issued abandons the block and returns REFILL_STOPPED, so at most
+// the read already in flight is left to finish after a stop request.
+int8_t ShowStreamReader::refill_block(uint8_t buf, bool stop_aware)
 {
     _block_count[buf] = 0;
     _light_count[buf] = 0;
 
     for (;;) {
+        if (stop_aware) {
+            bool stop;
+            {
+                WITH_SEMAPHORE(_sem);
+                stop = _io_stop;
+            }
+            if (stop) {
+                return REFILL_STOPPED;
+            }
+        }
         // parse complete frames out of the buffered bytes
         bool any = true;
         while (any && _block_count[buf] < SHOW_STREAM_WINDOW_FRAMES) {
@@ -497,25 +541,41 @@ void ShowStreamReader::close()
         WITH_SEMAPHORE(_sem);
         _io_stop = true;
     }
+
+    bool thread_alive = false;
     if (_threaded) {
         // wait for the IO thread to observe the stop flag and exit.  The
         // flag was set before thread_create() (see start()) and is only
         // cleared by the thread itself as its last act, so a false value
-        // here means the thread has already returned - either it saw the
-        // stop at entry and never touched the source, or it finished its
-        // loop.  _src can then be closed and nulled safely.
+        // means the thread has already returned - either it saw the stop at
+        // entry and never touched the source, or it finished its loop.
         for (uint8_t i = 0; i < 100; i++) {
-            bool alive;
             {
                 WITH_SEMAPHORE(_sem);
-                alive = _io_thread_alive;
+                thread_alive = _io_thread_alive;
             }
-            if (!alive) {
+            if (!thread_alive) {
                 break;
             }
+            // NOTE: in the gtest/SITL HAL this does not sleep or yield, so
+            // the loop can run out while the thread is still executing
             hal.scheduler->delay(5);
         }
     }
+
+    if (thread_alive) {
+        // The wait above is bounded and the HAL offers no join: the thread is
+        // still running (or has not been scheduled yet) and may still be
+        // inside _src->read().  This class must never invalidate a pointer
+        // the thread can still dereference, so the source is left open and
+        // _src is left alone; only the playback state is torn down.  _io_stop
+        // stays set, which is now the only thing bounding the thread.
+        WITH_SEMAPHORE(_sem);
+        _started = false;
+        _loaded = false;
+        return;
+    }
+
     if (_src != nullptr) {
         _src->close();
     }
@@ -525,29 +585,5 @@ void ShowStreamReader::close()
     // _io_stop is deliberately left set: a thread that has not been
     // scheduled yet must still see the stop request when it runs, otherwise
     // it would touch the source that was just closed.  start() clears it for
-    // the next run.
-}
-
-// test_wait_idle - block until a pending refill finishes (unit tests)
-//
-// Note: this polls on hal.scheduler->delay(), which in a gtest/SITL binary
-// only pushes the *simulated* clock forward and neither sleeps nor yields, so
-// a real IO pthread is not given the chance to run.  It must not be used to
-// synchronise with the thread there; the threaded tests wait on the real
-// clock instead (see wait_io_idle() in tests/test_show_stream_reader.cpp).
-void ShowStreamReader::test_wait_idle()
-{
-    for (uint8_t i = 0; i < 200; i++) {
-        bool busy;
-        bool pending;
-        {
-            WITH_SEMAPHORE(_sem);
-            busy = _io_busy;
-            pending = _refill_pending;
-        }
-        if (!busy && !pending) {
-            return;
-        }
-        hal.scheduler->delay(5);
-    }
+    // the next run (or refuses to run while the thread is still alive).
 }

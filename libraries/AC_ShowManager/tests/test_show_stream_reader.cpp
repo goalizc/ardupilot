@@ -425,7 +425,7 @@ static bool wait_io_idle(ShowStreamReader &r, uint32_t timeout_ms = 2000)
     struct timespec t0;
     clock_gettime(CLOCK_MONOTONIC, &t0);
     for (;;) {
-        if (!r.test_busy() && !r.test_refill_pending()) {
+        if (r.test_io_idle()) {
             return true;
         }
         struct timespec now;
@@ -460,7 +460,9 @@ TEST(ShowStreamReader, ThreadedPlaysToEof)
     bool exhausted = false;
     while (t < dur + 50) {
         r.update(t);
-        wait_io_idle(r);
+        // a timeout is a real failure: continuing would resurface it later as
+        // the "no data / exhausted" symptom this wait exists to remove
+        ASSERT_TRUE(wait_io_idle(r));
         if (r.ready_to_play()) {
             saw_data = true;
         }
@@ -479,15 +481,17 @@ TEST(ShowStreamReader, ThreadedPlaysToEof)
     r.close();
 }
 
-// Regression for the close()/IO-thread race: the IO thread must never touch
-// the source after close() has released it.  start() followed immediately by
-// close() leaves the thread created but not yet scheduled; close() used to
-// observe _io_thread_alive == false (the flag was set only from inside the
-// thread), return without waiting and null _src, and the thread then faulted
-// in _src->rewind().  The sleep gives a thread that ignored the stop request
-// the chance to fault here, in this process, instead of corrupting whatever
-// runs next.
-TEST(ShowStreamReader, CloseImmediatelyAfterStart)
+// Regression for the close()/IO-thread race.  start() immediately followed by
+// close() leaves the thread claimed but not yet scheduled.  Before the fix,
+// close() believed there was nothing to wait for (_io_thread_alive was only
+// set from inside the thread), returned without waiting and nulled _src, and
+// the thread then faulted in _src->rewind() - in that state the only failure
+// mode was the process dying (SIGSEGV in 100/100 runs pinned to one CPU).
+// Once the thread is claimed before thread_create() that null dereference is
+// gone, and close() must additionally leave the source alone while a thread is
+// still alive: that is what the assertion below checks, and it fails without
+// crashing if a live thread is left holding a nulled source.
+TEST(ShowStreamReader, CloseImmediatelyAfterStartKeepsSourceAlive)
 {
     const uint32_t n = SHOW_STREAM_WINDOW_FRAMES;
     std::vector<uint8_t> f = make_file(n, n * 10);
@@ -496,12 +500,43 @@ TEST(ShowStreamReader, CloseImmediatelyAfterStart)
     r.enable_io_thread(true);
     ASSERT_TRUE(r.load_and_verify(src));
     ASSERT_TRUE(r.start());
-    // deliberately no update()/test_wait_idle(): the IO thread has normally
-    // not been scheduled yet at this point
+    // deliberately no update()/wait_io_idle(): the IO thread has normally not
+    // been scheduled yet at this point
     r.close();
-    usleep(200000);
     EXPECT_FALSE(r.started());
     EXPECT_FALSE(r.loaded());
+    // the wait in close() is bounded and does not yield in this HAL, so the
+    // thread is usually still alive here: a source it can still dereference
+    // must not have been closed or nulled
+    if (r.test_io_thread_alive()) {
+        EXPECT_TRUE(r.test_has_source());
+    }
+    // ... and a thread that is still alive must observe the stop and exit
+    usleep(200000);
+    EXPECT_FALSE(r.test_io_thread_alive());
+}
+
+// start() must refuse to create a second IO thread while one from an earlier
+// start() has not exited: close() cannot force that exit (the HAL has no
+// join), so the two generations would share _src/_io/_last_refill_ms with no
+// exclusion.  Failing to start is the safe outcome.
+TEST(ShowStreamReader, SecondStartIsRefusedWhileTheIoThreadLives)
+{
+    const uint32_t n = SHOW_STREAM_WINDOW_FRAMES;
+    std::vector<uint8_t> f = make_file(n, n * 10);
+    MemSource src(f);
+    ShowStreamReader r;
+    r.enable_io_thread(true);
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+    // the IO thread only exits once a stop has been requested, so it is alive
+    ASSERT_TRUE(r.test_io_thread_alive());
+    EXPECT_FALSE(r.start());      // must not create a second IO thread ...
+    EXPECT_TRUE(r.started());     // ... and must not disturb the running one
+    r.close();
+    // let the thread observe the stop and exit before ~ShowStreamReader()
+    usleep(200000);
+    EXPECT_FALSE(r.test_io_thread_alive());
 }
 
 // ------------------------------------------------------------------ //
