@@ -180,9 +180,9 @@ private:
     void io_thread_main();
     void maybe_refill_locked();      // caller holds _sem
     void switch_buffers_locked(uint32_t t_ms);   // caller holds _sem
-    // move the events of a block that can never become the playing window
-    // (a tail block holding no position frame) into _pending_event
-    void rescue_tail_events_locked();            // caller holds _sem
+    // move the frames of a block that can never become the playing window
+    // (a tail block holding no position frame) into the playing slot
+    void rescue_tail_block_locked();             // caller holds _sem
     // read past magic + header + segments to the event stream start
     bool skip_header();
 
@@ -200,29 +200,24 @@ private:
                              // _src must not be closed or nulled, and no
                              // second IO thread may be created.
 
-    // per-buffer block data
+    // per-buffer block data.  Capacity is SHOW_STREAM_WINDOW_FRAMES (128)
+    // frames per window for each kind, independent of how many position frames
+    // the block holds.  rescue_tail_block_locked() may append a trailing
+    // block's frames to the playing slot, which shares the same 128-frame
+    // budget, so a window carrying more than that silently loses the excess
+    // (every append is capacity-guarded; the stream stays well-formed).  That
+    // is the accepted trade-off from the design; the constant is not widened
+    // here.
+    //
+    // Known loss, recorded rather than left implicit: switch_buffers_locked()
+    // unconditionally resets _pending_light_count/_pending_event_count and
+    // re-carries only from the playing slot, so a pending frame is dropped if
+    // the caller skips light_view()/event_view() for a whole window, or if the
+    // file is not time-ordered (no monotonic t_ms check exists yet).
     ShowFile::PositionFrame _block[2][SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _block_count[2];
     ShowFile::LightEvent _light[2][SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _light_count[2];
-    // events of the current block.  Capacity is SHOW_STREAM_WINDOW_FRAMES
-    // (128) events per window, independent of how many position frames the
-    // block holds: a window carrying more events than that silently loses the
-    // excess (the append is capacity-guarded, the stream stays well-formed).
-    // Accepted trade-off from the design; the constant is not widened here.
-    //
-    // Known losses, recorded rather than left implicit:
-    //   - the light path has the same trailing-block hole that
-    //     rescue_tail_events_locked() closes for events: LIGHT frames in a
-    //     final block that holds no position frame are dropped, because
-    //     light_view() reads only _pending_light + _light[_playing] and such a
-    //     block is never promoted.  Lighting is best effort and out of scope
-    //     here, so it is documented, not fixed.
-    //   - switch_buffers_locked() unconditionally resets _pending_event_count
-    //     and re-carries only from _event[_playing], so an unfired pending
-    //     event is dropped if the caller skips event_view() for a whole window,
-    //     or if the file is not time-ordered (no monotonic t_ms check exists
-    //     yet).
     ShowFile::Event _event[2][SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _event_count[2];
 
@@ -234,8 +229,10 @@ private:
     // assembled contiguous views for position_view()/light_view()
     mutable ShowFile::PositionFrame _view[SHOW_STREAM_WINDOW_FRAMES + 1];
     mutable ShowFile::LightEvent _light_view[2 * SHOW_STREAM_WINDOW_FRAMES];
-    // light frames from the previous window that had not fired yet when
-    // the window switched (t > current show time); carried over
+    // light frames of the previous window that were still in the future when
+    // the window switched (t_ms > current show time); carried over.  Lights
+    // carry no 'fired' state in the delivery contract - the player consumes the
+    // whole ordered track - so the switch filters them by time, not by 'fired'
     ShowFile::LightEvent _pending_light[SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _pending_light_count;
     // events from the previous window that had not fired when the window

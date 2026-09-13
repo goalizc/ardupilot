@@ -450,43 +450,69 @@ void ShowStreamReader::update(uint32_t t_ms)
     switch_buffers_locked(t_ms);
 }
 
-// rescue_tail_events_locked - a refill that ended at EOF without a position
+// rescue_tail_block_locked - a refill that ended at EOF without a position
 // frame can never become the playing window (switch_buffers_locked() requires
-// _block_count[_refilling] > 0) and event_view() only delivers from
-// _pending_event and _event[_playing], so the events of such a block would
-// never fire.  That is the trailing-events shape: position_count an exact
-// multiple of SHOW_STREAM_WINDOW_FRAMES with EVENT_ACTION frames after the
-// last position frame, e.g. a show-end action.  Move its unfired events into
-// _pending_event, which event_view() already delivers from.
+// _block_count[_refilling] > 0) and the views only expose the pending arrays
+// plus the playing slot, so the frames of such a block would never be seen.
+// That is the trailing shape: position_count an exact multiple of
+// SHOW_STREAM_WINDOW_FRAMES with LIGHT and/or EVENT_ACTION frames after the
+// last position frame - the show's final colour, a show-end action.
+//
+// The frames are APPENDED to the playing window's own arrays rather than
+// prepended to _pending_light/_pending_event.  The tail block comes last in the
+// stream and both views emit the pending arrays before the playing slot, so
+// parking these frames there would deliver them ahead of earlier frames of the
+// playing block: same-t_ms events would come out in the wrong frame order, and
+// ShowLightPlayer - which scans the track forwards and holds the last sample at
+// or before t - would hold the older colour instead of the authored final one.
+// Appending keeps the delivered sequence in stream order.
 //
 // This runs on the consuming thread under _sem, not on the refilling thread:
 // the IO thread only ever writes the _refilling slot while _io_busy is set, so
-// checking !_io_busy here means the slot is quiescent, and _pending_event keeps
-// its single-writer property (the IO thread never touches it, while event_view()
-// reads it without _sem).  _eof guarantees the producer has stopped, that no
-// later refill can clear the slot and that no later switch can wipe
-// _pending_event (a switch needs _block_count[_refilling] > 0, which stays 0 at
-// EOF).  The 'fired' filter keeps an already delivered frame from being queued
-// twice.
-void ShowStreamReader::rescue_tail_events_locked()
+// checking !_io_busy here means the slot is quiescent, and the playing slot
+// keeps its single-writer property (the IO thread never touches it, while the
+// views read it without _sem).  _eof guarantees the producer has stopped, that
+// no later refill can clear the slot and that no later switch can wipe either
+// the playing slot or the pending arrays (a switch needs
+// _block_count[_refilling] > 0, which stays 0 at EOF).  Keeping this away from a
+// final block that DOES hold position frames is what makes it safe: that block
+// is promoted normally, so zeroing its counts here would erase frames the
+// switch is about to make playable.
+void ShowStreamReader::rescue_tail_block_locked()
 {
-    if (!_eof || _io_busy || _block_count[_refilling] != 0 || _event_count[_refilling] == 0) {
+    if (!_eof || _io_busy || _block_count[_refilling] != 0) {
         return;
     }
+    if (_event_count[_refilling] == 0 && _light_count[_refilling] == 0) {
+        return;
+    }
+    // events: the 'fired' filter is defensive only, a block that was never
+    // played cannot hold a delivered frame
     for (uint16_t i = 0; i < _event_count[_refilling]; i++) {
         if (!_event[_refilling][i].fired &&
-            _pending_event_count < SHOW_STREAM_WINDOW_FRAMES) {
-            _pending_event[_pending_event_count++] = _event[_refilling][i];
+            _event_count[_playing] < SHOW_STREAM_WINDOW_FRAMES) {
+            _event[_playing][_event_count[_playing]++] = _event[_refilling][i];
         }
     }
     _event_count[_refilling] = 0;
+    // lights carry no 'fired' state in the delivery contract - the parser only
+    // initialises that field, light_view() returns every pending and playing
+    // frame, the switch carry filters on time rather than on 'fired', and the
+    // player consumes the whole ordered track - so every frame of a block that
+    // was never visible has to be copied
+    for (uint16_t i = 0; i < _light_count[_refilling]; i++) {
+        if (_light_count[_playing] < SHOW_STREAM_WINDOW_FRAMES) {
+            _light[_playing][_light_count[_playing]++] = _light[_refilling][i];
+        }
+    }
+    _light_count[_refilling] = 0;
 }
 
 // switch_buffers_locked - swap windows when the playing window has been
 // consumed and the standby block is ready.  Caller holds _sem.
 void ShowStreamReader::switch_buffers_locked(uint32_t t_ms)
 {
-    rescue_tail_events_locked();
+    rescue_tail_block_locked();
 
     const uint16_t pc = _block_count[_playing];
     if (pc > 0 && t_ms >= _block[_playing][pc - 1].t_ms &&

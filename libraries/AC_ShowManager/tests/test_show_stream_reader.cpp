@@ -3,6 +3,7 @@
 #include <AP_HAL/AP_HAL.h>
 
 #include <AC_ShowManager/ShowStreamReader.h>
+#include <AC_ShowManager/ShowLightPlayer.h>
 
 #include <vector>
 #include <string.h>
@@ -956,12 +957,14 @@ TEST(ShowStreamReader, DeliversTrailingEventsWithNoPositionFrameOfTheirOwn)
     ASSERT_TRUE(r.load_and_verify(src));
     ASSERT_TRUE(r.start());
 
-    // the trailing block is refilled on the first update; its events have to
-    // be reachable from the pending array, the only path that can deliver
-    // from a block that is never played
+    // the trailing block is refilled on the first update; its events have to be
+    // moved into the playing window, the only block event_view() reads besides
+    // the pending array (which is where they must NOT go: it is emitted first,
+    // so same-t_ms frames would come out in the wrong order - see
+    // SameTimeEventsAcrossTheTailBoundaryKeepFrameOrder)
     r.update(0);
-    EXPECT_EQ(r.test_pending_event_count(), n_events)
-        << "trailing events were not migrated out of the unplayable block";
+    EXPECT_EQ(r.test_event_count(r.test_playing()), n_events)
+        << "trailing events were not moved into the playing window";
 
     EventSink sink {};
     for (uint32_t t = 0; t <= dur + 100; t += 10) {
@@ -1046,6 +1049,152 @@ TEST(ShowStreamReader, ThreadedDeliversTrailingEventsWithNoPositionFrameOfTheirO
     ASSERT_EQ(sink.n, n_events) << "trailing events were lost with the IO thread refilling";
     EXPECT_EQ(sink.t_ms[0], dur);
     EXPECT_EQ(sink.codes[0], (uint32_t)ShowFile::EVENT_CODE_CUSTOM_MIN);
+}
+
+// ------------------------------------------------------------------ //
+// trailing LIGHT delivery: the same stranding shape as the trailing
+// events, but the light track is consumed as an ordered array
+// (ShowLightPlayer scans it forwards and holds the last sample at or
+// before t), so where the rescued frames land in the sequence matters.
+
+TEST(ShowStreamReader, DeliversTrailingLightWithNoPositionFrameOfItsOwn)
+{
+    // simplest trailing-light shape: exactly one window of position frames and
+    // the show's final colour after the last position frame
+    const uint32_t n = SHOW_STREAM_WINDOW_FRAMES;
+    const uint32_t dur = n * 10;
+    std::vector<uint8_t> f = build_v3(dur);
+    for (uint32_t i = 0; i < n; i++) {
+        put_position(f, i * 10, (int32_t)(i * 100));
+    }
+    put_light(f, dur, 255);
+    finalise(f, n, 1, 0);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+
+    // the trailing block is refilled on the first update; its light has to be
+    // reachable from the view, which the reader builds from the pending array
+    // plus the playing window only
+    r.update(0);
+    const ShowFile::LightEvent *lights = nullptr;
+    uint16_t count = 0;
+    ASSERT_TRUE(r.light_view(lights, count))
+        << "the trailing light never reached light_view()";
+    uint16_t seen = 0;
+    for (uint16_t i = 0; i < count; i++) {
+        if (lights[i].t_ms == dur && lights[i].r == 255) {
+            seen++;
+        }
+    }
+    EXPECT_EQ(seen, 1U) << "the trailing light was carried more than once";
+
+    // ... and it stays visible for the rest of the show
+    bool found = false;
+    for (uint32_t t = 0; t <= dur + 100; t += 10) {
+        r.update(t);
+        if (!r.light_view(lights, count)) {
+            continue;
+        }
+        for (uint16_t i = 0; i < count; i++) {
+            if (lights[i].t_ms == dur && lights[i].r == 255) {
+                found = true;
+            }
+        }
+    }
+    EXPECT_TRUE(found) << "the trailing light disappeared again";
+    r.close();
+}
+
+TEST(ShowStreamReader, AppliesTheAuthoredFinalColourFromATrailingLight)
+{
+    // Two windows of position frames, a mid-show colour inside the second
+    // window and the show's final colour after the last position frame.  The
+    // authored path ends on the final colour: the parsed path must too, which
+    // means the rescued frame has to land at the END of the delivered track.
+    const uint32_t n_pos = 2 * SHOW_STREAM_WINDOW_FRAMES;
+    const uint32_t t_final = n_pos * 10;            // 2560, after the last position frame
+    const uint32_t dur = t_final + 10;
+    std::vector<uint8_t> f = build_v3(dur);
+    for (uint32_t i = 0; i < n_pos; i++) {
+        const uint32_t t = i * 10;
+        if (t == 2000) {
+            put_light(f, t, 10);                    // mid-show colour, in window 2
+        }
+        put_position(f, t, (int32_t)(i * 100));
+    }
+    put_light(f, t_final, 200);                     // the final colour, in the tail block
+    finalise(f, n_pos, 2, 0);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+
+    const ShowFile::LightEvent *lights = nullptr;
+    uint16_t count = 0;
+    for (uint32_t t = 0; t <= dur + 400; t += 100) {
+        r.update(t);
+        if (!r.light_view(lights, count)) {
+            continue;
+        }
+        // the track must stay in time order: ShowLightPlayer scans it forwards
+        for (uint16_t i = 1; i < count; i++) {
+            EXPECT_LE(lights[i - 1].t_ms, lights[i].t_ms)
+                << "light track out of order at t=" << t;
+        }
+    }
+    ASSERT_GT(count, 0U);
+    EXPECT_EQ(lights[count - 1].t_ms, t_final)
+        << "the trailing light is not the last sample of the track";
+    EXPECT_EQ(lights[count - 1].r, 200);
+
+    // and the player really applies it instead of holding the older colour
+    ShowLightPlayer player;
+    player.set_track(lights, count);
+    uint8_t rr = 0, gg = 0, bb = 0;
+    ASSERT_TRUE(player.evaluate(t_final + 100, rr, gg, bb));
+    EXPECT_EQ(rr, 200) << "the authored final colour was not applied";
+    r.close();
+}
+
+TEST(ShowStreamReader, SameTimeEventsAcrossTheTailBoundaryKeepFrameOrder)
+{
+    // event A is the last frame of the second position window, event B follows
+    // the last position frame and lands in the never-played tail block, and
+    // both carry the SAME t_ms: they must still be delivered in frame order
+    const uint32_t n_pos = 2 * SHOW_STREAM_WINDOW_FRAMES;
+    const uint32_t t_last = (n_pos - 1) * 10;       // 2550, the last position frame
+    const uint32_t dur = t_last + 20;
+    const uint16_t code_a = (uint16_t)ShowFile::EVENT_CODE_CUSTOM_MIN;
+    const uint16_t code_b = (uint16_t)(ShowFile::EVENT_CODE_CUSTOM_MIN + 1);
+    std::vector<uint8_t> f = build_v3(dur);
+    for (uint32_t i = 0; i < n_pos; i++) {
+        const uint32_t t = i * 10;
+        if (t == t_last) {
+            put_event(f, t, code_a, 1, 0, 0);
+        }
+        put_position(f, t, (int32_t)(i * 100));
+    }
+    put_event(f, t_last, code_b, 2, 0, 0);
+    finalise(f, n_pos, 0, 2);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+
+    EventSink sink {};
+    for (uint32_t t = 0; t <= dur + 100; t += 100) {
+        r.update(t);
+        r.event_view(t, collect_event, &sink);
+    }
+    ASSERT_EQ(sink.n, 2U);
+    EXPECT_EQ(sink.t_ms[0], t_last);
+    EXPECT_EQ(sink.t_ms[1], t_last);
+    EXPECT_EQ(sink.codes[0], (uint32_t)code_a)
+        << "same-t_ms events were reordered across the tail boundary";
+    EXPECT_EQ(sink.codes[1], (uint32_t)code_b);
+    r.close();
 }
 
 AP_GTEST_PANIC()
