@@ -648,9 +648,9 @@ const struct LogStructure Copter::log_structure[] = {
 // @LoggerMessage: SHOW
 // @Description: Drone show periodic telemetry during the performance
 // @Field: TimeUS: Time since system startup
-// @Field: GpsEpoch: GPS absolute time in microseconds since epoch (common clock across vehicles)
+// @Field: GpsE: GPS absolute time in microseconds since epoch (common clock across vehicles)
 // @Field: Stage: Show stage (ModeShow::Stage enum: 0=off,1=init,2=waiting,3=takeoff,4=performing,5=loiter,6=rtl,7=landing,8=landed,9=error)
-// @Field: ElapsedMs: Show clock in milliseconds since the show start (negative before start)
+// @Field: ElMs: Show clock in milliseconds since the show start (negative before start)
 // @Field: TN: Target north position
 // @Field: TE: Target east position
 // @Field: TD: Target down position
@@ -659,11 +659,11 @@ const struct LogStructure Copter::log_structure[] = {
 // @Field: AD: Actual down position
 // @Field: ErrXY: Horizontal tracking error
 // @Field: ErrZ: Vertical tracking error
-// @Field: MaxDevUm: Maximum path deviation declared by the show file (um), 0 if the tool did not declare one
-// @Field: FileFlags: Show file header flags (bit0 = the tool verified the position path to the tolerance)
+// @Field: Dev: Maximum path deviation declared by the show file (um), 0 if the tool did not declare one
+// @Field: Flags: Show file header flags (bit0 = the tool verified the position path to the tolerance)
 
     { LOG_SHOW_MSG, sizeof(log_Show),
-      "SHOW", "QQBIffffffffIB", "TimeUS,GpsE,Stage,ElMs,TN,TE,TD,AN,AE,AD,ErrXY,ErrZ,Dev,Flags", "ss-smmmmmmmmm-", "F-------------" },
+      "SHOW", "QQBIffffffffIB", "TimeUS,GpsE,Stage,ElMs,TN,TE,TD,AN,AE,AD,ErrXY,ErrZ,Dev,Flags", "ss-smmmmmmmm--", "F-------------" },
 
 // @LoggerMessage: SHEV
 // @Description: Drone show stage transition event
