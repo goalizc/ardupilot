@@ -1,4 +1,872 @@
-# ShowFile v3 上传基线实测证据（**未取得基线：通道 BLOCKED**）
+# ShowFile v3 上传基线实测证据（Post-fix：**基线已取得**）
+
+> 日期：2026-09-13（测量窗口 11:31–11:41 本地时间）｜ 计划：`2026-09-13-showfile-stage3-upload-channel.md`（Task 4）｜
+> spec：`docs/superpowers/specs/2026-09-13-showfile-v3-and-upload-design.md`（§5.5–§5.6、§7.2–§7.5、§8.1）
+> 分支：show-mode（未切换、未推送）
+> **测量时提交：`76e1baf184ca3c160a6644749842d8487d24cd80`**（三个阻断修复全部在树中：
+> F1 `a3fbe712c7`、F3 `4987fd7481`、F2 `5387c7d3db`，外加 `76e1baf184` 的测试断言收紧）
+> 环境：WSL2、Node `v26.8.1`、`nproc` = 16、`MemTotal` = 4008128 kB（约 3.9 GB；空闲可用约 2.7–2.8 GB）
+> 二进制：`build/sitl/bin/arducopter`（mtime `2026-09-13T08:51:51`）
+> 工具：出厂工具 `Tools/show_gcs/tools/upload_bench.js`、`tools/fleet_probe.js`、
+> `tools/sitl_fleet_up.sh`（**没有使用任何 scratch 探针**）
+> **本文档取代第一轮的 BLOCKED 版本。** 第一轮的记录（F1/F2/F3 根因分析与诊断复现）逐字保留在
+> §附录 B，仅作为根因档案，**其中所有数字都已作废、不得再作为基线引用**。
+
+**结论先行：基线已取得。** 出厂工具在 1 / 3 / 10 机上的 6 次上传全部 `ok`、`failed: 0`，
+上传后机上文件字节数与内容逐字节核对无误。瓶颈是**往返次数（round trips）**，不是字节数：
+439 KB 对 29 KB 的字节比是 **15.14×**、分片比 **15.05×**、往返比 **14.83×**，而单机池化墙钟比只有
+**13.72×**；折算到**每次往返**，两档分别是 **6.97 ms** 与 **6.45 ms**（相差 8%）——成本几乎只跟
+往返次数走，与字节数无关。1 / 3 / 10 机的池化墙钟几乎不随飞机数变化（29 KB：885 → 837 → 857 ms；
+439 KB：12146 → 12049 → 11876 ms），说明在这台机器上 ≤10 架时**每架独立、完全并行**。
+
+**100 机一档没有取得可用数字**（不是被省略）：100 架 SITL 能全部启动、全部被探针看到、全部对
+`OPEN_FILE_WO` 作出应答（100 个 0 字节文件被创建），但这台机器**无法实时运行 100 个仿真实例**
+（load average 从 46 涨到 256，16 核），20 s 超时内没有任何一架完成一个 WRITE 分片。作为对照，
+同一条 `--drones 10 --concurrency 10` 命令在 10 架机队上 857 ms 全部成功，在 100 架机队上
+10/10 全部超时。该失败是**仿真器侧的 CPU 饥饿**，不是上传通道缺陷（§7.1）。
+
+## 1. 环境与命令
+
+### 1.1 机队（四次启动）
+
+```bash
+# 第一轮（1 机档）：3 架
+/home/goalizc/ardupilot/Tools/show_gcs/tools/sitl_fleet_up.sh 3 14650
+# 第二轮（3 机池化）：3 架，重新起（脚本启动时清掉每实例的 show/show.bin）
+/home/goalizc/ardupilot/Tools/show_gcs/tools/sitl_fleet_up.sh 3 14650
+# 第三轮（10 机池化）：10 架
+/home/goalizc/ardupilot/Tools/show_gcs/tools/sitl_fleet_up.sh 10 14650
+# 第四轮（100 机尝试）：100 架
+/home/goalizc/ardupilot/Tools/show_gcs/tools/sitl_fleet_up.sh 100 14650
+
+# 每轮启动后等它们入网（心跳激活 udpclient）
+cd /home/goalizc/ardupilot/Tools/show_gcs && node tools/fleet_probe.js <N> 14650 60
+```
+
+sysid ↔ 实例工作目录（由 `sitl.out` 首行确认，例如 `sitl/fleet_udp/0/sitl.out:1:Setting MAV_SYSID=1`，
+本轮 100 机启动时 100 个目录全部确认到 `MAV_SYSID=<i+1>`）：
+
+| sysid | SITL 工作目录（= 机上 `/` 的根） |
+|---|---|
+| 1 | `/home/goalizc/ardupilot/sitl/fleet_udp/0` |
+| 2 | `/home/goalizc/ardupilot/sitl/fleet_udp/1` |
+| 3 | `/home/goalizc/ardupilot/sitl/fleet_udp/2` |
+| … | … |
+| 100 | `/home/goalizc/ardupilot/sitl/fleet_udp/99` |
+
+### 1.2 实测用的完整参数（8 次出厂工具运行，逐条照抄）
+
+```bash
+cd /home/goalizc/ardupilot/Tools/show_gcs
+# R1 1 机 × 29 KB（先小）
+node tools/upload_bench.js --drones 1  --kb 29  --concurrency 1  --wait 30
+# R2 1 机 × 439 KB（后大）
+node tools/upload_bench.js --drones 1  --kb 439 --concurrency 1  --wait 30
+# R3 3 机 × 29 KB
+node tools/upload_bench.js --drones 3  --kb 29  --concurrency 3  --wait 30
+# R4 3 机 × 439 KB
+node tools/upload_bench.js --drones 3  --kb 439 --concurrency 3  --wait 30
+# R5 10 机 × 29 KB
+node tools/upload_bench.js --drones 10 --kb 29  --concurrency 10 --wait 60
+# R6 10 机 × 439 KB
+node tools/upload_bench.js --drones 10 --kb 439 --concurrency 10 --wait 60
+# R7 100 机 × 29 KB（尝试；失败）
+node tools/upload_bench.js --drones 100 --kb 29 --concurrency 100 --wait 120
+# R8 诊断对照（不是基线行）：在 100 架机队里只选 10 架、并发 10，同一条 R5 命令
+node tools/upload_bench.js --drones 10 --kb 29 --concurrency 10 --wait 60
+```
+
+出厂工具的默认值（本次只在上面显式给出的地方改动）：`--port 14650`、`--timeout 20000`、
+`--path /show/show.bin`、`CHUNK = 239`（`fleet/uploader.js:10`）。
+
+顺序约束（小 → 大）在**每一代机队内**都遵守：R1→R2、R3→R4、R5→R6 都是 29 KB 先、439 KB 后
+（100 机那轮 29 KB 就失败了，按顺序约束 439 KB 不再跑）。`OpenFileWO` 用 `O_WRONLY|O_CREAT`
+且**没有 `O_TRUNC`**（`GCS_FTP.cpp:447-470`），小文件覆盖大文件会留下陈旧尾巴——所以"先小后大"
+是硬约束，且本轮 3 机 / 10 机两代机队在同一批飞机上先写 29696 B、再写 449536 B，
+**每一步都现场核对了落盘大小**（§3），没有留下陈旧尾巴。
+
+### 1.3 机队怎么停的、临时状态怎么清的
+
+每轮测量结束用 `job_kill` 取消启动机队的后台任务（脚本 `sitl_fleet_up.sh:29-32` 的
+`EXIT/INT/TERM` trap 会 `kill` 它起的所有子进程），然后**用功能方式验证**（本沙箱每次命令
+各在自己的 PID 命名空间里，`pgrep` 看不到别的任务，所以用探针 + load 衰减验证）：
+
+```bash
+cd /home/goalizc/ardupilot/Tools/show_gcs && node tools/fleet_probe.js <N> 14650 12
+```
+
+```text
+# 第一代 3 机机队（R1/R2 之后）停掉
+[timeout after 12s: 0/3] vehicles=0 elapsed=12s
+# 第二代 3 机机队（R3/R4 之后）停掉
+[timeout after 12s: 0/3] vehicles=0 elapsed=12s
+# 10 机机队（R5/R6 之后）停掉
+[timeout after 12s: 0/10] vehicles=0 elapsed=12s
+# 100 机机队（R7/R8 之后）停掉
+[timeout after 15s: 0/100] vehicles=0 elapsed=15s
+```
+
+系统 load 也随之回落（100 机停掉后 `uptime`：256 → 182 → 79），与"进程真的没了"一致。
+
+清理（本任务创建的一切都删掉）：
+
+```bash
+cd /home/goalizc/ardupilot
+find sitl/fleet_udp -name show.bin | wc -l      # 清理前：100
+rm -f  sitl/fleet_udp/*/show/show.bin           # 删掉所有 show 文件
+rmdir  sitl/fleet_udp/*/show 2>/dev/null        # 删掉本轮新建的 show/ 目录
+for i in $(seq 3 99); do rm -rf "sitl/fleet_udp/$i"; done   # 删掉 10/100 机新增的实例目录
+find sitl/fleet_udp -name show.bin -o -name show -type d | wc -l   # 清理后：0
+rm -rf /tmp/rssprobe                            # 单实例内存测量用的临时目录
+```
+
+另外为估算 100 机可行性，在 `/tmp/rssprobe` 里单独起过 **1 个**临时 SITL
+（`-I 200`、端口 14660），用 `ps -o rss=` 量到 RSS = 9600 kB，随后 `kill` 并确认进程消失。
+清理后 `sitl/fleet_udp/` 只剩测量前就存在的 `0/ 1/ 2/` 三个目录。
+
+## 2. 原始输出（出厂工具，逐字保留，未改数字）
+
+> 每段都是 `... | tee <文件>` 的完整 stdout。`EXIT=` 是管道左侧 `upload_bench.js` 的退出码，
+> 在代码块外单独照抄。
+
+### 2.1 R1 — 1 机 × 29 KB × concurrency 1（sys2）
+
+```bash
+node tools/upload_bench.js --drones 1 --kb 29 --concurrency 1 --wait 30
+```
+
+```text
+bench: 1 vehicle(s), 29 KB (29696 B, 125 chunks, 127 round trips/drone), concurrency 1
+  sys2 ok 885 ms
+{
+  "drones": 1,
+  "ok": 1,
+  "failed": 0,
+  "bytes": 29696,
+  "chunks": 125,
+  "roundTrips": 127,
+  "wallMs": 885,
+  "perDroneMs": 885,
+  "poolWallMs": 885,
+  "concurrency": 1,
+  "kb": 29,
+  "wallMsMeaning": "slowest single-drone attempt, timeouts included",
+  "poolWallMsMeaning": "whole pool, first launch to last completion"
+}
+```
+
+`EXIT=0`
+
+### 2.2 R2 — 1 机 × 439 KB × concurrency 1（sys3）
+
+```bash
+node tools/upload_bench.js --drones 1 --kb 439 --concurrency 1 --wait 30
+```
+
+```text
+bench: 1 vehicle(s), 439 KB (449536 B, 1881 chunks, 1883 round trips/drone), concurrency 1
+  sys3 ok 12145 ms
+{
+  "drones": 1,
+  "ok": 1,
+  "failed": 0,
+  "bytes": 449536,
+  "chunks": 1881,
+  "roundTrips": 1883,
+  "wallMs": 12145,
+  "perDroneMs": 12145,
+  "poolWallMs": 12146,
+  "concurrency": 1,
+  "kb": 439,
+  "wallMsMeaning": "slowest single-drone attempt, timeouts included",
+  "poolWallMsMeaning": "whole pool, first launch to last completion"
+}
+```
+
+`EXIT=0`
+
+### 2.3 R3 — 3 机 × 29 KB × concurrency 3
+
+```bash
+node tools/upload_bench.js --drones 3 --kb 29 --concurrency 3 --wait 30
+```
+
+```text
+bench: 3 vehicle(s), 29 KB (29696 B, 125 chunks, 127 round trips/drone), concurrency 3
+  sys1 ok 825 ms
+  sys2 ok 829 ms
+  sys3 ok 835 ms
+{
+  "drones": 3,
+  "ok": 3,
+  "failed": 0,
+  "bytes": 89088,
+  "chunks": 375,
+  "roundTrips": 381,
+  "wallMs": 835,
+  "perDroneMs": 830,
+  "poolWallMs": 837,
+  "concurrency": 3,
+  "kb": 29,
+  "wallMsMeaning": "slowest single-drone attempt, timeouts included",
+  "poolWallMsMeaning": "whole pool, first launch to last completion"
+}
+```
+
+`EXIT=0`
+
+### 2.4 R4 — 3 机 × 439 KB × concurrency 3
+
+```bash
+node tools/upload_bench.js --drones 3 --kb 439 --concurrency 3 --wait 30
+```
+
+```text
+bench: 3 vehicle(s), 439 KB (449536 B, 1881 chunks, 1883 round trips/drone), concurrency 3
+  sys1 ok 11847 ms
+  sys2 ok 11957 ms
+  sys3 ok 12048 ms
+{
+  "drones": 3,
+  "ok": 3,
+  "failed": 0,
+  "bytes": 1348608,
+  "chunks": 5643,
+  "roundTrips": 5649,
+  "wallMs": 12048,
+  "perDroneMs": 11951,
+  "poolWallMs": 12049,
+  "concurrency": 3,
+  "kb": 439,
+  "wallMsMeaning": "slowest single-drone attempt, timeouts included",
+  "poolWallMsMeaning": "whole pool, first launch to last completion"
+}
+```
+
+`EXIT=0`
+
+### 2.5 R5 — 10 机 × 29 KB × concurrency 10
+
+```bash
+node tools/upload_bench.js --drones 10 --kb 29 --concurrency 10 --wait 60
+```
+
+```text
+bench: 10 vehicle(s), 29 KB (29696 B, 125 chunks, 127 round trips/drone), concurrency 10
+  sys9 ok 845 ms
+  sys10 ok 821 ms
+  sys1 ok 855 ms
+  sys2 ok 819 ms
+  sys3 ok 832 ms
+  sys4 ok 836 ms
+  sys5 ok 794 ms
+  sys6 ok 847 ms
+  sys7 ok 825 ms
+  sys8 ok 852 ms
+{
+  "drones": 10,
+  "ok": 10,
+  "failed": 0,
+  "bytes": 296960,
+  "chunks": 1250,
+  "roundTrips": 1270,
+  "wallMs": 855,
+  "perDroneMs": 833,
+  "poolWallMs": 857,
+  "concurrency": 10,
+  "kb": 29,
+  "wallMsMeaning": "slowest single-drone attempt, timeouts included",
+  "poolWallMsMeaning": "whole pool, first launch to last completion"
+}
+```
+
+`EXIT=0`
+
+### 2.6 R6 — 10 机 × 439 KB × concurrency 10
+
+```bash
+node tools/upload_bench.js --drones 10 --kb 439 --concurrency 10 --wait 60
+```
+
+```text
+bench: 10 vehicle(s), 439 KB (449536 B, 1881 chunks, 1883 round trips/drone), concurrency 10
+  sys1 ok 11798 ms
+  sys2 ok 11846 ms
+  sys3 ok 11874 ms
+  sys4 ok 11783 ms
+  sys5 ok 11827 ms
+  sys6 ok 11836 ms
+  sys7 ok 11824 ms
+  sys8 ok 11870 ms
+  sys9 ok 11784 ms
+  sys10 ok 11821 ms
+{
+  "drones": 10,
+  "ok": 10,
+  "failed": 0,
+  "bytes": 4495360,
+  "chunks": 18810,
+  "roundTrips": 18830,
+  "wallMs": 11874,
+  "perDroneMs": 11826,
+  "poolWallMs": 11876,
+  "concurrency": 10,
+  "kb": 439,
+  "wallMsMeaning": "slowest single-drone attempt, timeouts included",
+  "poolWallMsMeaning": "whole pool, first launch to last completion"
+}
+```
+
+`EXIT=0`
+
+### 2.7 R7 — 100 机 × 29 KB × concurrency 100（**失败**，100/100 超时）
+
+```bash
+node tools/upload_bench.js --drones 100 --kb 29 --concurrency 100 --wait 120
+```
+
+```text
+bench: 100 vehicle(s), 29 KB (29696 B, 125 chunks, 127 round trips/drone), concurrency 100
+  sys35 FAIL 20036 ms timeout
+  sys36 FAIL 20034 ms timeout
+  sys58 FAIL 20034 ms timeout
+  sys67 FAIL 20021 ms timeout
+  sys3 FAIL 20026 ms timeout
+  sys81 FAIL 20026 ms timeout
+  sys14 FAIL 20042 ms timeout
+  sys72 FAIL 20041 ms timeout
+  sys2 FAIL 20041 ms timeout
+  sys56 FAIL 20042 ms timeout
+  sys54 FAIL 20042 ms timeout
+  sys100 FAIL 20042 ms timeout
+  sys62 FAIL 20042 ms timeout
+  sys20 FAIL 20042 ms timeout
+  sys59 FAIL 20042 ms timeout
+  sys48 FAIL 20042 ms timeout
+  sys32 FAIL 20041 ms timeout
+  sys4 FAIL 20041 ms timeout
+  sys41 FAIL 20026 ms timeout
+  sys40 FAIL 20018 ms timeout
+  sys71 FAIL 20015 ms timeout
+  sys70 FAIL 20106 ms timeout
+  sys66 FAIL 20094 ms timeout
+  sys89 FAIL 20094 ms timeout
+  sys37 FAIL 20094 ms timeout
+  sys85 FAIL 20094 ms timeout
+  sys69 FAIL 20094 ms timeout
+  sys1 FAIL 20094 ms timeout
+  sys63 FAIL 20094 ms timeout
+  sys78 FAIL 20094 ms timeout
+  sys80 FAIL 20094 ms timeout
+  sys39 FAIL 20094 ms timeout
+  sys43 FAIL 20094 ms timeout
+  sys75 FAIL 20094 ms timeout
+  sys11 FAIL 20093 ms timeout
+  sys27 FAIL 20093 ms timeout
+  sys83 FAIL 20093 ms timeout
+  sys79 FAIL 20093 ms timeout
+  sys98 FAIL 20093 ms timeout
+  sys10 FAIL 20093 ms timeout
+  sys84 FAIL 20093 ms timeout
+  sys96 FAIL 20093 ms timeout
+  sys29 FAIL 20093 ms timeout
+  sys16 FAIL 20093 ms timeout
+  sys25 FAIL 20093 ms timeout
+  sys34 FAIL 20093 ms timeout
+  sys45 FAIL 20093 ms timeout
+  sys7 FAIL 20093 ms timeout
+  sys52 FAIL 20093 ms timeout
+  sys97 FAIL 20093 ms timeout
+  sys22 FAIL 20093 ms timeout
+  sys99 FAIL 20084 ms timeout
+  sys8 FAIL 20084 ms timeout
+  sys23 FAIL 20084 ms timeout
+  sys49 FAIL 20084 ms timeout
+  sys33 FAIL 20084 ms timeout
+  sys73 FAIL 20084 ms timeout
+  sys44 FAIL 20084 ms timeout
+  sys57 FAIL 20084 ms timeout
+  sys24 FAIL 20084 ms timeout
+  sys53 FAIL 20084 ms timeout
+  sys87 FAIL 20084 ms timeout
+  sys28 FAIL 20084 ms timeout
+  sys5 FAIL 20083 ms timeout
+  sys93 FAIL 20083 ms timeout
+  sys65 FAIL 20083 ms timeout
+  sys19 FAIL 20083 ms timeout
+  sys13 FAIL 20083 ms timeout
+  sys86 FAIL 20083 ms timeout
+  sys60 FAIL 20083 ms timeout
+  sys55 FAIL 20083 ms timeout
+  sys9 FAIL 20083 ms timeout
+  sys77 FAIL 20083 ms timeout
+  sys30 FAIL 20083 ms timeout
+  sys17 FAIL 20083 ms timeout
+  sys6 FAIL 20083 ms timeout
+  sys26 FAIL 20083 ms timeout
+  sys15 FAIL 20083 ms timeout
+  sys74 FAIL 20083 ms timeout
+  sys38 FAIL 20083 ms timeout
+  sys51 FAIL 20083 ms timeout
+  sys95 FAIL 20083 ms timeout
+  sys76 FAIL 20083 ms timeout
+  sys46 FAIL 20082 ms timeout
+  sys68 FAIL 20082 ms timeout
+  sys82 FAIL 20082 ms timeout
+  sys92 FAIL 20082 ms timeout
+  sys18 FAIL 20082 ms timeout
+  sys91 FAIL 20082 ms timeout
+  sys64 FAIL 20082 ms timeout
+  sys21 FAIL 20082 ms timeout
+  sys31 FAIL 20082 ms timeout
+  sys12 FAIL 20082 ms timeout
+  sys88 FAIL 20082 ms timeout
+  sys90 FAIL 20082 ms timeout
+  sys42 FAIL 20081 ms timeout
+  sys47 FAIL 20081 ms timeout
+  sys61 FAIL 20081 ms timeout
+  sys94 FAIL 20081 ms timeout
+  sys50 FAIL 20062 ms timeout
+{
+  "drones": 100,
+  "ok": 0,
+  "failed": 100,
+  "bytes": 2969600,
+  "chunks": 12500,
+  "roundTrips": 12700,
+  "wallMs": 20106,
+  "perDroneMs": 0,
+  "poolWallMs": 20193,
+  "concurrency": 100,
+  "kb": 29,
+  "wallMsMeaning": "slowest single-drone attempt, timeouts included",
+  "poolWallMsMeaning": "whole pool, first launch to last completion"
+}
+```
+
+`EXIT=1`
+
+> 这一行的 `chunks: 12500` / `roundTrips: 12700` 是**计划值**（`summarise` 按每机计划累加），
+> **不是实际完成的往返**：`ok: 0`，实际只完成了 100 次 OPEN（§3.7）。
+
+### 2.8 R8 — 诊断对照（100 架机队里选 10 架 × 29 KB × concurrency 10，**不是基线行**）
+
+同一条 R5 命令，唯一差别是机队里有 100 架而不是 10 架。
+
+```bash
+node tools/upload_bench.js --drones 10 --kb 29 --concurrency 10 --wait 60
+```
+
+```text
+bench: 10 vehicle(s), 29 KB (29696 B, 125 chunks, 127 round trips/drone), concurrency 10
+  sys87 FAIL 20004 ms timeout
+  sys12 FAIL 20002 ms timeout
+  sys16 FAIL 20002 ms timeout
+  sys89 FAIL 20002 ms timeout
+  sys9 FAIL 20003 ms timeout
+  sys92 FAIL 20003 ms timeout
+  sys75 FAIL 20003 ms timeout
+  sys83 FAIL 20003 ms timeout
+  sys86 FAIL 20004 ms timeout
+  sys82 FAIL 20003 ms timeout
+{
+  "drones": 10,
+  "ok": 0,
+  "failed": 10,
+  "bytes": 296960,
+  "chunks": 1250,
+  "roundTrips": 1270,
+  "wallMs": 20004,
+  "perDroneMs": 0,
+  "poolWallMs": 20041,
+  "concurrency": 10,
+  "kb": 29,
+  "wallMsMeaning": "slowest single-drone attempt, timeouts included",
+  "poolWallMsMeaning": "whole pool, first launch to last completion"
+}
+```
+
+`EXIT=1`
+
+## 3. 机上落盘（不能只看 ACK）：实际路径与 `ls -l`
+
+机上路径 = **SITL 进程工作目录** + 请求路径。请求是 `/show/show.bin`（`fleet/uploader.js:11`），
+所以 sys1/2/3 的目标分别是 `sitl/fleet_udp/0|1|2/show/show.bin`。映射依据：
+`libraries/AP_Filesystem/AP_Filesystem_posix.cpp:55-64`（SITL 下 `map_filename` 把开头的 `/`
+去掉，即相对 cwd）。**仓库根的 `show/show.bin` 与本轮无关**：它是 175 字节、mtime 08:51 的旧
+SITL（cwd = 仓库根）留下的陈旧产物，本轮从未写入（§3.6）。
+
+每次上传后都跑（任务书 Step 3 的命令）：
+
+```bash
+find /home/goalizc/ardupilot/sitl/fleet_udp -name show.bin -printf '%p %s bytes\n' | sort
+ls -l /home/goalizc/ardupilot/sitl/fleet_udp/*/show/
+```
+
+### 3.1 R1（29 KB → sys2，`1/`）之后
+
+```text
+sitl/fleet_udp/1/show/show.bin 29696 bytes
+```
+
+```text
+sitl/fleet_udp/0/show/:
+总计 0
+
+sitl/fleet_udp/1/show/:
+总计 32
+-rw-r--r-- 1 goalizc goalizc 29696  9月13日 11:31 show.bin
+
+sitl/fleet_udp/2/show/:
+总计 0
+```
+
+任务书给的 `ls -l /home/goalizc/ardupilot/show/show.bin || find ...` 命令在本机**命中前者**
+（陈旧产物存在），输出为：
+
+```text
+-rw-r--r-- 1 goalizc goalizc 175  9月13日 08:51 /home/goalizc/ardupilot/show/show.bin
+```
+
+即：那条命令因为 `ls` 成功而短路，**它证明的只是旧产物存在**；真实落盘事实以 `find` 的
+`sitl/fleet_udp/1/show/show.bin 29696 bytes` 为准。
+
+### 3.2 R2（439 KB → sys3，`2/`）之后
+
+```text
+sitl/fleet_udp/1/show/show.bin 29696 bytes
+sitl/fleet_udp/2/show/show.bin 449536 bytes
+```
+
+```text
+sitl/fleet_udp/0/show/:
+总计 0
+
+sitl/fleet_udp/1/show/:
+总计 32
+-rw-r--r-- 1 goalizc goalizc 29696  9月13日 11:31 show.bin
+
+sitl/fleet_udp/2/show/:
+总计 440
+-rw-r--r-- 1 goalizc goalizc 449536  9月13日 11:31 show.bin
+```
+
+**内容校验**（不只比大小）：出厂工具写的是确定性序列 `i & 0xff`（`makeBenchBuffer`），
+所以可以把机上文件与期望序列逐字节比较：
+
+```bash
+node -e '
+const fs=require("fs");
+for (const [p,n] of [["sitl/fleet_udp/1/show/show.bin",29696],["sitl/fleet_udp/2/show/show.bin",449536]]) {
+  const b=fs.readFileSync(p);
+  let ok=b.length===n;
+  for (let i=0;ok&&i<b.length;i++) if (b[i]!==(i&0xff)) ok=false;
+  console.log(p, b.length, "content-matches-expected:", ok);
+}'
+```
+
+```text
+sitl/fleet_udp/1/show/show.bin 29696 content-matches-expected: true
+sitl/fleet_udp/2/show/show.bin 449536 content-matches-expected: true
+```
+
+### 3.3 R3 / R4（3 机，先 29 KB 再 439 KB）之后
+
+```text
+# R3 之后（3 机各 29696 B）
+sitl/fleet_udp/0/show/show.bin 29696 bytes
+sitl/fleet_udp/1/show/show.bin 29696 bytes
+sitl/fleet_udp/2/show/show.bin 29696 bytes
+
+# R4 之后（同一批飞机改写成 449536 B——小→大，整文件被覆盖，没有陈旧尾巴）
+sitl/fleet_udp/0/show/show.bin 449536 bytes
+sitl/fleet_udp/1/show/show.bin 449536 bytes
+sitl/fleet_udp/2/show/show.bin 449536 bytes
+```
+
+### 3.4 R5 / R6（10 机，先 29 KB 再 439 KB）之后
+
+```text
+# R5（10 机 × 29 KB）之后
+sitl/fleet_udp/0/show/show.bin 29696 bytes
+sitl/fleet_udp/1/show/show.bin 29696 bytes
+sitl/fleet_udp/2/show/show.bin 29696 bytes
+sitl/fleet_udp/3/show/show.bin 29696 bytes
+sitl/fleet_udp/4/show/show.bin 29696 bytes
+sitl/fleet_udp/5/show/show.bin 29696 bytes
+sitl/fleet_udp/6/show/show.bin 29696 bytes
+sitl/fleet_udp/7/show/show.bin 29696 bytes
+sitl/fleet_udp/8/show/show.bin 29696 bytes
+sitl/fleet_udp/9/show/show.bin 29696 bytes
+
+# R6（10 机 × 439 KB）之后：同一批飞机改写成 449536 B
+sitl/fleet_udp/0/show/show.bin 449536 bytes
+sitl/fleet_udp/1/show/show.bin 449536 bytes
+sitl/fleet_udp/2/show/show.bin 449536 bytes
+sitl/fleet_udp/3/show/show.bin 449536 bytes
+sitl/fleet_udp/4/show/show.bin 449536 bytes
+sitl/fleet_udp/5/show/show.bin 449536 bytes
+sitl/fleet_udp/6/show/show.bin 449536 bytes
+sitl/fleet_udp/7/show/show.bin 449536 bytes
+sitl/fleet_udp/8/show/show.bin 449536 bytes
+sitl/fleet_udp/9/show/show.bin 449536 bytes
+```
+
+R6 之后对全部 10 个文件做了与 §3.2 相同的逐字节内容校验，结果：
+
+```text
+sitl/fleet_udp/0/show/show.bin 449536 content-ok: true
+sitl/fleet_udp/1/show/show.bin 449536 content-ok: true
+sitl/fleet_udp/2/show/show.bin 449536 content-ok: true
+sitl/fleet_udp/3/show/show.bin 449536 content-ok: true
+sitl/fleet_udp/4/show/show.bin 449536 content-ok: true
+sitl/fleet_udp/5/show/show.bin 449536 content-ok: true
+sitl/fleet_udp/6/show/show.bin 449536 content-ok: true
+sitl/fleet_udp/7/show/show.bin 449536 content-ok: true
+sitl/fleet_udp/8/show/show.bin 449536 content-ok: true
+sitl/fleet_udp/9/show/show.bin 449536 content-ok: true
+ALL true
+```
+
+### 3.5 每次机队启动时 `show/show.bin` 都被清掉（F2 的落盘行为）
+
+三代机队（3 / 3 / 10 / 100 共四次启动）在启动后立刻检查：
+
+```bash
+find sitl/fleet_udp -name show.bin -printf '%p %s bytes\n'   # 无输出
+```
+
+无输出 = 每一代机队都是"干净开局"，与 `sitl_fleet_up.sh:49-55` 的
+`mkdir -p "$dir/show"` + `rm -f "$dir/show/show.bin"` 一致。
+
+### 3.6 仓库根 `show/show.bin`（陈旧产物，未使用）
+
+```text
+-rw-r--r-- 1 goalizc goalizc 175  9月13日 08:51 /home/goalizc/ardupilot/show/show.bin
+```
+
+mtime 08:51 早于本轮测量窗口（11:31–11:41），大小 175 B 与本轮任何一次上传都不匹配。
+**它不是本轮任何一次上传的落盘结果。**
+
+### 3.7 R7（100 机，失败）之后：100 个 0 字节文件
+
+```text
+sitl/fleet_udp/0/show/show.bin 0 bytes
+sitl/fleet_udp/10/show/show.bin 0 bytes
+...
+total files: 100
+```
+
+100 个文件**全部存在且为 0 字节** → 100/100 的 `OPEN_FILE_WO` 都被固件接受并执行了
+（F1/F2 的修复在 100 机规模上成立），但 20 s 内**没有一个 WRITE 分片落盘**，
+说明超时不是"路径不通"，而是应答/数据帧没能在超时内往返（§7.1）。
+R8（100 架里选 10 架）之后，落盘分布是：`95 × 0 B`、`2 × 239 B`、`3 × 478 B`——
+有个别飞机在 20 s 内推进了 1–2 个分片，进一步说明是"极慢"而不是"完全不通"。
+
+## 4. 对照表：439 KB vs 29 KB × 1 / 3 / 10 /（100 尝试）
+
+列按任务书要求给 `roundTrips`、`poolWallMs`、`perDroneMs`、`failed`；另附 `ok` / `wallMs` 便于核对。
+`roundTrips`/`chunks` 是 JSON 里打印的值（`summarise` 按每机计划累加，**是计划值**）。
+
+| 文件 | 机队 | `ok` | `failed` | `chunks`（总） | `roundTrips`（总） | `poolWallMs` | `perDroneMs` | `wallMs` | 来源 |
+|---|---|---|---|---|---|---|---|---|---|
+| 29 KB | 1 | 1 | 0 | 125 | 127 | 885 | 885 | 885 | §2.1 R1 |
+| 439 KB | 1 | 1 | 0 | 1881 | 1883 | 12146 | 12145 | 12145 | §2.2 R2 |
+| 29 KB | 3 | 3 | 0 | 375 | 381 | 837 | 830 | 835 | §2.3 R3 |
+| 439 KB | 3 | 3 | 0 | 5643 | 5649 | 12049 | 11951 | 12048 | §2.4 R4 |
+| 29 KB | 10 | 10 | 0 | 1250 | 1270 | 857 | 833 | 855 | §2.5 R5 |
+| 439 KB | 10 | 10 | 0 | 18810 | 18830 | 11876 | 11826 | 11874 | §2.6 R6 |
+| 29 KB | 100 | **0** | **100** | 12500（计划） | 12700（计划） | 20193 | 0 | 20106 | §2.7 R7（全部 `timeout`） |
+| 439 KB | 100 | — | — | — | — | — | — | — | **未跑**（顺序约束小→大，29 KB 已失败；且该机队不实时，见 §7.1） |
+
+折算成**每次上传、每架飞机**（消除机队规模）：
+
+| 文件 | 机数 | 往返/机 | `poolWallMs` | 每次往返 | 有效吞吐/机 |
+|---|---|---|---|---|---|
+| 29 KB | 1 | 127 | 885 | 6.97 ms | 33.6 kB/s |
+| 439 KB | 1 | 1883 | 12146 | 6.45 ms | 37.0 kB/s |
+| 29 KB | 10 | 127 | 857 | 6.75 ms（池化口径） | 34.6 kB/s |
+| 439 KB | 10 | 1883 | 11876 | 6.31 ms（池化口径） | 37.9 kB/s |
+
+（kB = 1000 B；"池化口径"= `poolWallMs` ÷ 每机往返数，因为在 10 机时 10 条会话是并行的，
+这个值代表"每条会话一次往返"的等效成本。）
+
+## 5. 结论：瓶颈是**往返次数**，不是字节
+
+同一台机器、同一协议、出厂工具，1 机档的两行（§2.1 / §2.2）：
+
+| | 29 KB | 439 KB | 比值 |
+|---|---|---|---|
+| 字节 | 29696 | 449536 | **15.14×** |
+| `chunks`（分片） | 125 | 1881 | 15.05× |
+| `roundTrips`（= chunks + 2） | 127 | 1883 | **14.83×** |
+| `poolWallMs`（单机） | 885 | 12146 | **13.72×** |
+| **每次往返**（`poolWallMs` ÷ 往返） | **6.97 ms** | **6.45 ms** | **0.93×** |
+| 有效吞吐（字节 ÷ 时间） | 33.6 kB/s | 37.0 kB/s | 1.10× |
+
+算式（全部用表里的观测值，未做任何外推）：
+
+* 字节涨 15.14×，往返涨 14.83×，耗时只涨 13.72×；
+* 两档的**每次往返成本几乎相同**（6.97 ms vs 6.45 ms，差 8%，且小文件那档更贵——
+  因为 125 个分片里 OPEN/TERMINATE 与首包的固定开销占比更大）；
+* 有效吞吐在两档几乎相同（33.6 → 37.0 kB/s），说明链路**不是带宽受限**，而是**延迟受限**：
+  每个 WRITE 只带 239 B（固件 FAB 的 `size` 是 `uint8`，`fleet/uploader.js:6-9`），
+  而一个分片要等一个完整往返（`fleet/uploader.js` 是严格 stop-and-wait，一次只有一个 WRITE 在途）。
+  239 B ÷ 6.5 ms ≈ **37 kB/s 就是这条链路的天花板**，与文件大小无关。
+
+机队维度（§2.3–§2.6）进一步确认：**≤10 架时每架独立、池化墙钟不随飞机数增长**。
+
+| 文件 | 1 机 | 3 机 | 10 机 |
+|---|---|---|---|
+| 29 KB `poolWallMs` | 885 ms | 837 ms | 857 ms |
+| 439 KB `poolWallMs` | 12146 ms | 12049 ms | 11876 ms |
+| 29 KB 池化往返速率 | 143.5 往返/s | 455 往返/s | 1482 往返/s |
+| 439 KB 池化往返速率 | 155.0 往返/s | 469 往返/s | 1586 往返/s |
+
+10 机池化速率 ≈ 单机的 10 倍（1482/143.5 = 10.3×；1586/155.0 = 10.2×），即**10 条会话完全并行、
+没有相互拖慢**。所以"上传慢"的唯一杠杆是**减少每架飞机的往返次数**，或**把每次往返的等待摊薄
+（流水线 depth > 1）**；单纯压缩字节只有在它**按比例减少分片数**时才等价有效——因为
+`chunks = ceil(bytes/239)`，这两者在这条 stop-and-wait 链路上是同一件事。
+
+## 6. 建议（据本轮实测给出，不拍板）
+
+### 6.1 ε 默认值：**维持 spec §5.5 的 1 cm**
+
+* 实测支撑：ε = 1 cm 对应的 v3 典型档（≈29 KB / 125 分片）**单机 885 ms、10 机池化 857 ms**
+  （§2.1、§2.5），每架飞机的上传时间不到 1 秒——本轮没有任何"必须放宽 ε"的压力。
+* 换算（spec §5.6）：`Δt ≤ √(8·R·ε)/v` → 采样间隔 ∝ √ε → 样本数（≈分片数）∝ 1/√ε。
+  因此 ε 从 1 cm 放宽到 3 cm 只把分片数降到 `1/√3` ≈ **−42%**（125 → 约 72 片），
+  单机时间从 885 ms 降到约 **0.51 s**（按 §5 的 6.97 ms/往返折算，是**估算**不是实测）。
+  想让 29 KB 变成 3 KB 需要 ε 放大约 100 倍——远超 §5.5 的 10 cm 上限，不可行。
+* 结论：**默认 1 cm；把"放宽 ε"留作千架时的操作杠杆**，且它只能带来约 40% 量级的收益，
+  不是数量级杠杆。
+
+### 6.2 分片策略：**`CHUNK = 239` 不动，第一优先是流水线（depth > 1）**
+
+* 239 B 是协议上限（`uint8 size` 字段），**不能加大**；本轮 125/1881 分片在固件侧全部正常
+  （含末片余数：449536 = 1880×239 + 216），没有出现分片相关 NAK。
+* 真正的杠杆是 spec §7.3 的**请求流水线**：实测每次往返 6.45–6.97 ms，而每个分片只带 239 B。
+  按这个单价外推（**估算**）：depth = 4 可把 439 KB 单机从 12.1 s 压到约 3 s 量级、
+  29 KB 从 0.89 s 压到约 0.25 s 量级。**建议把流水线作为上传通道的第一优化项**，
+  优先级高于改 chunk 或压缩。
+* 断点续传（§7.3）本轮**未被压到**（没有故障注入）；它与实测的 stop-and-wait 语义不冲突，
+  但"能省多少"没有数据。
+
+### 6.3 是否值得上压缩：**本期不值得，先不要做**
+
+* 数据：v3 典型档已经是 29 KB / 125 分片 / 单机 0.885 s。假设压缩率 2×（对位置样本这类
+  浮点数据不算保守），分片降到约 62.5 片，按 6.97 ms/往返折算单机约 **0.44 s**，
+  **只省约 0.45 s/架**（**估算**）。
+* 代价：新增一条固件解码路径、v3 的 CRC/黄金文件体系要多覆盖一层不一致面（spec §4/§8.5）。
+* 对照：同样的 0.45 s 量级收益，用流水线 depth = 2 就能拿到，且**不动文件格式**。
+* 结论：**v3 先按未压缩格式落地**；只有当"千架实测显示总窗口不达标、且流水线已经用满"时再评估压缩。
+
+### 6.4 `upload.target_window_min` 的参考值：**维持 §7.5 的"可配、默认关闭/仅告警"，暂不钉数字**
+
+* 本轮拿到的可用锚点（localhost 地板值）：
+  * **每次往返 6.45–6.97 ms**（同一架飞机、同一链路，stable across 29 KB / 439 KB）；
+  * **单机 v3（127 次往返）885 ms**、**单机 v2（1883 次往返）12146 ms**；
+  * **每架飞机的往返速率 ≈ 143–155 往返/s**；
+  * **≤10 架时池化墙钟 ≈ 最快的单机时间**（并发 = 机数时，池化墙钟由最慢的那一架决定，
+    本轮 1/3/10 三档分别为 885/837/857 ms 与 12146/12049/11876 ms）。
+* **不可用的锚点**：100 机一档没有测到（§7.1），所以"≥10 架以后 GCS 侧能不能保持并发"
+  **没有数据**。任何把 1000 架窗口写成 `单机时间 × 1` 的外推都是未经测量的。
+* 建议：本期只保留"报警不阻断"的语义；若必须先给一个参考量，就用
+  `窗口 ≈ 机数 × 每机往返数 × 6.7 ms ÷ 并发度`（**估算式**，6.7 ms 是本轮实测的单次往返地板），
+  并明确标注它只在"并发度 = 机数且 GCS/链路不饱和"的假设下成立——而这个假设**只验证到 10 架**。
+
+## 7. 未做 / 受限项（如实列出）
+
+1. **100 机一档没有取得可用数字，且原因是仿真器而非通道。** 现象：100 架 SITL 全部启动
+   （100 个 `sitl.out` 都有 `Setting MAV_SYSID=`）、`fleet_probe.js 100` 在 8 s 内看到
+   `vehicles=100`、100 个 `OPEN_FILE_WO` 全部被应答（100 个 0 字节文件，§3.7）；
+   但 R7（并发 100）与 R8（并发 10）**全部 20 s 超时**，`ok: 0`。同期系统 load average：
+   机队起来 20 s 时 46 → 115 → 155 → 197 → 220 → 256（`nproc` = 16），
+   期间单独量到的 SITL 常驻内存只有约 9.6 MB（RSS），**瓶颈是 CPU 而不是内存**。
+   机理（读代码得出，不是实测）：SITL 的帧同步用"睡眠欠债"（`libraries/SITL/SIM_Aircraft.cpp:297-337`），
+   一旦某一帧超时，`sleep_debt_us` 变负（下限 −100 ms），**只要欠债为负就完全不 sleep**；
+   100 个实例在 16 核上互相抢占 → 每个都持续落在实时线后面 → 全部 100% 占着 CPU 空转，
+   谁也追不上（这就是 load 一路涨到 256 的机制）。因此这台机器上 100 机的"上传计时"
+   量的是仿真器饥饿，不是链路能力；**这一格记为"未取得"，不做估算、不填假数**。
+2. **R7/R8 的数字不是基线。** `ok: 0`、`perDroneMs: 0`，只有"计划值"和超时时间，
+   它们的作用是证明①100 机路由与 OPEN 通路成立、②失败可归因于机队不自实时。
+3. **439 KB × 100 未跑**：顺序约束要求小→大，而 29 KB 在 100 机上已经失败；即使跑，
+   在同一个饥饿机队上也拿不到可用数字。
+4. **没有丢包 / 乱序 / 重传 / 断链注入**，分级重试与断点续传（spec §7.3）**完全未被压到**；
+   本轮所有成功样本都是 localhost、零丢包的理想链路。
+5. **每次往返 6.45–6.97 ms 是 localhost 地板**：没有电台、没有空中速率限制、没有远距离 RTT。
+   真机链路的单次往返只会更差，而"耗时 ≈ 往返次数 × 单次往返"这个结论在真机上只会更明显。
+6. **单机两档落在不同飞机上**（29 KB → sys2，439 KB → sys3），所以 1 机档没有在**同一架**
+   飞机上验证"小→大覆盖、无陈旧尾巴"；这个覆盖验证是在 3 机 / 10 机两代机队上做的
+   （同一批飞机先 29696 B 后 449536 B，每一步都核对了大小，§3.3/§3.4）。
+7. **内容校验用的是确定性序列 `i & 0xff` 的逐字节比较**，没有跑固件的 `CalcFileCRC32`
+   或任何端到端 CRC（spec §7.4 的"跳过未变文件"也尚未实现）。
+8. **"落盘"在 SITL 下就是宿主文件系统的文件**（`AP_Filesystem_posix`）：没有 SD 卡的写延迟、
+   扇区擦写、FAT 目录项开销；真机上的落盘时间与失败模式（写满、掉卡）本轮都没有覆盖。
+9. **10 机以上的池化行为没有数据**：并发上限、GCS 侧事件循环、UDP 接收缓冲在 100 条会话下
+   会不会丢帧，本轮都测不到（R7/R8 被仿真器饥饿掩盖）。
+10. **本轮 create 的一切临时状态都已清理**（§1.3）；未提交的 scratch 脚本一个都没有用在本报告的
+    任何数字上（上一轮的 scratch 探针结论已随 §附录 B 一起作废）。
+
+## 附录 A：本轮回归门
+
+```bash
+cd /home/goalizc/ardupilot/Tools/show_gcs && node --test test/
+```
+
+```text
+ℹ tests 251
+ℹ suites 0
+ℹ pass 251
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 15587.461981
+```
+
+```bash
+cd /home/goalizc/ardupilot && git diff --check    # 退出码 0，无输出
+```
+
+```bash
+python3 /home/goalizc/ardupilot/Tools/scripts/check_branch_conventions.py --base-branch origin/show-mode
+```
+
+```text
+Checking 35 commit(s) since origin/show-mode...
+
+✓ No merge commits.
+✓ No fixup! commits.
+✓ All commit messages have well-formed subsystem tags.
+✓ All commits touch a single allowed subsystem.
+✓ All commit subject lines within 160 characters.
+✓ No unacceptable author emails.
+✓ All submodule updates are isolated in their own commits.
+~ Submodule reference check only applies to master-targeting PRs.
+✓ board_types.txt not changed (board ID check).
+✓ No changed source files lose their trailing newline.
+~ markdownlint-cli2 not installed.
+✓ No RST-style markup in changed markdown files.
+✓ No setext/RST underline headings in changed markdown files.
+
+All checks passed.
+```
+
+本任务只改这一个 docs 文件；三个阻断修复（`a3fbe712c7`、`4987fd7481`、`5387c7d3db`）与
+`76e1baf184` 都是**测量之前**已在树中的提交，本轮未改任何产品代码。
+
+## 附录 B：被取代的 BLOCKED 记录（第一轮，2026-09-13；逐字保留）
+
+> **SUPERSEDED / 已作废。** 以下是第一轮的完整记录：那一轮**没有取得任何基线**，
+> 它的价值在于定位了 F1/F2/F3 三个阻断的根因。三个阻断随后分别由
+> `a3fbe712c7`（F1：去掉 3 字节前缀后再解 FAB）、`4987fd7481`（F3：seq 每链路单调分配 +
+> 回复必须匹配 `reqOpcode` 与 `seq+1`）、`5387c7d3db`（F2：`sitl_fleet_up.sh` 建 `show/`
+> 并清理陈旧 `show.bin`）修复，本轮（正文 §1–§7）是在这三个修复之上的重测。
+> 下面文字里的 **§1–§7、附录 A、附录 B 都是第一轮的旧编号**，与正文同名小节无关；
+> 其中的所有数字（包括 scratch 探针的 6.6–8.0 ms/往返）**一律不得再作为基线引用**。
+
+**———— 以下为第一轮原文（archive），此后直到文件结尾不再有本轮的评论 ————**
 
 > 日期：2026-09-13 ｜ 计划：`2026-09-13-showfile-stage3-upload-channel.md`（Task 4）｜
 > spec：`docs/superpowers/specs/2026-09-13-showfile-v3-and-upload-design.md`（§7.3–§7.5、§8.1）
