@@ -2805,7 +2805,9 @@ v2→v3 的 6 个 hunk 全在解析/载入路径）。
 > 1. 夹具 `put_position(...)` 的真实签名是 **`put_position(b, t_ms, x)`**（**3 个参数**，`tests/test_show_stream_reader.cpp:70`），不是本节写的形式。⚠️ **D19**：本 D18 块最初把这里写成 4 参数 `(b, t_ms, x, y, z)`，**那是错的**（审计文本本来是对的，是控制器转写时加多了两个参数）——实施者已按真实签名改正。
 > 2. 夹具 `finalise(...)` 的真实签名是 **`finalise(b, n_pos, n_light)`**（`:87`），**不接收 event_count**。本节若要在夹具里放事件帧，必须自己回填头里的 `event_count`（否则 `frame_count == pos+light+event` 不变式不成立、文件一载入就被拒），或者扩展 `finalise`。
 > 3. 本节说"替换 `EVENT_ACTION` 分支的注释"——**读取器里根本没有 `EVENT_ACTION` 分支**（`ShowStreamReader.cpp:276-281` 只处理 POSITION/LIGHT），事件目前是被 `parse_event` 解析出来后**直接丢弃**的。本任务要做的是**新增交付路径**，不是改注释。
-> 4. **用例数基线已过时**（⚠️ **D19**：连本 D18 块自己写的基线也过时了）：本节写"10"；写 D18 时 HEAD 是 12；**T4b 之后真实基线是 15**（新增了 3 个线程用例），所以本任务完成后应为 **19**，不是本块曾写的 16。**一律以实际跑出来的数字为准。**
+> 4. **用例数基线已过时**（⚠️ **D19**：连本 D18 块自己写的基线也过时了）：本块曾把本任务完成后的数字
+> 写成 16，随后又记成 19；两个都不对。截至今（2026-09-13）的实测基线：`test_show_stream_reader` **49**，
+> 本任务（T5）完成后为 **52**。**一律以实际跑出来的数字为准**，不要再回填历史推算值。
 > 5. 事件容量沿用 `_event[2][SHOW_STREAM_WINDOW_FRAMES]`：128 个位置帧 ≈ 1280 ms（约 10 ms 间隔），同一毫秒内多于 1 个事件会被静默丢弃——这是已记录的设计取舍，本任务**不要**改容量常量。
 
 **Files:**
@@ -3755,12 +3757,19 @@ void Copter::Log_Write_Show(uint8_t stage, int32_t elapsed_ms,
 
 ```cpp
 // @Field: ErrZ: Vertical tracking error
-// @Field: MaxDevUm: Maximum path deviation declared by the show file (um), 0 if the tool did not declare one
-// @Field: FileFlags: Show file header flags (bit0 = the tool verified the position path to the tolerance)
+// @Field: Dev: Maximum path deviation declared by the show file (um), 0 if the tool did not declare one
+// @Field: Flags: Show file header flags (bit0 = the tool verified the position path to the tolerance)
 
     { LOG_SHOW_MSG, sizeof(log_Show),
-      "SHOW", "QQBIffffffffIB", "TimeUS,GpsEpoch,Stage,ElapsedMs,TN,TE,TD,AN,AE,AD,ErrXY,ErrZ,MaxDevUm,FileFlags", "ss-smmmmmmmm---", "F--------------" },
+      "SHOW", "QQBIffffffffIB", "TimeUS,GpsE,Stage,ElMs,TN,TE,TD,AN,AE,AD,ErrXY,ErrZ,Dev,Flags", "ss-smmmmmmmm--", "F-------------" },
 ```
+
+> **更正（本行已按最终实现改写）**：上面这行曾写成
+> `"TimeUS,GpsEpoch,Stage,ElapsedMs,...,MaxDevUm,FileFlags"` + `"ss-smmmmmmmm---"`，
+> 那是错的：单位串比 14 字段的格式串多一个字符，`AP_Logger` 的结构自检会当场 panic，而且
+> `Dev` 的值是微米、日志单位表里没有微米 id，标 `m` 会让读数差 1e6。最终行如上：标签改用短名
+> （`LS_LABELS_SIZE = 65`，长名会让标签串变成 79），`Dev` 的单位改 `-`（两个单位串都是 14 字符），
+> `@Field` 名同步为 `GpsE`/`ElMs`/`Dev`/`Flags` 以通过 `logger_metadata` 检查。
 
 `ArduCopter/Copter.h:939` 的声明同步：
 
@@ -3952,8 +3961,8 @@ Expected: 无编译错误；四个 SHOW 二进制各自：
 | 二进制 | 用例数 |
 |---|---|
 | `build/sitl/tests/test_show_parser` | 15 |
-| `build/sitl/tests/test_show_stream_reader` | 23 |
-| `build/sitl/tests/test_show_player` | 12 |
+| `build/sitl/tests/test_show_stream_reader` | 52 |
+| `build/sitl/tests/test_show_player` | 17 |
 | `build/sitl/tests/test_show_light_player` | 7 |
 | `build/sitl/tests/test_show_protocol` | 现有数量（未改动） |
 | `build/sitl/tests/test_show_time` | 现有数量（未改动） |
@@ -4056,7 +4065,8 @@ T1 (格式+解析器 + 库内机械迁移，一次原子 AC_ShowManager 提交)
   D5 的判据本身已由 T1 落在 `ShowStreamReader.cpp:282-288`，T2 只补它的测试。
 - T3 与 T3b 必须相邻（T3 改签名、T3b 修调用点），但**必须是两次提交**（两个子系统）。
 - T3b 的"新增 `PositionFrame` 版 `show_to_global_location` 重载"已由 T1 的机械迁移完成（D1）。
-- T5 依赖 T2 的 `_pending_light` 迁移范式，T6 依赖 T2 的 `_last_pos_t_ms`/`refill_block` 结构。
+- T5 依赖 T2 的 `_pending_light` 迁移范式，T6 依赖 T2 的 `_last_pos`（`ShowFile::PositionFrame`，
+  不是本节历史代码块里写的 `_last_pos_t_ms`——该成员在本树里不存在，D18 已记录这一处偏差，本节按真实成员名更正）/`refill_block` 结构。
 - T7 依赖 T1 的 `max_dev_um`/`flags` 解析与 T2 的 reader 访问器。
 - T8 依赖 T5 的 `event_view` 与 T6 的 reader 稳定性（事件数组容量沿用 `SHOW_STREAM_WINDOW_FRAMES` 那一套规则）。
 - T9 在全部之后。
@@ -4115,6 +4125,10 @@ T1 (格式+解析器 + 库内机械迁移，一次原子 AC_ShowManager 提交)
 **3. 两处**刻意**的覆盖缺口（已如实记录，不是遗漏）**：
 - **`frame_count` 只做不变式检查，不做"实际吐出帧数 == `frame_count`"的核对**。v3 头部同时有这个总数与三个分项，`frame_count == position + light + event` 由 Task 1 校验；但流式读取器**没有**逐个累加实际解析出的帧数去核对该总数（v2 的 `_eof_premature` 只比对 `_pos_filled < _expected_pos`，即分项 `position_count`）。这意味着一个"分项计数与实际帧数不符、但 `frame_count` 与分项和自洽"的文件不会被拒绝——而 `_eof_premature` 会在位置分项不符时报"提前 EOF → 耗尽 → LAND"。**若要求更强的完整性网**，在 Task 2 的 `refill_block` 里加一个 `_frames_filled` 累加器并保留 `_expected_frames = _parser.frame_count()`，在 EOF 分支同时比对两者；本计划**不加**，因为 spec §6.6 只点名了三道校验，且 CRC 已经覆盖了截断的最常见形态。
 - **窗口切换时锚点帧不重复做单调/速度校验**。`position_view()` 把上一块的末帧当锚点前插给播放器，而 `refill_block` 的单调与速度门只检查本块内的相邻帧对。所以"跨块边界的那一段"是由本块的首帧与新块的首帧比对完成的（`_last_pos` 跨块保留），锚点帧本身**不再重查一遍**。这是正确的（同一次比对不会做两遍），但**跨块段的速度门是在**新块的第一帧**上报的**，`failure_segment_index()` 因而可能比直觉大 1；T6 的 `SpeedGateRejectsAnImpliedSpeedOverTheLimit` 只覆盖块内场景，跨块场景没有单测。若要做，把该用例的 `n_pos` 设成 `SHOW_STREAM_WINDOW_FRAMES + 2` 并在第 `SHOW_STREAM_WINDOW_FRAMES` 段塞一个超速样本即可——**本计划不写**，因为硬造"跨块超速"需要一个刻意违反速度门的 128 帧夹具，收益低于其维护成本。
+  （**2026-09-13 补记**：读到这里请区分两个"跨块"用例。`test_show_stream_reader.cpp` 里已有
+  `RejectsATimeOrderViolationInALaterBlock`（:1789）与 `RejectsASpeedViolationInALaterBlock`
+  （:1807），但它们打的是**载入期的整文件结构走查**（`load_and_verify()` 的 pass 2），不是**播放中
+  `refill_block` 的增量速度门**。本段说的是后者，结论不变：后者仍无单测。）
 
 
 **4. 类型/命名一致性**：`ShowFile::PositionFrame`（`t_ms/x_mm/y_mm/z_mm`）、`LightEvent`（`t_ms/r/g/b/fired`）、`Event`（`t_ms/code/p1/p2/p3/fired`）、`Segment`（`name[4]/start_ms/end_ms`）在 T1 定义后**每个任务逐字复用**；`ShowPlayer::evaluate(uint32_t, PositionFrame&, Vector3f&)` 在 T3 定义、T3b 调用；`ShowStreamReader::position_view/light_view/event_view/set_max_speed_mms/failure_segment_index` 在 T2/T5/T6 定义、T6/T8 消费；`AC_ShowManager::show_to_global_location(PositionFrame, Location)` 在 **Task 1 的机械迁移**里定型（原 v2 签名 `Keyframe` 只是改了形参名，见 D1）、T1b/T3b 调用；`Log_Write_Show(...)` 在 T7 一次性改签名与三处（`Copter.h`/`Log.cpp`/`mode_show.cpp`）同步。`Keyframe`/`keyframe_count()` 这两个 v2 名字**在本计划中全部消失**（被 `PositionFrame`/`position_count()` 取代）——`git grep keyframe` 在 **T1 提交后**就只剩 `Tools/**`（阶段 2 的范围）。
