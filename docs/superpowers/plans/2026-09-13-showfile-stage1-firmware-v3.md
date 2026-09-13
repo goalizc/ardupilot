@@ -2762,6 +2762,14 @@ git commit -m "AC_ShowManager: linearly interpolate the show light track"
 
 ### Task 5: 事件交付一次（跨窗口随锚点迁移）
 
+> ⚠️ **D18（T5–T9 审计修订；完整报告 `docs/superpowers/experience/2026-09-13-t5-t9-audit.md`）**
+> 本节代码块写于多次机械迁移之前，实施前必须逐条改正，**以 HEAD 的真实签名/成员为准**：
+> 1. 夹具 `put_position(...)` 的真实签名是 **`put_position(b, t_ms, x, y, z)`**（`tests/test_show_stream_reader.cpp:68`），不是本节写的形式。
+> 2. 夹具 `finalise(...)` 的真实签名是 **`finalise(b, n_pos, n_light)`**（`:87`），**不接收 event_count**。本节若要在夹具里放事件帧，必须自己回填头里的 `event_count`（否则 `frame_count == pos+light+event` 不变式不成立、文件一载入就被拒），或者扩展 `finalise`。
+> 3. 本节说"替换 `EVENT_ACTION` 分支的注释"——**读取器里根本没有 `EVENT_ACTION` 分支**（`ShowStreamReader.cpp:276-281` 只处理 POSITION/LIGHT），事件目前是被 `parse_event` 解析出来后**直接丢弃**的。本任务要做的是**新增交付路径**，不是改注释。
+> 4. **用例数基线已过时**：本节写"10"，HEAD 实际是 **12**；本任务完成后应为 **16**。
+> 5. 事件容量沿用 `_event[2][SHOW_STREAM_WINDOW_FRAMES]`：128 个位置帧 ≈ 1280 ms（约 10 ms 间隔），同一毫秒内多于 1 个事件会被静默丢弃——这是已记录的设计取舍，本任务**不要**改容量常量。
+
 **Files:**
 - Modify: `libraries/AC_ShowManager/ShowStreamReader.h`（新增事件数组、待处理数组、`event_view`、测试钩子）
 - Modify: `libraries/AC_ShowManager/ShowStreamReader.cpp`（`refill_block` 存事件、`switch_buffers_locked` 迁移、`event_view`）
@@ -3117,6 +3125,16 @@ git commit -m "AC_ShowManager: deliver each show event exactly once across windo
 ---
 
 ### Task 6: 载入期三道增量校验（时间单调、首帧 `t==0`、隐含速度门 `SHOW_MAX_SPEED`）
+
+> ⚠️ **D18（T5–T9 审计修订；见 `docs/superpowers/experience/2026-09-13-t5-t9-audit.md`）**
+> 1. `_pos_filled` → 真实成员是 **`_kf_filled`**（`ShowStreamReader.h:176`）。
+> 2. **`_last_pos_t_ms` 在树里根本不存在**（`grep` 为空）：它是本任务要**新增**的私有成员，不是"已存在、只需挪到私有区末尾"。同理 `_expected_pos` 的真实名字是 **`_expected_kf`**（`.cpp:116`）。
+> 3. 本节要求给 `failure_string()` 增加 `BAD_TIME_ORDER`/`BAD_FIRST_FRAME`/`BAD_SPEED` 三个 case——**它们已经全部存在**（`AC_ShowManager.cpp:526/528/530`，`BAD_FRAME_COUNT` 在 `:524`）。再加会**重复 case 标签、直接编译失败**。本任务**不要**动 `failure_string()`。
+> 4. `SHOW_MAX_SPEED` 追加为 `SHOW_` 组索引 **17**：已核实空闲（`STATUS_HZ` 在 `AC_ShowManager.cpp:162`），注解齐全（本文件里 `@Description` 非必需）。本节引用的 `AC_ShowManager.h:194` 已过时，`_vel_ff_gain` 现在在 `:203`。
+> 5. 用例数按 HEAD 基线累加（`test_show_stream_reader` 现在 12，T5 后 16，本任务再加本节新增的校验用例）。
+> 6. **`_failure` 从不在 `load_and_verify()` 开头清零**（`.cpp:61-138`），而 `refill_block` 的损坏帧路径返回 `-2` 时**不设置** `_failure`（`.cpp:282-288`）。现有测试 `RejectsCorruptFrame` 之所以通过，只是因为新建的 `ShowStreamReader` 初始就是 `NONE`；**复用同一个 reader** 时会报上一次的原因。本任务必须在 pass 2 之前（与状态复位同处）清零 `_failure = NONE`。
+> 7. **`start()` 不复位本任务新增的单调状态**：本节只在构造函数与 pass 2 之前复位 `_have_last_pos`/`_last_light_buf`/`_last_event_buf`，而 `start()` 会从字节 0 重新解析（`.cpp:174-179` 同步 / `:196-199` 线程），于是**第二次 `start()`（或任何 rewind）会拿帧 0 与上一轮末帧比较，误报 `BAD_TIME_ORDER`**。`_kf_filled` 是在 `.cpp:154` 复位的，新状态必须同样在 `start()` 里复位。
+> 8. 本节提到的 `_failure` 赋值点若已位移，按符号定位而不是行号。
 
 **Files:**
 - Modify: `libraries/AC_ShowManager/ShowStreamReader.h`（`set_max_speed_mms()`、`failure_segment_index()`、单调状态字段）
@@ -3552,6 +3570,13 @@ Expected: `All checks passed.`
 
 ### Task 7: 元数据上报与日志（`max_dev_um` + `flags` bit0）
 
+> ⚠️ **D18（T5–T9 审计修订；见 `docs/superpowers/experience/2026-09-13-t5-t9-audit.md`）**
+> 1. **units 字符串长度必须等于字段数**，否则 `AP_Logger` 在 SITL 里**直接 PANIC**（未知格式说明符，`AP_Logger.cpp:1410-1413`）。本节写的 `"ss-smmmmmmmm---"` 是 **15** 字符，而格式 `"QQBIffffffffIB"` 是 **14** 字段。正确的是 **`"ss-smmmmmmmmm-"`**（14 字符：`MaxDevUm` 用 `m`，`FileFlags` 用 `-`）。位掩码字符串本身没问题。
+> 2. 本节说锚点字符串是 `"Show loaded: %u pos, %u light, %u evt"`——**树里没有这句**，真实的是 `"Show loaded: %u positions, %u lights"`（`AC_ShowManager.cpp:485`）。本节还留了一个未替换的 `...` 占位符。
+> 3. 本节声称那条中文 STATUSTEXT 是 **44** 字节——**实测 58 字节**（22 个中文字符）。超过 50 字节会被 `GCS_Common.cpp:2525-2562` 按**字节**切分，可能把 UTF-8 字符劈成两半分产生乱码。要么把文案压到 50 字节以内，要么明确接受切分；**spec §4 记录的字节数同样是错的**，实施时以实测为准。
+> 4. 本节 Files 清单**漏了 `ShowStreamReader.h`**：Step 1 需要在这两个访问器**目前并不存在**于 reader 上时，先加 `max_dev_um()`/`flags()` 转发（D11 已记录）。
+> 5. 行号引用已位移：`Log.cpp` 的结构体在 **421-435**、`Copter.h` 的声明在 **`:938`**、`mode_show.cpp` 里 `Log_Write_Show` 的调用在 **`:468`**。
+
 **Files:**
 - Modify: `libraries/AC_ShowManager/AC_ShowManager.h`（`max_dev_um()`/`file_flags()` 访问器）
 - Modify: `libraries/AC_ShowManager/AC_ShowManager.cpp`（`load_from_file` 的 `flags` WARNING + `UNSUPPORTED_VERSION` 文案）
@@ -3733,6 +3758,12 @@ Expected: `All checks passed.`
 
 ### Task 8: `mode_show.cpp` 事件分发（未知 code 只上报一次）
 
+> ⚠️ **D18（T5–T9 审计修订；见 `docs/superpowers/experience/2026-09-13-t5-t9-audit.md`）**
+> 1. 行号已位移：`mode_show.cpp` 里 `_send_play_target();` 在 **`:298`**（本节写 `:295`）；插入点确实在 `if (now_ms - _last_play_ms >= ctrl_interval_ms)` 块内、缩进 12 空格——**缩进是对的，行号不是**。`:250-252` 与 `mode.h:1105` 的引用仍然正确。
+> 2. 本节 Interfaces 里对未知事件记录写了三种互不相容的描述（`uint64_t` 位图 / `uint32_t` 计数 / `uint16_t[32]` 数组）。以本节后面代码采用的 **`uint16_t _event_unknown[32]` + `uint8_t _event_unknown_count`** 为准，把那三句统一掉。
+> 3. Files 清单漏了 **`AC_ShowManager.h`**（Step 0 要在那里加 `stream_event_view` 转发）。注意该转发**不能是 `const`**——`ShowStreamReader::event_view` 会改 `_event`/`_pending_event`；本节给出的非 const 版本是对的。
+> 4. 本节措辞说"`_performing_run` 每 tick 分发"，但插入点在控制频率守卫内，实际是 **`SHOW_CTRL_RATE`（默认 10 Hz）**，事件交付粒度 ≤100 ms。位置是对的（读取器窗口就是在同一块里推进），**措辞夸大了**，改为"每个控制 tick"。
+
 **Files:**
 - Modify: `ArduCopter/mode.h`（`ModeShow` 私有成员区，`:1104` 之后）
 - Modify: `ArduCopter/mode_show.cpp`（`_performing_start` 复位、`_performing_run` 每 tick 分发、新增 `_handle_event`）
@@ -3856,6 +3887,12 @@ git commit -m "Copter: dispatch show events and ignore unknown codes once"
 ---
 
 ### Task 9: 全套回归 + 验收
+
+> ⚠️ **D18（T5–T9 审计修订；见 `docs/superpowers/experience/2026-09-13-t5-t9-audit.md`）**
+> 验收表里的用例数已过时：`test_show_stream_reader` 现在是 **12**，T5 后 **16**，T6 后 **25**（本节写 23）；
+> `test_show_player` 现在是 **17**（本节写 12）；`test_show_parser` 15 与 `test_show_light_player` 7 是对的。
+> 本步自己的要求（"**如实记录实际数字**，不要照抄上表"）就是唯一救命的条款——**以实际跑出来的输出为准**，
+> 表格里的绝对值一律视为过时。Task 6 的 L3532 那份 `15/23/12/7` 同样有两处错，一并按实际数字处理。
 
 **Files:**
 - 无新增文件；只有验证命令与结果记录
