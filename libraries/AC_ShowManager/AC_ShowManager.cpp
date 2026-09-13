@@ -558,6 +558,24 @@ void AC_ShowManager::show_xy_to_north_east(float orientation_deg, int32_t x_east
                       north_m, east_m);
 }
 
+// show_velocity_to_ned_m - convert a derived SHOW-frame velocity (mm/s;
+// x=east, y=north, z=up) to a NED velocity in m/s.
+// show_xy_to_north_east() returns metres, so its output is already m/s when
+// fed mm/s: scaling the horizontal axes by 0.001 again would attenuate a
+// purely horizontal segment by 1000x while leaving the vertical component at
+// full scale, i.e. skew the feedforward rather than merely shrink it.  Only
+// the raw z (mm/s, up-positive) still needs the mm -> m factor and the NED
+// sign flip.
+void AC_ShowManager::show_velocity_to_ned_m(float orientation_deg,
+                                            const Vector3f &vel_show_mms, float gain,
+                                            Vector3f &vel_ned_ms)
+{
+    float vn, ve;
+    show_xy_to_north_east(orientation_deg, (int32_t)vel_show_mms.x,
+                          (int32_t)vel_show_mms.y, vn, ve);
+    vel_ned_ms = Vector3f(vn * gain, ve * gain, -vel_show_mms.z * gain * 0.001f);
+}
+
 // show_to_global_location - convert a show position sample to a global
 // Location using the configured show origin and orientation
 bool AC_ShowManager::show_to_global_location(const ShowFile::PositionFrame &kf, Location &loc) const

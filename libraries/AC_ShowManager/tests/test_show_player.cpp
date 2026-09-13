@@ -212,5 +212,41 @@ TEST(ShowCoordinate, PositionAndVelocityShareOneTransform)
     EXPECT_NEAR(vel_show.z, vel2.z, 1e-6f);
 }
 
+// show_velocity_to_ned_m must consume mm/s and produce m/s: the horizontal
+// axes come out of show_xy_to_north_east() already in metres, so scaling them
+// by 0.001 again would attenuate a purely horizontal segment by 1000x.
+TEST(ShowCoordinate, VelocityHorizontalIsMetresPerSecond)
+{
+    Vector3f vel_ned;
+    AC_ShowManager::show_velocity_to_ned_m(0.0f, Vector3f(1000.0f, 0.0f, 0.0f), 1.0f, vel_ned);
+    // 1000 mm/s due east must be 1 m/s north=0, east=+1 -- not 0.001
+    EXPECT_NEAR(vel_ned.x, 0.0f, 1e-6f);
+    EXPECT_NEAR(vel_ned.y, 1.0f, 1e-6f);
+    EXPECT_NEAR(vel_ned.z, 0.0f, 1e-6f);
+}
+
+// the raw z is mm/s up-positive and must convert once (mm -> m) and flip sign
+// (up -> down); it must be full scale, not attenuated
+TEST(ShowCoordinate, VelocityVerticalUpBecomesNegativeDown)
+{
+    Vector3f vel_ned;
+    AC_ShowManager::show_velocity_to_ned_m(0.0f, Vector3f(0.0f, 0.0f, 1000.0f), 1.0f, vel_ned);
+    // +1000 mm/s up = -1 m/s down
+    EXPECT_NEAR(vel_ned.x, 0.0f, 1e-6f);
+    EXPECT_NEAR(vel_ned.y, 0.0f, 1e-6f);
+    EXPECT_NEAR(vel_ned.z, -1.0f, 1e-6f);
+}
+
+// the feedforward gain scales the whole NED vector linearly, on every axis
+TEST(ShowCoordinate, VelocityGainScalesAllAxes)
+{
+    Vector3f vel_ned;
+    AC_ShowManager::show_velocity_to_ned_m(0.0f, Vector3f(1000.0f, 0.0f, 1000.0f), 0.5f, vel_ned);
+    // half the gain halves both the horizontal m/s and the vertical m/s
+    EXPECT_NEAR(vel_ned.x, 0.0f, 1e-6f);
+    EXPECT_NEAR(vel_ned.y, 0.5f, 1e-6f);
+    EXPECT_NEAR(vel_ned.z, -0.5f, 1e-6f);
+}
+
 AP_GTEST_PANIC()
 AP_GTEST_MAIN()

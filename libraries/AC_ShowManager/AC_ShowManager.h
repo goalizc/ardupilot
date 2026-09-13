@@ -109,6 +109,15 @@ public:
     static void show_xy_to_north_east(float orientation_deg, int32_t x_east_mm,
                                       int32_t y_north_mm, float &north_m, float &east_m);
 
+    // convert a derived SHOW-frame velocity (mm/s; x=east, y=north, z=up) into
+    // a NED velocity in m/s, using the SAME orientation transform as the
+    // position path and scaling by the velocity feedforward gain.
+    // NOTE: show_xy_to_north_east() already converts mm -> m, so the horizontal
+    // axes must NOT be scaled by 0.001 again; only the raw z (mm/s) needs it.
+    static void show_velocity_to_ned_m(float orientation_deg,
+                                       const Vector3f &vel_show_mms, float gain,
+                                       Vector3f &vel_ned_ms);
+
     // convert a show position sample to a global Location (WGS84) using the
     // configured show origin and orientation
     bool show_to_global_location(const ShowFile::PositionFrame &kf, Location &loc) const;
