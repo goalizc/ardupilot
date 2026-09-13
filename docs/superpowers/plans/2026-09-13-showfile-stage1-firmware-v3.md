@@ -4,7 +4,7 @@
 
 **Goal:** 把固件的舞步文件端从 v2 升到 v3（36B 头 / 17B 位置帧 / 8B 灯光帧 / 13B 事件帧 / 12B 段表），位置求值改为纯位置查表插值、前馈改为机上按同一几何派生、灯光改为线性插值、新增类型化事件并在跨窗口迁移时只触发一次，同时把 v2 只写在注释里的三条载入期校验变成真正的代码检查（时间严格单调、首位置帧 `t==0`、隐含速度门 `SHOW_MAX_SPEED`）。
 
-**Architecture:** 严格自底向上改四层。① `ShowFile.h` 是唯一的字节契约来源（具名常量 `FORMAT_VERSION=3`、`HEADER_SIZE=36`、`CRC_OFFSET=32`、`SEGMENT_TABLE_OFFSET=40`、`EVENT_POSITION/LIGHT/EVENT_ACTION`、`SHOW_MAX_FRAME_SIZE=17`、`static_assert(sizeof(Segment)==12)`）；② `ShowFileParser` 按 §3 解析头/段表/三种帧，并把 `parse_event` 改成"先确认整帧在缓冲内再消费字节"（这样"解析不动且缓冲 ≥ `SHOW_MAX_FRAME_SIZE`" 才是确定的损坏判据，取代 v2 写死的 25）；③ `ShowStreamReader` 保持 v2 的窗口/锚点/双缓冲/IO 线程机制不变，只把尺寸常量换成具名常量、增加增量时间单调校验、每块维护事件数组并把未触发事件随窗口迁移；④ `ShowPlayer` 只输出位置（`position_frame`），并**用同一条 `t_ms` 括住的位置样本对**派生段速度 `v_seg = ΔP/Δt`，`mode_show.cpp` 把位置与速度**都**经过 `show_xy_to_north_east()` 变换——这从结构上消灭 D2 那一类"位置与速度各写一遍坐标系"的错位，而不是再补一次交换。
+**Architecture:** 严格自底向上改四层。① `ShowFile.h` 是唯一的字节契约来源（具名常量 `FORMAT_VERSION=3`、`HEADER_SIZE=36`、`CRC_OFFSET=32`、`SEGMENT_TABLE_OFFSET=40`、`EVENT_POSITION/LIGHT/EVENT_ACTION`、`SHOW_MAX_FRAME_SIZE=17`、`static_assert(sizeof(Segment)==12)`）；② `ShowFileParser` 按 §3 解析头/段表/三种帧，并把 `parse_event` 改成"整帧不全就不消费任何字节"（判据由逐个 `read_*` 的 `end` 检查表达；⚠️ 执行期修订 **D5**：v2 那个"缓冲里 ≥N 字节解析不动即判损坏"的启发式属于**读取端**，本计划把它落在 `ShowStreamReader` 上，取代 v2 写死的 25，而**不是**塞进 `parse_event`——后者会误拒缓冲末尾的合法 13 字节 EVENT）；③ `ShowStreamReader` 保持 v2 的窗口/锚点/双缓冲/IO 线程机制不变，只把尺寸常量换成具名常量、增加增量时间单调校验、每块维护事件数组并把未触发事件随窗口迁移；④ `ShowPlayer` 只输出位置（`position_frame`），并**用同一条 `t_ms` 括住的位置样本对**派生段速度 `v_seg = ΔP/Δt`，`mode_show.cpp` 把位置与速度**都**经过 `show_xy_to_north_east()` 变换——这从结构上消灭 D2 那一类"位置与速度各写一遍坐标系"的错位，而不是再补一次交换。
 
 **Tech Stack:** C++（`libraries/AC_ShowManager/`，无 HAL 依赖的纯逻辑类 + 一个注入式 `BlockSource`）、gtest（`libraries/AC_ShowManager/tests/`，经 `ap_find_tests` 编译为独立二进制）、waf（`./waf tests`）、ArduPilot `AP_Param`（`SHOW_MAX_SPEED`）、AP_Logger（`SHOW` 日志消息扩两列）。
 
@@ -81,18 +81,18 @@
 |---|---|---|
 | `libraries/AC_ShowManager/ShowFile.h` | **唯一**字节契约：版本/偏移/帧类型/最大帧长/三个结构体 | 重写 |
 | `libraries/AC_ShowManager/ShowFileParser.{h,cpp}` | 头 + 段表 + 三种帧的纯解析、CRC 累加（无 HAL） | 重写布局与帧解析 |
-| `libraries/AC_ShowManager/ShowStreamReader.{h,cpp}` | 窗口/锚点/双缓冲/IO 线程 + 增量载入校验 + 事件交付 | 改尺寸常量、加单调校验与速度门、加事件数组与迁移 |
-| `libraries/AC_ShowManager/ShowPlayer.{h,cpp}` | 位置线性插值 + 派生段速度（同一条 t 括号） | 改（去 vel/yaw，出 `Vector3f &vel`） |
-| `libraries/AC_ShowManager/ShowLightPlayer.{h,cpp}` | 整体色的 **线性插值**（首帧前灭、末帧后保持） | 改 |
-| `libraries/AC_ShowManager/AC_ShowManager.{h,cpp}` | 参数、载入编排、失败上报、元数据（`max_dev_um`/`flags`） | 改（追加参数、版本提示、WARNING、日志） |
-| `ArduCopter/mode_show.cpp` | 位置+派生 FF 同变换、`use_yaw=false`、事件分发、灯光输出 | 改 |
+| `libraries/AC_ShowManager/ShowStreamReader.{h,cpp}` | 窗口/锚点/双缓冲/IO 线程 + 增量载入校验 + 事件交付 | **T1 机械迁移类型/名字**；T2 改尺寸常量与 D5 损坏判据、T5/T6 加事件数组与单调/速度门 |
+| `libraries/AC_ShowManager/ShowPlayer.{h,cpp}` | 位置线性插值 + 派生段速度（同一条 t 括号） | **T1 机械迁移**（去 vel/yaw 输出，位置语义照搬）；T3 加派生速度出参 |
+| `libraries/AC_ShowManager/ShowLightPlayer.{h,cpp}` | 整体色的 **线性插值**（首帧前灭、末帧后保持） | **T1 机械迁移**（去 `index`）；T4 改线性插值 |
+| `libraries/AC_ShowManager/AC_ShowManager.{h,cpp}` | 参数、载入编排、失败上报、元数据（`max_dev_um`/`flags`） | **T1 机械迁移**（`PositionFrame` 签名 + `failure_string` 补 v3 失败原因）；T6/T7 追加参数、版本提示、WARNING、日志 |
+| `ArduCopter/mode_show.cpp` | 位置+派生 FF 同变换、`use_yaw=false`、事件分发、灯光输出 | **T1b 机械适配 v3 类型（FF 暂置 0）**；T3b 接回派生 FF；T8 事件分发；T7 日志 |
 | `ArduCopter/mode.h` | `ModeShow` 成员（`_event_pending` 等） | 改 |
 | `ArduCopter/Log.cpp` | `SHOW` 日志消息 + `Log_Write_Show` 签名（`max_dev_um`/`flags`） | 改 |
 | `ArduCopter/Copter.h` | `Log_Write_Show` 声明 | 改 |
 | `libraries/AC_ShowManager/tests/test_show_parser.cpp` | **当前构造 v2 字节** → 重写为 v3 夹具 | 重写 |
-| `libraries/AC_ShowManager/tests/test_show_stream_reader.cpp` | **当前构造 v2 字节** → 重写为 v3 夹具 + 新校验用例 | 重写 |
-| `libraries/AC_ShowManager/tests/test_show_player.cpp` | 断言的 `Keyframe` 初值含 vel/yaw → 改 | 改 |
-| `libraries/AC_ShowManager/tests/test_show_light_player.cpp` | **当前断言阶梯保持** + `index` 字段 → 按新语义重写 | 重写 |
+| `libraries/AC_ShowManager/tests/test_show_stream_reader.cpp` | **当前构造 v2 字节** → 重写为 v3 夹具 + 新校验用例 | **T1 机械迁移到 v3 字节**；T2 重写为 v3 夹具 + 新校验用例 |
+| `libraries/AC_ShowManager/tests/test_show_player.cpp` | 断言的 `Keyframe` 初值含 vel/yaw → 改 | **T1 机械迁移**；T3 改断言（派生速度） |
+| `libraries/AC_ShowManager/tests/test_show_light_player.cpp` | **当前断言阶梯保持** + `index` 字段 → 按新语义重写 | **T1 机械迁移**（去 `index`）；T4 按新语义重写 |
 | `libraries/AC_ShowManager/tests/test_show_protocol.cpp` | 与格式无关 | **不动** |
 | `libraries/AC_ShowManager/tests/test_show_time.cpp` | 与格式无关 | **不动** |
 
@@ -119,13 +119,30 @@ cd /home/goalizc/ardupilot
 
 ---
 
-### Task 1: v3 格式契约 + 解析器 + 解析层 gtest
+### Task 1: v3 格式契约 + 解析器 + 库内机械迁移 + 解析层 gtest
+
+> ⚠️ 执行期修订（**D1**，用户裁决 = 方案 A「原子翻转」）：本任务原本只碰 4 个文件，但
+> `./waf --targets tests/...` 链接的是**整个 `ap` 静态库**，库里另外 7 个文件仍在用 v2 类型，
+> 所以只改 4 个文件会让提交后的树**完全编不过**（`./waf tests` 一个二进制都链不出来）。
+> 因此本任务的范围**扩展**为：v3 契约 + 解析器（原范围）+ **把库内其余源码与三个 v2 夹具
+> 机械迁移到 v3 类型**，使这个提交成为一次原子翻转、提交后 `./waf tests` 原生可编译。
+> 迁移**只改类型/名字/字节布局，不改语义**；语义升级仍归 Task 2/3/3b/4/5/6/7/8。
 
 **Files:**
 - Modify: `libraries/AC_ShowManager/ShowFile.h`（整体替换）
 - Modify: `libraries/AC_ShowManager/ShowFileParser.h`（整体替换）
 - Modify: `libraries/AC_ShowManager/ShowFileParser.cpp`（整体替换）
+- Modify（机械迁移）: `libraries/AC_ShowManager/ShowStreamReader.{h,cpp}`
+- Modify（机械迁移）: `libraries/AC_ShowManager/ShowPlayer.{h,cpp}`
+- Modify（机械迁移）: `libraries/AC_ShowManager/ShowLightPlayer.{h,cpp}`
+- Modify（机械迁移）: `libraries/AC_ShowManager/AC_ShowManager.{h,cpp}`
 - Test: `libraries/AC_ShowManager/tests/test_show_parser.cpp`（整体替换；当前该文件构造 v2 字节）
+- Test（机械迁移）: `libraries/AC_ShowManager/tests/test_show_stream_reader.cpp`
+- Test（机械迁移）: `libraries/AC_ShowManager/tests/test_show_player.cpp`
+- Test（机械迁移）: `libraries/AC_ShowManager/tests/test_show_light_player.cpp`
+
+**不碰**：`ArduCopter/**`（`mode_show.cpp` 也引用 `ShowFile::Keyframe`，但它属另一子系统；
+由紧随其后的 **Task 1b** 用独立的 `Copter:` 提交修好）。
 
 **Interfaces:**
 - Consumes: `AP_Math/crc.h` 的 `crc_crc32`（沿用现有实现思路：本文件自带反射查表循环，与 `crc_crc32` 同算法），无 HAL。
@@ -143,11 +160,23 @@ cd /home/goalizc/ardupilot
   - `ShowFileParser::crc_accumulate(const uint8_t *data, uint32_t len, uint32_t file_offset, uint32_t crc) -> uint32_t`（跳过 `[0,4)` 与 `[36,40)`）
   - `ShowFileParser::parse_event(const uint8_t *&p, const uint8_t *end, uint8_t &type, uint32_t &t_ms, ShowFile::PositionFrame &pf, ShowFile::LightEvent &le, ShowFile::Event &ev) -> bool`
   - 元数据访问器：`frame_count() / position_count() / light_count() / event_count() / segment_count() / duration_ms() / drone_id() / max_dev_um() / flags()`
-  - `static_assert(sizeof(ShowFile::PositionFrame) == 17)`、`static_assert(sizeof(ShowFile::LightEvent) == 8)`、`static_assert(sizeof(ShowFile::Event) == 13)` 三条**跨端防错**断言（内存里有 `bool fired`，所以 LightEvent 内存尺寸是 6 而不是 8——见步骤 3 的注释处置）
+  - **唯一**的磁盘布局断言是 `static_assert(sizeof(ShowFile::Segment) == 12)`。
+    ⚠️ 执行期修订（**D7**）：`PositionFrame`/`LightEvent`/`Event` 是**内存**结构体，尺寸分别
+    16/8/16（`bool fired` 与对齐），**不能**断言等于磁盘帧长 17/8/13。本计划早期文字要求的那三条
+    断言是错的，已删除；磁盘帧长由 `POSITION_FRAME_SIZE`/`LIGHT_FRAME_SIZE`/`EVENT_FRAME_SIZE`
+    三个常量加解析器里逐个 `read_*` 表达，断言只保护真正的磁盘布局（`Segment`）。
 
 - [ ] **Step 1: 先写解析层测试（v3 夹具）**
 
 把 `libraries/AC_ShowManager/tests/test_show_parser.cpp` 整体替换为：
+
+> ⚠️ 执行期修订（**D2/D3/D4/D6**）：下面这段夹具草稿含 4 处缺陷，已在实施时按 spec §3 修正并落库。
+> **以提交后的 `libraries/AC_ShowManager/tests/test_show_parser.cpp` 为准**，草稿仅作意图参考。
+> ① D2：`reserved`（绝对 33..35）落在 CRC 覆盖区间 `[4,36)` **内**，不是区间外；
+> ② D3：夹具前缀必须含 4 字节 `max_dev_um` 槽（`b[28..31]`），段表起点是绝对 40 而不是 36；
+> ③ D4：`Builder` 的 `flags` 形参触发 `-Werror=shadow`（与成员同名），改名 `flags_in`；
+> ④ D6：CRC 算法钉死用例把 `"ABCD"` 喂在文件偏移 0，而 `crc_accumulate` 会跳过 `[0,4)`（返回 0）——
+>    必须放在偏移 ≥ 4 处，期望 `0xfa53ffb9`。
 
 ```cpp
 #include <AP_gtest.h>
@@ -989,10 +1018,11 @@ bool ShowFileParser::parse_event(const uint8_t *&p, const uint8_t *end,
                                  ShowFile::LightEvent &le,
                                  ShowFile::Event &ev) const
 {
-    if (end - p < ShowFile::SHOW_MAX_FRAME_SIZE) {
-        // a frame may span the read boundary: do not consume anything
-        return false;
-    }
+    // ⚠️ 执行期修订（**D5**）：这里原有一个 `end - p < SHOW_MAX_FRAME_SIZE` 的前置闸门，
+    // 它会拒绝"缓冲里正好只剩一个完整 13 字节 EVENT"的合法情形。**解析器不做这个判据**：
+    // 帧是否完整由下面逐个 read_* 的 `end` 检查表达，而"缓冲里 ≥ SHOW_MAX_FRAME_SIZE 字节
+    // 却解析不动 ⇒ 文件损坏"这个启发式属于**读取端**（v2 里它就在读取端，写死 25）。
+    // Task 2 必须把该判据落在 ShowStreamReader 上（见 Task 2 Step 4 的 D5 条目）。
     const uint8_t *q = p;
     if (!read_u8(q, end, type) || !read_u32(q, end, t_ms)) {
         return false;
@@ -1051,7 +1081,7 @@ bool ShowFileParser::parse_event(const uint8_t *&p, const uint8_t *end,
 | `SEGMENT_TABLE_OFFSET` | **40** = 4 + 36 |
 | `max_dev_um` 头内偏移 / 绝对偏移 | 24 / **28..31**（完整 u32） |
 | `segment_count` 头内 / 绝对 | 28 / **32** |
-| `reserved` 头内 / 绝对 | 29..31 / **33..35**（写 0，**不**参与 CRC） |
+| `reserved` 头内 / 绝对 | 29..31 / **33..35**（写 0，**参与** CRC —— 绝对 33..35 < 36，落在 `[4,36)` 内） |
 | `crc32` 头内 / 绝对 | 32..35 / **36..39** |
 | CRC 覆盖区间 | **`[4,36) ∪ [40,EOF)`** |
 | 段表起点（绝对） | **40** |
@@ -1065,28 +1095,103 @@ bool ShowFileParser::parse_event(const uint8_t *&p, const uint8_t *end,
 3. 测试夹具里 `Builder::segment()` 自增 `b[4 + 28]`（头内 28 = 绝对 32），`Builder::set_max_dev_um()` 写 `b[28..31]`。
 
 
-- [ ] **Step 6: 跑测试确认通过**
+- [ ] **Step 6: 库内机械迁移（D1 —— 让 `ap` 库重新可编译）**
 
-Run: `cd /home/goalizc/ardupilot && ./waf --targets tests/test_show_parser && ./build/sitl/tests/test_show_parser`
-Expected: `[  PASSED  ] 15 tests.`（步骤 1 里共 15 个 `TEST`），0 fail。
+把下列文件从 v2 名字**机械**迁到 v3（只改类型/名字/字节布局，**不改语义**；每条规则的完整文本见
+`docs/superpowers/plans/` 同目录的执行期依据与 `.superpowers/sdd/stage1-task-1-migration-brief.md`）：
 
-- [ ] **Step 7: 跑全套确认没破坏别的测试**
+1. `ShowStreamReader.{h,cpp}`：`Keyframe`→`PositionFrame`；`keyframe_count()`→`position_count()`；
+   `parse_event` 补第 7 个实参（局部 `ShowFile::Event ev;`，**本步直接丢弃**，事件交付是 Task 5）；
+   去掉 `LightEvent::index` 引用（v3 只有整体色），保持"取上一帧/首帧前灭"步进语义；写死的帧长
+   数字改为引用 `ShowFile::SHOW_MAX_FRAME_SIZE`。**不动**窗口帧数/IO 缓冲/线程/锚点迁移（Task 2 负责），
+   也**不**实现 D5 的损坏判据（Task 2）。
+2. `ShowPlayer.{h,cpp}`：`set_track(const ShowFile::PositionFrame *, uint16_t)`；
+   `evaluate(uint32_t, ShowFile::PositionFrame &) const`；**删掉 vel/yaw 输出**，位置部分逐行照搬现有
+   线性插值 + 两端钳制 + 括号搜索。**不**派生段速度（Task 3）。
+3. `ShowLightPlayer.{h,cpp}`：`set_track(const ShowFile::LightEvent *, uint16_t)`；去掉 `index` 过滤，
+   首帧前灭/末帧后保持的现有语义保持。**不**做线性插值（Task 4）。
+4. `AC_ShowManager.{h,cpp}`：签名里 `Keyframe`→`PositionFrame`、字段 `pos_*_mm`→`*_mm`；
+   `failure_string()` 的 switch 删 `BAD_EVENT_COUNT`、补 `BAD_FRAME_COUNT`/`BAD_TIME_ORDER`/
+   `BAD_FIRST_FRAME`/`BAD_SPEED`。**不加**参数/日志/版本提示（Task 6/7）。
+5. 三个 v2 夹具（`tests/test_show_stream_reader.cpp`、`test_show_player.cpp`、`test_show_light_player.cpp`）：
+   改成 v3 字节（36B 头含 `max_dev_um`、段表绝对 40、CRC 绝对 32..35 且覆盖 `[4,36) ∪ [40,EOF)`、
+   帧长 17/8/13）与 v3 类型/字段。
 
-Run: `cd /home/goalizc/ardupilot && ./waf tests 2>&1 | tail -5`
-Expected: 编译失败**只**出现在本计划后续任务要改的文件（`test_show_stream_reader.cpp`、`test_show_light_player.cpp`、`test_show_player.cpp` 仍构造 v2 字节，会报 `Keyframe`/`LightEvent` 字段不存在）。**这是预期的中间态**：Task 2/3/4 会按顺序修好它们。`test_show_parser`、`test_show_protocol`、`test_show_time` 必须能编过并跑过。
+迁移后**允许**这三个夹具仍有失败用例，但必须：编译通过、不崩溃、每个失败都能归到 Task 2/3/3b/4/5/6/7。
 
-> 若希望每个提交都是全绿（推荐），把 `test_show_stream_reader.cpp` 的机械修正（只把 `keyframe_count()`→`position_count()`、`Keyframe`→`PositionFrame`、`put_position` 去掉 4 个 i16、`put_light` 去掉 index、头 28→36 字节、CRC 偏移 28→32）并进本任务。**这是 Task 2 的大头**，提前做会导致本任务超长；本计划选择按 Task 2 处理，并在 Task 2 的提交信息里说明。
+- [ ] **Step 7: 原生编译 + 全套测试**
 
-- [ ] **Step 8: 提交**
+Run: `cd /home/goalizc/ardupilot && ./waf tests 2>&1 | tail -20`
+Expected: **全部 `tests/*` 都能链接**（0 个编译/链接失败），**无需任何临时 shim**。
+然后逐个跑并记录原始输出：
+
+```bash
+./build/sitl/tests/test_show_parser          # 必须 15/15 PASSED（步骤 1 共 15 个 TEST）
+./build/sitl/tests/test_show_stream_reader
+./build/sitl/tests/test_show_player
+./build/sitl/tests/test_show_light_player
+```
+
+`test_show_parser` 必须全绿（这是本任务的验收锚点）。其余三个：逐条列出失败用例名 + 归属任务，
+**不允许**出现无归属的失败或崩溃。`test_show_protocol`、`test_show_time` 与格式无关，必须全绿。
+
+> 执行期说明：本任务**不再**存在"只用 `test_show_parser` 目标编一次"的中间验证点——该目标链接整个
+> `ap` 库，只有 Step 6 完成后才可能链接成功。所以本任务的红→绿信号发生在 Step 7。
+
+- [ ] **Step 8: 提交（一次原子的 `AC_ShowManager:` 翻转）**
 
 ```bash
 cd /home/goalizc/ardupilot
 git add libraries/AC_ShowManager/ShowFile.h \
         libraries/AC_ShowManager/ShowFileParser.h \
         libraries/AC_ShowManager/ShowFileParser.cpp \
-        libraries/AC_ShowManager/tests/test_show_parser.cpp
-git commit -m "AC_ShowManager: parse the v3 show file format"
+        libraries/AC_ShowManager/ShowStreamReader.h \
+        libraries/AC_ShowManager/ShowStreamReader.cpp \
+        libraries/AC_ShowManager/ShowPlayer.h \
+        libraries/AC_ShowManager/ShowPlayer.cpp \
+        libraries/AC_ShowManager/ShowLightPlayer.h \
+        libraries/AC_ShowManager/ShowLightPlayer.cpp \
+        libraries/AC_ShowManager/AC_ShowManager.h \
+        libraries/AC_ShowManager/AC_ShowManager.cpp \
+        libraries/AC_ShowManager/tests/test_show_parser.cpp \
+        libraries/AC_ShowManager/tests/test_show_stream_reader.cpp \
+        libraries/AC_ShowManager/tests/test_show_player.cpp \
+        libraries/AC_ShowManager/tests/test_show_light_player.cpp
+git commit -m "AC_ShowManager: migrate the show library to the v3 file format"
 ```
+
+**绝不 `git add -A`**（工作区有大量未跟踪 scratch）。提交后 `git status --short` 对
+`libraries/`、`ArduCopter/` 必须为空。
+
+---
+
+### Task 1b: `mode_show.cpp` 机械适配 v3 类型（`Copter:`）
+
+> 存在的理由：`ArduCopter/mode_show.cpp` 直接引用 `ShowFile::Keyframe` 与 `kf.vel_*`/`kf.yaw_cd`
+> （`:357/:388/:391/:412/:450`），Task 1 删掉这些名字后 `./waf copter` 编不过；而仓库规则
+> "一次提交只碰一个子系统"禁止把它并进 Task 1。于是 v3 翻转必然有一个**一个提交宽**的
+> Copter 窗口——本任务把这个窗口缩到最小，形式与既有的 Task 3/Task 3b 配对相同。
+
+**Files:**
+- Modify: `ArduCopter/mode_show.cpp`
+- Modify: `ArduCopter/mode.h`（若 `ModeShow` 成员涉及 `ShowFile::Keyframe`）
+
+**Step 1: 机械适配（不改飞行语义）**
+- `ShowFile::Keyframe` → `ShowFile::PositionFrame`；`pos_x_mm/pos_y_mm/pos_z_mm` → `x_mm/y_mm/z_mm`。
+- 速度前馈暂时置零（`vel_ned` 传 0），偏航不控制（`use_yaw=false, use_yaw_rate=false`）——
+  即删掉 `kf.vel_*` 与 `kf.yaw_cd` 的读取。**派生段速度的恢复是 Task 3 + Task 3b**。
+- 不动 `#if MODE_SHOW_ENABLED` 守卫、不动控制频率、不动事件分发（Task 8）。
+
+**Step 2: 编译 Copter（本任务没有 gtest，编译即验证）**
+Run: `cd /home/goalizc/ardupilot && ./waf copter 2>&1 | tail -20`
+Expected: 成功。另外确认 `./waf tests` 仍然通过（Task 1 的库改动没被回退）。
+
+**Step 3: 提交**
+```bash
+git add ArduCopter/mode_show.cpp ArduCopter/mode.h
+git commit -m "Copter: adapt show mode to the v3 position frame"
+```
+（只 `git add` 实际改动的文件；若 `mode.h` 未改就不要 add 它。）
 
 ---
 
@@ -1106,6 +1211,11 @@ git commit -m "AC_ShowManager: parse the v3 show file format"
   - `bool can_evaluate(uint32_t t_ms) const`、`bool ready_to_play() const`、`uint32_t window_end_ms() const`、`int8_t refill_block(uint8_t buf)`、`bool skip_header()` **签名全部不变**
   - `_last_pos_t_ms`（私有成员，Task 6 的时间单调/速度门校验要用；**不加测试钩子**——没有测试需要读它）
   - **本任务不引入** `_event[]`/`_event_view`/`set_max_speed_mms()`/单调校验（Task 5/6 做），所以本任务提交后整树仍可编译
+  - ⚠️ **D5（执行期修订，必须在本任务落地）**：Task 1 把"缓冲里 ≥ `SHOW_MAX_FRAME_SIZE` 字节却解析
+    不动 ⇒ 文件损坏"这个启发式从 `parse_event` 里**移除**了（它会误拒缓冲末尾的合法 13 字节 EVENT）。
+    该判据是**读取端**的职责（v2 里本来就在读取端，写死 25），因此必须由本任务在 `refill_block`
+    的解析循环里实现：当缓冲里剩余字节数 **≥ `ShowFile::SHOW_MAX_FRAME_SIZE`** 而 `parse_event`
+    返回 false 且指针没前进时，判定为 `TRUNCATED`/损坏，而不是"等下一块"。写死的数字一律不得出现。
 
 - [ ] **Step 1: 重写 reader 测试为 v3 夹具（同时覆盖"跨块播放/灯光携带/瞬时故障/提前 EOF/线程模式"）**
 
@@ -1583,6 +1693,12 @@ Expected: **编译失败**——`error: 'position_count' is not a member of 'Sho
 ```
 
 - [ ] **Step 4: 改 ShowStreamReader.cpp**
+
+> ⚠️ **D5 条目（必须做，否则 Task 1 留下的缺口无人负责）**：`refill_block` 的解析循环里，
+> "缓冲剩余 ≥ `ShowFile::SHOW_MAX_FRAME_SIZE` 但 `parse_event` 返回 false 且 `p` 未前进"必须
+> 判为损坏（`Failure::TRUNCATED` 语义），**不能**当成"帧跨块、等下一块"。判据只能用
+> `ShowFile::SHOW_MAX_FRAME_SIZE`，不得出现写死数字。理由与 Task 1 的修订说明见本任务 Interfaces
+> 的 D5 条与 Task 1 Step 5 的代码注释。
 
 逐处替换（其余代码**保持不变**）：
 
@@ -2119,71 +2235,33 @@ git commit -m "AC_ShowManager: derive the show velocity feedforward on board"
 
 ---
 
-### Task 3b: `mode_show.cpp` 消费新求值接口（位置/速度同一变换、不控制偏航）
+### Task 3b: `mode_show.cpp` 接上派生段速度（位置/速度同一变换）
 
-> 本任务**只碰 `ArduCopter/**`**，独立 `Copter:` 提交。它是 Task 3 的编译闭环：Task 3 换了 `ShowPlayer::evaluate` 的签名，`mode_show.cpp:358` 与 `:413`、`:451` 三处调用必须同步。
+> 本任务**只碰 `ArduCopter/**`**，独立 `Copter:` 提交。它是 Task 3 的编译闭环：Task 3 把
+> `ShowPlayer::evaluate` 换成"位置 + 派生速度"两个出参，`mode_show.cpp` 三处调用必须同步。
+>
+> ⚠️ 执行期修订（**D1**）：本任务原先还包含 Step 0「在 `AC_ShowManager` 新增
+> `show_to_global_location(const PositionFrame&, Location&)` 重载」。Task 1 的机械迁移已经把
+> 既有 `show_to_global_location` 的形参从 `ShowFile::Keyframe` 改成了 `ShowFile::PositionFrame`
+> （同一函数、同一语义、无 `t_ms` 参数），所以 **Step 0 已作废、不要重复添加重载**。
+> 同理，`ShowFile::Keyframe`→`PositionFrame` 的类型替换与 `use_yaw=false` 已由 **Task 1b** 落库，
+> 本任务只补"派生速度"这一件事。
 
 **Files:**
-- Modify: `ArduCopter/mode_show.cpp:350-399`（`_send_play_target`）
-- Modify: `ArduCopter/mode_show.cpp:401-434`（`_check_drift`，`evaluate` 调用加一个出参）
-- Modify: `ArduCopter/mode_show.cpp:436-465`（`_log_show_periodic`，同上）
-- Modify: `libraries/AC_ShowManager/AC_ShowManager.{h,cpp}`（新增 `show_to_global_location` 的 (PositionFrame, t_ms) 重载）→ **注意：这一项属 `AC_ShowManager:` 子系统，见 Step 0**
+- Modify: `ArduCopter/mode_show.cpp`（`_send_play_target` 的 FF；`_check_drift`/`_log_show_periodic` 的 `evaluate` 调用加出参）
 
 **Interfaces:**
-- Consumes: `ShowPlayer::evaluate(uint32_t, ShowFile::PositionFrame&, Vector3f&)`（Task 3）、`AC_ShowManager::show_xy_to_north_east()`（已存在，`AC_ShowManager.h:109`）、`ModeGuided::set_pos_vel_accel_NED_m(const Vector3p&, const Vector3f&, const Vector3f&, bool use_yaw, float yaw_rad, bool use_yaw_rate, float yaw_rate_rads, bool relative_yaw)`（`mode_guided.cpp:617` 已支持 `use_yaw=false`）。
-- Produces: `_send_play_target()` 不再读 `kf.vel_*`/`kf.yaw_cd`；`_check_drift()`/`_log_show_periodic()` 只用位置。
+- Consumes: `ShowPlayer::evaluate(uint32_t, ShowFile::PositionFrame&, Vector3f&)`（Task 3）、`AC_ShowManager::show_xy_to_north_east()`（已存在，`AC_ShowManager.h:109`）、`AC_ShowManager::show_to_global_location(const ShowFile::PositionFrame&, Location&)`（Task 1 迁移后已存在）、`ModeGuided::set_pos_vel_accel_NED_m(const Vector3p&, const Vector3f&, const Vector3f&, bool use_yaw, float yaw_rad, bool use_yaw_rate, float yaw_rate_rads, bool relative_yaw)`（`mode_guided.cpp:617` 已支持 `use_yaw=false`）。
+- Produces: `_send_play_target()` 用 Task 3 的派生段速度做前馈，且**位置与速度走同一条 `show_xy_to_north_east()`**；`_check_drift()`/`_log_show_periodic()` 只用位置。
 
-- [ ] **Step 0: 先在 `AC_ShowManager` 加位置重载（独立 `AC_ShowManager:` 提交）**
 
-在 `libraries/AC_ShowManager/AC_ShowManager.h` 的 `show_to_global_location` 声明（`:114`）之后加：
+- [x] **Step 0（已作废，执行期修订 D1）**
 
-```cpp
-    // convert an interpolated show position (show frame, mm) to a global
-    // Location.  Same transform as the frame overload: both go through
-    // show_xy_to_north_east().  No t_ms argument: the caller already holds
-    // the show clock and this function has no use for it.
-    bool show_to_global_location(const ShowFile::PositionFrame &pf,
-                                 Location &loc) const;
-```
-
-在 `AC_ShowManager.cpp` 的 `show_to_global_location`（`:557`）之前加：
-
-```cpp
-// show_to_global_location - convert an interpolated show position to a
-// global Location using the configured origin and orientation.  The
-// altitude frame logic is identical to the frame overload (see below).
-bool AC_ShowManager::show_to_global_location(const ShowFile::PositionFrame &pf,
-                                             Location &loc) const
-{
-    if (_origin_lat == 0 && _origin_lng == 0) {
-        return false;
-    }
-    float north_m, east_m;
-    show_xy_to_north_east(orientation_deg_effective(), pf.x_mm, pf.y_mm,
-                          north_m, east_m);
-    loc.zero();
-    loc.lat = _origin_lat;
-    loc.lng = _origin_lng;
-    const float alt_m = pf.z_mm * 0.001f;   // show alt: up-positive
-    if (_origin_amsl_mm > 0) {
-        loc.set_alt_m(alt_m + _origin_amsl_mm * 0.001f, Location::AltFrame::ABSOLUTE);
-    } else {
-        loc.set_alt_m(alt_m, Location::AltFrame::ABOVE_HOME);
-    }
-    loc.offset(north_m, east_m);
-    return true;
-}
-```
-
-Step 1/2 的调用处相应少传一个实参（`show_to_global_location(pf, target_loc)`）。**注意**：调用处**不再需要** `(uint32_t)show_elapsed_ms` 参与这三次调用——不要为了"对称"把 `t_ms` 塞进这个函数；本库不接受为了对称而存在的参数。
-
-Run / Expected:
-```bash
-./waf --targets tests/test_show_player && ./build/sitl/tests/test_show_player
-# Expected: [  PASSED  ] 12 tests.
-git add libraries/AC_ShowManager/AC_ShowManager.h libraries/AC_ShowManager/AC_ShowManager.cpp
-git commit -m "AC_ShowManager: convert an interpolated show position to a global location"
-```
+原计划要求在此新增 `AC_ShowManager::show_to_global_location(const ShowFile::PositionFrame&, Location&)`
+重载。**Task 1 的机械迁移已经完成同一件事**：既有 `show_to_global_location` 的形参就是
+`ShowFile::Keyframe` → 已改名为 `ShowFile::PositionFrame`，函数体逐行不变、没有 `t_ms` 参数。
+所以本任务**不要**新增任何重载，也**不要**碰 `libraries/AC_ShowManager/**`（那属另一子系统）。
+调用处按 `show_to_global_location(pf, target_loc)` 使用即可。
 
 - [ ] **Step 1: 改 `_send_play_target`（位置与速度同一变换、`use_yaw=false`）**
 
@@ -3745,9 +3823,10 @@ Copter: dispatch show events and ignore unknown codes once
 ## 执行顺序与依赖
 
 ```
-T1 (格式+解析)
- └─ T2 (reader 尺寸/具名常量)
-     ├─ T3 (player 位置+派生FF) ──> T3b (mode_show 消费)
+T1 (格式+解析器 + 库内机械迁移，一次原子 AC_ShowManager 提交)
+ ├─ T1b (mode_show.cpp 机械适配 v3 类型，Copter 提交)  ← D1 新增
+ └─ T2 (reader 尺寸/具名常量 + D5 损坏判据)
+     ├─ T3 (player 位置+派生FF) ──> T3b (mode_show 接上派生速度)
      ├─ T4 (灯光线性插值)   [T4 之后需重编 copter]
      ├─ T5 (事件一次)
      │   └─ T6 (三道校验 + SHOW_MAX_SPEED)
@@ -3756,8 +3835,15 @@ T1 (格式+解析)
      └───────────────────────────> T9 (回归验收)
 ```
 
-- T1 与 T2 必须相邻：T1 改了结构体与访问器名，T2 是唯一能立刻把它们接回编译的改动。
+- **T1 是一次原子翻转**（D1）：`./waf --targets tests/...` 链接整个 `ap` 静态库，所以只改解析器
+  会让提交后的树完全编不过；T1 因此同时机械迁移库内其余源码与三个 v2 夹具，提交后 `./waf tests`
+  原生可编译（D1 之前计划的"T1/T2/T3/T4 各自编不过"中间态已作废）。
+- T1 与 T1b 必须相邻（T1 删 `ShowFile::Keyframe`、T1b 修 `mode_show.cpp` 的引用），但**必须是两次
+  提交**（两个子系统，仓库规则禁止合并）。于是 `./waf copter` 有**一个提交宽**的窗口编不过——
+  这是"一次提交只碰一个子系统"强制的，不是可以消除的中间态。
+- T2 依赖 T1；T2 还必须补上 T1 从 `parse_event` 移除的 D5 损坏判据（见 Task 2 Step 4 的 D5 条目）。
 - T3 与 T3b 必须相邻（T3 改签名、T3b 修调用点），但**必须是两次提交**（两个子系统）。
+- T3b 的"新增 `PositionFrame` 版 `show_to_global_location` 重载"已由 T1 的机械迁移完成（D1）。
 - T5 依赖 T2 的 `_pending_light` 迁移范式，T6 依赖 T2 的 `_last_pos_t_ms`/`refill_block` 结构。
 - T7 依赖 T1 的 `max_dev_um`/`flags` 解析与 T2 的 reader 访问器。
 - T8 依赖 T5 的 `event_view` 与 T6 的 reader 稳定性（事件数组容量沿用 `SHOW_STREAM_WINDOW_FRAMES` 那一套规则）。
@@ -3801,7 +3887,7 @@ T1 (格式+解析)
 | §6.0 读取路径不变 | Task 2 明确"窗口/锚点/跨块/IO 线程全部保持"，只改常量与视图类型 |
 | §6.1 位置线性插值、去 vel/yaw | Task 3（`PositionFrame` 无 vel/yaw；`evaluate` 只剩位置+派生速度） |
 | §6.2 派生 FF、末段后 0、与位置同变换 | Task 3 Step 4 + `FeedforwardIsZeroAfterLastFrame`/`FeedforwardIsConstantWithinASegmentAndChangesBetween`/`PositionAndVelocityShareOneTransform`；Task 3b Step 1 在消费端用同一条 `show_xy_to_north_east` |
-| §6.3 `use_yaw=false`、删 `yaw_rad` | Task 3b Step 1 |
+| §6.3 `use_yaw=false`、删 `yaw_rad` | Task **1b**（机械：类型替换 + `use_yaw=false` + FF 暂置 0）与 Task 3b（把派生速度接回；`use_yaw` 仍为 false） |
 | §6.4 灯光线性插值、首帧前灭、末帧后保持 | Task 4 Step 4 + `InterpolatesLinearlyBetweenFrames`/`HoldsLastColourAfterLastFrame`/`BeforeFirstFrameIsOff` |
 | §6.5 事件类型化、code 空间、触发一次、跨窗口、未知 code 忽略且只上报一次 | Task 1（code 0 拒绝 + 常量）、Task 5（交付一次/跨窗口）、Task 8（未知 code 上报一次）；spec §8.3 的"跨块只触发一次"单测 = Task 5 的 `FiredStateSurvivesWindowSwitch` |
 | §6.6 三道载入期校验 | Task 6（`RejectsNonMonotonicPositionTimes`/`RejectsRepeatedPositionTime`/`RejectsNonMonotonicLightTimes`/`RejectsFirstPositionFrameNotAtZero`/`AcceptsFirstLightFrameNotAtZero`/4 条速度门） |
@@ -3819,11 +3905,30 @@ T1 (格式+解析)
 - **窗口切换时锚点帧不重复做单调/速度校验**。`position_view()` 把上一块的末帧当锚点前插给播放器，而 `refill_block` 的单调与速度门只检查本块内的相邻帧对。所以"跨块边界的那一段"是由本块的首帧与新块的首帧比对完成的（`_last_pos` 跨块保留），锚点帧本身**不再重查一遍**。这是正确的（同一次比对不会做两遍），但**跨块段的速度门是在**新块的第一帧**上报的**，`failure_segment_index()` 因而可能比直觉大 1；T6 的 `SpeedGateRejectsAnImpliedSpeedOverTheLimit` 只覆盖块内场景，跨块场景没有单测。若要做，把该用例的 `n_pos` 设成 `SHOW_STREAM_WINDOW_FRAMES + 2` 并在第 `SHOW_STREAM_WINDOW_FRAMES` 段塞一个超速样本即可——**本计划不写**，因为硬造"跨块超速"需要一个刻意违反速度门的 128 帧夹具，收益低于其维护成本。
 
 
-**4. 类型/命名一致性**：`ShowFile::PositionFrame`（`t_ms/x_mm/y_mm/z_mm`）、`LightEvent`（`t_ms/r/g/b/fired`）、`Event`（`t_ms/code/p1/p2/p3/fired`）、`Segment`（`name[4]/start_ms/end_ms`）在 T1 定义后**每个任务逐字复用**；`ShowPlayer::evaluate(uint32_t, PositionFrame&, Vector3f&)` 在 T3 定义、T3b 调用；`ShowStreamReader::position_view/light_view/event_view/set_max_speed_mms/failure_segment_index` 在 T2/T5/T6 定义、T6/T8 消费；`AC_ShowManager::show_to_global_location(PositionFrame, Location)` 在 T3b Step 0 定义、T3b 调用；`Log_Write_Show(...)` 在 T7 一次性改签名与三处（`Copter.h`/`Log.cpp`/`mode_show.cpp`）同步。`Keyframe`/`keyframe_count()` 这两个 v2 名字**在本计划中全部消失**（被 `PositionFrame`/`position_count()` 取代）——`git grep keyframe` 在 T2 之后应只剩 `Tools/**`（阶段 2 的范围）。
+**4. 类型/命名一致性**：`ShowFile::PositionFrame`（`t_ms/x_mm/y_mm/z_mm`）、`LightEvent`（`t_ms/r/g/b/fired`）、`Event`（`t_ms/code/p1/p2/p3/fired`）、`Segment`（`name[4]/start_ms/end_ms`）在 T1 定义后**每个任务逐字复用**；`ShowPlayer::evaluate(uint32_t, PositionFrame&, Vector3f&)` 在 T3 定义、T3b 调用；`ShowStreamReader::position_view/light_view/event_view/set_max_speed_mms/failure_segment_index` 在 T2/T5/T6 定义、T6/T8 消费；`AC_ShowManager::show_to_global_location(PositionFrame, Location)` 在 **Task 1 的机械迁移**里定型（原 v2 签名 `Keyframe` 只是改了形参名，见 D1）、T1b/T3b 调用；`Log_Write_Show(...)` 在 T7 一次性改签名与三处（`Copter.h`/`Log.cpp`/`mode_show.cpp`）同步。`Keyframe`/`keyframe_count()` 这两个 v2 名字**在本计划中全部消失**（被 `PositionFrame`/`position_count()` 取代）——`git grep keyframe` 在 **T1 提交后**就只剩 `Tools/**`（阶段 2 的范围）。
 
 **5. 已知风险与处置**：
 - **`max_dev_um` 偏移**（原 spec 内部不一致）：**已裁决**——spec 修订 `a0950cf467` 定为 36 字节头、`max_dev_um` 占完整 u32（绝对 28..31）、`crc32` 在 32..35（头内）、段表起点 40、CRC 区间 `[4,36) ∪ [40,EOF)`。Task 1 Step 5b 因此从"待裁决"改为"复核清单"；残留风险只是**实施时手滑写回旧值**（32/28/36），该步骤用三条不会编译报错的核对点专门防它。
-- `test_show_stream_reader.cpp` 在 T1 之后、T2 之前**编译不过**：T1 Step 7 已明写这是预期中间态，并要求在 Step 7 记录哪些文件暂时报错。若团队要求每个提交都全绿，T1 Step 7 给了"把机械修正并进 T1"的备选，代价是 T1 变长。
+- ~~`test_show_stream_reader.cpp` 在 T1 之后、T2 之前**编译不过**~~ **（D1 修订已作废此风险）**：T1 现在是
+  一次原子翻转（含库内机械迁移），提交后 `./waf tests` 原生可编译，不再存在"只有 3 个测试文件报错"的
+  中间态，也不再需要"把机械修正并进 T1"的备选。**残留风险**改成两条更窄的：① 迁移后的三个夹具
+  仍可能有**语义**失败用例，T1 Step 7 要求逐条列出并归到后续任务；② `./waf copter` 在 T1 与 T1b 之间
+  **一个提交宽**编不过（`ShowFile::Keyframe` 被删而 `mode_show.cpp` 属另一子系统），这是仓库
+  "一次提交只碰一个子系统"强制的。
 - SITL SHOW 用例仍红：T9 Step 3 要求把真实输出抄进报告，并明确"不许为了让它们绿而改 `Tools/autotest/**`"。
 - `log_Show` 加列只做到"编译 + 结构串自检"级验证（没有 C++ 单测覆盖 AP_Logger 的 FMT 自检）：T7 Step 3 明写验证边界与阶段 2 的补测。
 - 事件/灯光的窗口容量沿用 `SHOW_STREAM_WINDOW_FRAMES`：若某个 v3 文件在 128 个位置帧的跨度内塞进多于 128 个灯光或事件帧，超出部分被静默丢弃（与 v2 的灯光行为一致，spec §6.0 要求读取路径不变）。**未加新常量**是刻意的决定（避免第二个可调参数），已写在 T5 的 Interfaces 里；若将来实测撞到，再引入一个独立的 `SHOW_MAX_EVENTS` 具名常量处理（不要在 T5 里预先加一个未被任何测试或文件驱动的常量）。
+
+## 执行期修订记录（Task 1 实施时发现，全部已回写进本计划）
+
+| 编号 | 发现 | 性质 | 处置 |
+|---|---|---|---|
+| **D1** | `./waf --targets tests/...` 链接整个 `ap` 静态库，而库内 `ShowStreamReader/ShowPlayer/ShowLightPlayer/AC_ShowManager` 与三个测试夹具仍用 v2 类型 → 只改 4 个文件的 T1 会让提交后的树**完全编不过** | **计划缺陷**（本计划原假设"只有 3 个测试文件报错"） | 用户裁决**方案 A**：T1 扩展为**原子翻转**（+机械迁移 7 个文件），新增 **Task 1b** 修 `mode_show.cpp`；T3b 的 Step 0（新增重载）作废 |
+| **D2** | 原 Step 5b 表把 `reserved`（绝对 33..35）写成"不参与 CRC" | 计划文字错误（与 spec §3 的 `[4,36)` 矛盾） | 改为"**参与** CRC"（33..35 < 36） |
+| **D3** | Step 1 夹具草稿的头部前缀漏了 4 字节 `max_dev_um` 槽（段表落在 36 而不是 40） | 计划文字错误（与自身 Step 5b/spec §3.3 矛盾） | 以落库的 `test_show_parser.cpp` 为准；草稿处已加警示 |
+| **D4** | Step 1 夹具的 `Builder(..., uint8_t flags)` 触发 `-Werror=shadow` | 计划文字错误（编译不过） | 形参改名 `flags_in`；草稿处已加警示 |
+| **D5** | `parse_event` 里 `end - p < SHOW_MAX_FRAME_SIZE` 的前置闸门会**误拒**缓冲末尾的合法 13 字节 EVENT | 计划设计错误（判据放错了层） | 从 `parse_event` 删除；**该判据归读取端**，作为 Task 2 Step 4 的必做项（已写入 Task 2 的 Interfaces 与 Step 4） |
+| **D6** | CRC 算法钉死用例把 `"ABCD"` 喂在文件偏移 0，而 `crc_accumulate` 跳过 `[0,4)` → 期望值退化为 0 | 计划文字错误（测试自欺） | 改到偏移 ≥ 4，期望 `0xfa53ffb9`（控制器独立复核过该值） |
+| **D7** | 任务描述要求 `static_assert(sizeof(PositionFrame)==17/LightEvent==8/Event==13)` | 计划文字错误（内存尺寸是 16/8/16，断言不可能成立） | 删除；只保留 `static_assert(sizeof(Segment)==12)` |
+
+**未决**：`./waf copter` 从 T1 到 T1b 之间编不过（一个提交宽），受"一次提交只碰一个子系统"限制，**不可消除**；T1b 已把窗口缩到最小。
