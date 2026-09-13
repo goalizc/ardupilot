@@ -432,12 +432,17 @@ struct PACKED log_Show {
     float    actual_d;
     float    err_xy;        // horizontal tracking error (m)
     float    err_z;         // vertical tracking error (m)
+    uint32_t max_dev_um;    // file's declared max path deviation (um), 0 if unknown
+    uint8_t  file_flags;    // v3 header flags (bit0 = tool verified to epsilon)
 };
 
-// Write a SHOW periodic telemetry packet (once per control cycle during performance)
+// Write a SHOW periodic telemetry packet (once per control cycle during performance).
+// max_dev_um/file_flags come from the loaded show file (spec 6.8) so a log
+// can answer "what fidelity did this performance claim, and was it verified".
 void Copter::Log_Write_Show(uint8_t stage, int32_t elapsed_ms,
                             const Vector3f &target_ned, const Vector3f &actual_ned,
-                            float err_xy, float err_z)
+                            float err_xy, float err_z,
+                            uint32_t max_dev_um, uint8_t file_flags)
 {
     if (!should_log(MASK_LOG_ANY)) {
         return;
@@ -455,7 +460,9 @@ void Copter::Log_Write_Show(uint8_t stage, int32_t elapsed_ms,
         actual_e        : actual_ned.y,
         actual_d        : actual_ned.z,
         err_xy          : err_xy,
-        err_z           : err_z
+        err_z           : err_z,
+        max_dev_um      : max_dev_um,
+        file_flags      : file_flags
     };
     logger.WriteBlock(&pkt, sizeof(pkt));
 }
@@ -652,9 +659,11 @@ const struct LogStructure Copter::log_structure[] = {
 // @Field: AD: Actual down position
 // @Field: ErrXY: Horizontal tracking error
 // @Field: ErrZ: Vertical tracking error
+// @Field: MaxDevUm: Maximum path deviation declared by the show file (um), 0 if the tool did not declare one
+// @Field: FileFlags: Show file header flags (bit0 = the tool verified the position path to the tolerance)
 
     { LOG_SHOW_MSG, sizeof(log_Show),
-      "SHOW", "QQBIffffffff", "TimeUS,GpsEpoch,Stage,ElapsedMs,TN,TE,TD,AN,AE,AD,ErrXY,ErrZ", "ss-smmmmmmmm", "F-----------" },
+      "SHOW", "QQBIffffffffIB", "TimeUS,GpsEpoch,Stage,ElapsedMs,TN,TE,TD,AN,AE,AD,ErrXY,ErrZ,MaxDevUm,FileFlags", "ss-smmmmmmmmm-", "F-------------" },
 
 // @LoggerMessage: SHEV
 // @Description: Drone show stage transition event

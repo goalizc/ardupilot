@@ -466,7 +466,9 @@ void ModeShow::_log_show_periodic()
     const float err_xy = Vector2f{actual_ned.x - target_ned.x, actual_ned.y - target_ned.y}.length();
     const float err_z = fabsf(actual_ned.z - target_ned.z);
     copter.Log_Write_Show(copter.show_manager.stage(), (int32_t)show_elapsed_ms,
-                          target_ned, actual_ned, err_xy, err_z);
+                          target_ned, actual_ned, err_xy, err_z,
+                          copter.show_manager.max_dev_um(),
+                          copter.show_manager.file_flags());
 }
 #endif  // HAL_LOGGING_ENABLED
 
