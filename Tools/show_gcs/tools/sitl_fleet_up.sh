@@ -35,7 +35,24 @@ echo "starting $N SITL instances -> udpclient 127.0.0.1:$PORT (workdir $WORK)"
 for i in $(seq 0 $((N - 1))); do
     dir="$WORK/$i"
     mkdir -p "$dir"
-    rm -f "$dir/sitl.out" "$dir/eeprom.bin"
+    # The vehicle's filesystem root is the SITL process working directory:
+    # AP_Filesystem_posix::map_filename strips the leading '/' and resolves
+    # relative to cwd, so a request for /show/show.bin becomes
+    # "$dir/show/show.bin".  This script changes into $dir before launching,
+    # so the directory must exist HERE.  Without it AP::FS().open() with
+    # O_WRONLY|O_CREAT returns ENOENT, and the firmware maps that to
+    # NAK code 10 = MAV_FTP_ERR_FILENOTFOUND (GCS_FTP.cpp:447-470, :715-733):
+    # the upload never starts.  On a real aircraft the same rule applies — the
+    # uploader or the SD-card preparation has to ensure the directory exists
+    # before an upload; doing it from the GCS side (create/verify over FTP) is
+    # stage 3's business, not this task's.
+    mkdir -p "$dir/show"
+    # A show file left by a previous run is a stale tail waiting to happen:
+    # OpenFileWO opens with O_WRONLY|O_CREAT and no O_TRUNC, so overwriting a
+    # larger file with a smaller one leaves the old tail in place and the size
+    # check fails for reasons that have nothing to do with this run.  Every boot
+    # starts with no show file.
+    rm -f "$dir/show/show.bin" "$dir/sitl.out" "$dir/eeprom.bin"
     (cd "$dir" && "$COPTER" -I"$((i + 10))" -M quad \
         --home "-35.363261,149.165230,584,353" \
         --start-time="$STIME" \
