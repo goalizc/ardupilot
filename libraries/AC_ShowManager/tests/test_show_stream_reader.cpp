@@ -448,5 +448,109 @@ TEST(ShowStreamReader, ThreadedPlaysToEof)
     r.close();
 }
 
+// ------------------------------------------------------------------ //
+// v2 fixture and its CRC span (the two acceptance cases below are appended
+// to the v3 cases above; the helpers stay local to this file)
+
+// v2 stored crc32: span [4,28) union [32,EOF), same reflected polynomial
+// 0xEDB88320, init 0, no final XOR.  Reimplemented here because the
+// production crc_accumulate() knows only the v3 span (it skips [36,40)).
+static void put_crc_v2(std::vector<uint8_t> &b)
+{
+    uint32_t crc = 0;
+    for (size_t off = 0; off < b.size(); off++) {
+        if (off < 4 || (off >= 28 && off < 32)) {
+            continue;
+        }
+        crc ^= b[off];
+        for (uint8_t i = 0; i < 8; i++) {
+            crc = (crc >> 1) ^ (0xEDB88320 & -(crc & 1));
+        }
+    }
+    for (int i = 0; i < 4; i++) {
+        b[28 + i] = (crc >> (8 * i)) & 0xff;
+    }
+}
+
+// a v2 file: 28 bytes of magic+header (version 2 at absolute byte 4), the
+// stored crc32 at absolute 28..31, then 25-byte position frames and
+// 9-byte light frames.  The firmware accepts only version 3.
+static std::vector<uint8_t> make_v2_file()
+{
+    std::vector<uint8_t> b;
+    b.insert(b.end(), {'S', 'H', 'O', 'W'});
+    put_u8(b, 2);               // version 2
+    put_u8(b, 0);               // flags
+    put_u16(b, 7);              // drone_id
+    put_u32(b, 1000);           // duration_ms
+    put_u32(b, 2);              // frame_count
+    put_u32(b, 1);              // position_count
+    put_u32(b, 1);              // light_count
+    put_u32(b, 0);              // event_count
+    b.insert(b.end(), 4, 0);    // stored crc32 (patched below)
+    // 25-byte position frame: type, t_ms, x/y/z i32 mm, vel i16 mm/s, yaw i16
+    put_u8(b, 1);
+    put_u32(b, 0);
+    put_i32(b, 0);
+    put_i32(b, 0);
+    put_i32(b, -5000);
+    put_i16(b, 0);
+    put_i16(b, 0);
+    put_i16(b, 0);
+    put_i16(b, 0);
+    // 9-byte light frame: type, t_ms, index, r/g/b
+    put_u8(b, 2);
+    put_u32(b, 999);
+    put_u8(b, 0);
+    put_u8(b, 255);
+    put_u8(b, 0);
+    put_u8(b, 0);
+    put_crc_v2(b);
+    return b;
+}
+
+// recompute the v3 stored crc32 after mutating the stream (the header
+// counts are left as they are)
+static void re_crc(std::vector<uint8_t> &b)
+{
+    const uint32_t crc = ShowFileParser::crc_accumulate(b.data(), b.size(), 0, 0);
+    for (int i = 0; i < 4; i++) {
+        b[4 + ShowFile::CRC_OFFSET + i] = (crc >> (8 * i)) & 0xff;
+    }
+}
+
+// the firmware accepts only v3: a well-formed v2 file must be refused with
+// UNSUPPORTED_VERSION, not parsed as if it were v3 (the frame sizes and
+// the CRC span both differ).
+TEST(ShowStreamReader, RejectsV2File)
+{
+    std::vector<uint8_t> f = make_v2_file();
+    MemSource src(f);
+    ShowStreamReader r;
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::UNSUPPORTED_VERSION);
+    r.close();
+}
+
+// a frame that cannot be parsed while at least SHOW_MAX_FRAME_SIZE bytes
+// are still buffered must be rejected as corrupt, NOT mistaken for a
+// partial frame spanning a read boundary (which would wrongly let the
+// load succeed).  The first frame parses, so the buffer really holds
+// stream data when the corrupt frame is reached.
+TEST(ShowStreamReader, RejectsCorruptFrame)
+{
+    std::vector<uint8_t> f = make_file(10, 1000);
+    // unknown type byte on the second frame; the remaining frames (well
+    // over SHOW_MAX_FRAME_SIZE bytes) still follow it
+    const uint32_t corrupt_at = ShowFile::SEGMENT_TABLE_OFFSET + ShowFile::POSITION_FRAME_SIZE;
+    f[corrupt_at] = 99;
+    re_crc(f);      // keep the CRC valid so the frame walk is what rejects it
+    MemSource src(f);
+    ShowStreamReader r;
+    EXPECT_FALSE(r.load_and_verify(src));
+    EXPECT_EQ(r.failure(), ShowFileParser::Failure::UNKNOWN_EVENT);
+    r.close();
+}
+
 AP_GTEST_PANIC()
 AP_GTEST_MAIN()

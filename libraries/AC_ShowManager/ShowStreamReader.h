@@ -125,7 +125,8 @@ private:
 
     // parse events from the source into buffer 'buf' until it holds
     // SHOW_STREAM_WINDOW_FRAMES position frames, EOF or error.
-    // returns 1 block complete, 0 EOF, -1 IO error.
+    // returns 1 block complete, 0 EOF, -1 IO error, -2 buffered data
+    // that cannot be parsed and is not a partial frame.
     int8_t refill_block(uint8_t buf);
 
     void io_thread_main();

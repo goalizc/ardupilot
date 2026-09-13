@@ -39,7 +39,7 @@ ShowStreamReader::ShowStreamReader()
 // positioned at the first event frame.
 bool ShowStreamReader::skip_header()
 {
-    uint32_t to_skip = 4 + ShowFile::HEADER_SIZE + (uint32_t)segment_count() * 12;
+    uint32_t to_skip = 4 + ShowFile::HEADER_SIZE + (uint32_t)segment_count() * ShowFile::SEGMENT_SIZE;
     uint8_t skip_buf[32];
     while (to_skip > 0) {
         const uint32_t n = to_skip < sizeof(skip_buf) ? to_skip : sizeof(skip_buf);
