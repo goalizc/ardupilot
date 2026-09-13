@@ -1147,8 +1147,8 @@ Expected: 29 KB 那次之后，被测实例的 `show.bin` 应为 **29696** 字�
 Run:
 ```bash
 cd /home/goalizc/ardupilot/Tools/show_gcs
-node tools/upload_bench.js --drones 10 --kb 439 --concurrency 10 --wait 60
 node tools/upload_bench.js --drones 10 --kb 29  --concurrency 10 --wait 60
+node tools/upload_bench.js --drones 10 --kb 439 --concurrency 10 --wait 60
 ```
 Expected: 两次的 `drones=10`，记录 **`poolWallMs`（整批时长，这才是准备时间）**、`perDroneMs`（成功机的单机均值）、`roundTrips`、`failed`；注意 `wallMs` 是**最慢单机一次尝试**（含超时），**不是**整批时长——三个键的含义字符串在 JSON 里自带（`upload_bench.js` 的 `*Meaning`），引用时按键名走。若机器资源允许，追加一轮 `--drones 100`（用 `sitl_fleet_up.sh 100`）并把结果一并记录；起不来就**如实写明未做**，不要估算。
 
