@@ -70,6 +70,16 @@ public:
     bool stream_light_view(const ShowFile::LightEvent *&frames, uint16_t &count) const {
         return _reader.light_view(frames, count);
     }
+    // control-rate: deliver every event that has come due and has not been
+    // delivered yet, once each.  Not const: delivery marks the frames fired
+    // (and may carry them across a window switch).  Unknown event codes are
+    // deliberately handed to the caller: the tools own the code space and may
+    // be ahead of the firmware (spec 6.5)
+    void stream_event_view(uint32_t t_ms,
+                           bool (*cb)(const ShowFile::Event &ev, void *arg),
+                           void *arg) {
+        _reader.event_view(t_ms, cb, arg);
+    }
     void send_clock_data(mavlink_channel_t chan);
     bool stream_started() const { return _reader.started(); }
     bool stream_ready_to_play() const { return _reader.ready_to_play(); }
