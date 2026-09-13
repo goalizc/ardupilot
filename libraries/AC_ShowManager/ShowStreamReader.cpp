@@ -155,6 +155,11 @@ bool ShowStreamReader::load_and_verify(BlockSource &src)
     }
     _io_len = 0;
     _io_pos = 0;
+    // a reload starts a fresh block 0: refill_block() appends, so the counts
+    // this slot may still hold from an earlier load must be cleared here
+    _block_count[0] = 0;
+    _light_count[0] = 0;
+    _event_count[0] = 0;
     const int8_t r = refill_block(0);
     if (r < 0 || _block_count[0] == 0) {
         // a frame could not be parsed: the file is not usable
@@ -306,11 +311,12 @@ void ShowStreamReader::io_thread_main()
             _io_busy = false;
             _refill_pending = false;
             if (r == REFILL_STOPPED) {
-                // stopping: do not publish a partial block, and leave the
-                // whole slot (both counts) empty rather than a light count
+                // stopping: do not publish a partial block, and leave the whole
+                // slot empty (all three counts) rather than, say, a light count
                 // with no position frames
                 _block_count[target] = 0;
                 _light_count[target] = 0;
+                _event_count[target] = 0;
                 break;
             }
             if (r < 0) {
@@ -333,15 +339,18 @@ void ShowStreamReader::io_thread_main()
 // SHOW_STREAM_WINDOW_FRAMES position frames, EOF or error.
 // Any unconsumed bytes already read from the source stay in the
 // persistent _io buffer for the next refill.
+//
+// It APPENDS to the block already in 'buf': a retry after a recoverable error
+// must continue that block, because the frames a failed attempt parsed have
+// already been consumed from _io and the source.  The owner of the slot resets
+// the counts when it starts a new block there (start(), load_and_verify(),
+// switch_buffers_locked()).
+//
 // With 'stop_aware' set (the IO thread), a stop request seen before a new
 // read is issued abandons the block and returns REFILL_STOPPED, so at most
 // the read already in flight is left to finish after a stop request.
 int8_t ShowStreamReader::refill_block(uint8_t buf, bool stop_aware)
 {
-    _block_count[buf] = 0;
-    _light_count[buf] = 0;
-    _event_count[buf] = 0;
-
     for (;;) {
         if (stop_aware) {
             bool stop;
@@ -406,6 +415,16 @@ int8_t ShowStreamReader::refill_block(uint8_t buf, bool stop_aware)
         }
         const int32_t got = _src->read(_io + _io_len, sizeof(_io) - _io_len);
         if (got < 0) {
+            // A read error must not throw away the frames this attempt already
+            // parsed: their bytes are consumed from _io and the source has moved
+            // on, so the caller dropping them would skip that part of the show
+            // for good.  Hand them back as a usable (short) block, the same
+            // shape as a short final block at EOF; only an attempt that parsed
+            // nothing at all is an IO error.  The next attempt continues this
+            // block, because the counts survive it now.
+            if (_block_count[buf] > 0 || _light_count[buf] > 0 || _event_count[buf] > 0) {
+                return 1;
+            }
             return -1;
         }
         if (got == 0) {
@@ -468,10 +487,11 @@ void ShowStreamReader::update(uint32_t t_ms)
 // Appending keeps the delivered sequence in stream order.
 //
 // This runs on the consuming thread under _sem, not on the refilling thread:
-// the IO thread only ever writes the _refilling slot while _io_busy is set, so
-// checking !_io_busy here means the slot is quiescent, and the playing slot
-// keeps its single-writer property (the IO thread never touches it, while the
-// views read it without _sem).  _eof guarantees the producer has stopped, that
+// the IO thread only ever fills the _refilling slot - except for the first fill,
+// where _fill_first points it at the playing slot - and every fill holds
+// _io_busy, so checking !_io_busy here means the slot is quiescent and the
+// playing slot keeps its single-writer property (the views read it without
+// _sem).  _eof guarantees the producer has stopped, that
 // no later refill can clear the slot and that no later switch can wipe either
 // the playing slot or the pending arrays (a switch needs
 // _block_count[_refilling] > 0, which stays 0 at EOF).  Keeping this away from a

@@ -365,6 +365,122 @@ TEST(ShowStreamReader, RecoversFromTransientReadFailure)
     r.close();
 }
 
+// build a file whose first window is exactly SHOW_STREAM_WINDOW_FRAMES position
+// frames, followed by a run of LIGHT frames and then the rest of the positions.
+// The light run is longer than the SHOW_STREAM_IO_BUF staging buffer, so the
+// first attempt at the second block parses lights only (no position frame yet)
+// before it reaches the source
+static std::vector<uint8_t> make_file_with_light_run_after_first_window(uint32_t n_lights)
+{
+    const uint32_t n = 2 * SHOW_STREAM_WINDOW_FRAMES;
+    const uint32_t dur = n * 10;
+    std::vector<uint8_t> b = build_v3(dur);
+    for (uint32_t i = 0; i < SHOW_STREAM_WINDOW_FRAMES; i++) {
+        put_position(b, i * 10, (int32_t)(i * 100));
+    }
+    for (uint32_t j = 0; j < n_lights; j++) {
+        put_light(b, SHOW_STREAM_WINDOW_FRAMES * 10, (uint8_t)(j + 1));
+    }
+    for (uint32_t i = SHOW_STREAM_WINDOW_FRAMES; i < n; i++) {
+        put_position(b, i * 10, (int32_t)(i * 100));
+    }
+    finalise(b, n, n_lights, 0);
+    return b;
+}
+
+// A read error in the middle of filling a block must not discard the frames
+// that attempt already parsed: their bytes are consumed from the staging buffer
+// and the source has moved on, so no retry can ever re-parse them.  The header
+// promises playback is unaffected by a failed refill, so this asserts frame
+// continuity, not merely that the reader eventually reaches EOF.
+TEST(ShowStreamReader, KeepsFrameContinuityAcrossTransientReadFailure)
+{
+    const uint32_t n = 2 * SHOW_STREAM_WINDOW_FRAMES;
+    const uint32_t dur = n * 10;
+    std::vector<uint8_t> f = make_file(n, dur);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+
+    // start() leaves the tail of the first read in the staging buffer, so the
+    // first attempt at the second block parses those frames and only then hits
+    // this failure
+    src.fail_next_reads(1);
+
+    const ShowFile::PositionFrame *frames = nullptr;
+    uint16_t count = 0;
+    std::vector<bool> seen(n, false);
+    for (uint32_t t = 0; t <= dur + 500; t += 10) {
+        r.update(t);
+        if (!r.position_view(frames, count)) {
+            continue;
+        }
+        for (uint16_t i = 0; i < count; i++) {
+            const uint32_t idx = frames[i].t_ms / 10;
+            if (idx < n) {
+                seen[idx] = true;
+            }
+        }
+    }
+    uint32_t first_missing = n;
+    uint32_t missing = 0;
+    for (uint32_t i = 0; i < n; i++) {
+        if (!seen[i]) {
+            if (missing == 0) {
+                first_missing = i;
+            }
+            missing++;
+        }
+    }
+    EXPECT_EQ(missing, 0U)
+        << missing << " authored position frames were skipped, starting at frame "
+        << first_missing << " (t=" << first_missing * 10 << " ms)";
+    EXPECT_TRUE(r.eof());
+    r.close();
+}
+
+// The same failure can hit an attempt that has parsed only LIGHT frames: their
+// block holds no position frame, so it cannot be promoted and the reader will
+// come back to it.  Retrying must continue that block, not restart it, or the
+// frames parsed before the error are thrown away.
+TEST(ShowStreamReader, KeepsParsedLightsAcrossTransientReadFailure)
+{
+    // 100 lights: longer than the staging buffer, so the first attempt at the
+    // second block parses lights only, and comfortably under the 128-frame cap
+    const uint32_t n_lights = 100;
+    std::vector<uint8_t> f = make_file_with_light_run_after_first_window(n_lights);
+    MemSource src(f);
+    ShowStreamReader r;
+    ASSERT_TRUE(r.load_and_verify(src));
+    ASSERT_TRUE(r.start());
+    src.fail_next_reads(1);
+
+    const ShowFile::LightEvent *lights = nullptr;
+    uint16_t count = 0;
+    std::vector<bool> seen(n_lights + 1, false);
+    for (uint32_t t = 0; t <= 4000; t += 100) {
+        r.update(t);
+        if (!r.light_view(lights, count)) {
+            continue;
+        }
+        for (uint16_t i = 0; i < count; i++) {
+            if (lights[i].r >= 1 && lights[i].r <= n_lights) {
+                seen[lights[i].r] = true;   // each light carries a unique colour
+            }
+        }
+    }
+    uint32_t missing = 0;
+    for (uint32_t j = 1; j <= n_lights; j++) {
+        if (!seen[j]) {
+            missing++;
+        }
+    }
+    EXPECT_EQ(missing, 0U) << missing << " of " << n_lights
+                           << " light frames were discarded by the failed refill";
+    r.close();
+}
+
 // persistent read failure after the first block must exhaust
 TEST(ShowStreamReader, ExhaustsOnPersistentFailure)
 {

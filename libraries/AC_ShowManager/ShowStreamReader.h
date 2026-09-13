@@ -20,7 +20,11 @@
 
   Failure model:
     - a failed refill is retried (rate limited) while the playing
-      window still covers the show time; playback is unaffected.
+      window still covers the show time.  A read error never discards the
+      frames the failed attempt already parsed: they are handed to the caller
+      as a short (still usable) block, so playback continues without skipping
+      any frame.  Only an attempt that parsed nothing is reported as an IO
+      error.
     - can_evaluate(t) reports whether the next frame at time t is
       available; the caller (ModeShow) aborts the show when it is not
       (i.e. the position window is truly exhausted and not at EOF).
@@ -207,7 +211,12 @@ private:
     // budget, so a window carrying more than that silently loses the excess
     // (every append is capacity-guarded; the stream stays well-formed).  That
     // is the accepted trade-off from the design; the constant is not widened
-    // here.
+    // here.  Note the rescue appends to the playing slot, so a playing window
+    // already holding 128 light frames has no room for the rescued ones - and
+    // those are the frames the stream ends on, so what the cap costs can be the
+    // authored final colour.  (Keeping the rescue on the pending array would
+    // leave that margin, but it is provably wrong for frame order; see
+    // rescue_tail_block_locked().)
     //
     // Known loss, recorded rather than left implicit: switch_buffers_locked()
     // unconditionally resets _pending_light_count/_pending_event_count and
@@ -241,6 +250,12 @@ private:
     ShowFile::Event _pending_event[SHOW_STREAM_WINDOW_FRAMES];
     uint16_t _pending_event_count;
 
+    // slot indices.  Only the constructor initialises these; start() does not,
+    // and the synchronous path always refills block 0, so a synchronous-mode
+    // restart after a window switch would leave _playing on an empty slot.  Not
+    // reachable in flight - AC_ShowManager always enables the IO thread, whose
+    // first fill targets _fill_first ? _playing : _refilling - so it is recorded
+    // here rather than fixed.
     uint8_t _playing;
     uint8_t _refilling;
     bool _refill_pending;      // standby buffer needs (re)filling

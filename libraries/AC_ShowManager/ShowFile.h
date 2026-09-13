@@ -113,8 +113,10 @@ namespace ShowFile {
         uint8_t r;
         uint8_t g;
         uint8_t b;
-        // reader state: this frame has already been delivered to the light
-        // player.  Not part of the file - the parser does not touch it.
+        // reader state, not part of the file: the parser initialises it to
+        // false, and the light delivery path does not consult it (the player
+        // consumes the whole ordered track).  Event::fired is the flag the
+        // event path actually acts on.
         bool fired;
     };
 
