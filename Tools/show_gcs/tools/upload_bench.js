@@ -34,22 +34,28 @@ async function runPool(items, limit, fn) {
             out[i] = await fn(items[i], i);
         }
     };
-    const n = Math.max(1, Math.min(limit, items.length));
+    // a non-finite limit (--concurrency x parses to NaN) would make the
+    // worker count NaN, i.e. no workers at all and an array of holes
+    const n = Math.max(1, Math.min(
+        Number.isFinite(limit) ? limit : 1, items.length));
     await Promise.all(Array.from({ length: n }, worker));
     return out;
 }
 
 // summarise - the aggregate the evidence document quotes.  wallMs is the
-// slowest drone (the push is over when the last one finishes), while
-// perDroneMs is the mean of the SUCCESSFUL transfers only: a failed run's ms
-// is a timeout, not a transfer time, and folding it into the average would
-// understate or overstate it exactly when failures exist.  It is 0 when no
-// run succeeded; failures are reported separately by `failed`.
+// slowest single-drone attempt, a timed-out one included, i.e. the worst case
+// for one upload; it is NOT the pool-wide wall time, and the two coincide
+// only when concurrency >= drones.  The CLI times the whole pool separately
+// and reports it as poolWallMs.  perDroneMs is the mean of the SUCCESSFUL
+// transfers only: a failed run's ms is a timeout, not a transfer time, and
+// folding it into the average would understate or overstate it exactly when
+// failures exist.  It is 0 when no run succeeded; failures are reported
+// separately by `failed`.
 function summarise(runs) {
     const ok = runs.filter((r) => r.ok).length;
     const bytes = runs.reduce((a, r) => a + (r.bytes || 0), 0);
     const chunks = runs.reduce((a, r) => a + (r.chunks || 0), 0);
-    // wallMs times the slowest attempt, a timed-out one included
+    // wallMs is the slowest single-drone attempt, a timed-out one included
     const times = runs.map((r) => r.ms || 0);
     const xfer = runs.filter((r) => r.ok).map((r) => r.ms || 0);
     return {
@@ -140,14 +146,23 @@ async function main() {
         return { sysid: h.sysid, ok: !!r.ok, reason: r.reason,
             ms: Date.now() - s, bytes: bytes.length, chunks: plan.chunks };
     });
-    const wallMs = Date.now() - t0;
+    const poolWallMs = Date.now() - t0;
     const summary = summarise(runs);
     for (const r of runs) {
         console.log(`  sys${r.sysid} ${r.ok ? 'ok' : 'FAIL'} ` +
             `${r.ms} ms${r.reason ? ' ' + r.reason : ''}`);
     }
-    console.log(JSON.stringify({ ...summary, wallMs, concurrency:
-        a.concurrency, kb: a.kb }, null, 2));
+    // two different wall times: summary.wallMs is the slowest single-drone
+    // attempt, poolWallMs is the whole pool.  The two *_Meaning fields make
+    // the distinction readable straight off the JSON the evidence doc quotes.
+    console.log(JSON.stringify({
+        ...summary,
+        poolWallMs,
+        concurrency: a.concurrency,
+        kb: a.kb,
+        wallMsMeaning: 'slowest single-drone attempt, timeouts included',
+        poolWallMsMeaning: 'whole pool, first launch to last completion',
+    }, null, 2));
     process.exit(summary.failed ? 1 : 0);
 }
 

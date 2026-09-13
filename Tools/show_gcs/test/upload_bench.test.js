@@ -31,6 +31,32 @@ test('runPool keeps at most `limit` jobs in flight and preserves order',
         assert.deepStrictEqual(out, [2, 4, 6, 8, 10]);
     });
 
+test('runPool falls back to a limit of 1 for a non-finite limit',
+    async () => {
+        // --concurrency x parses to NaN; Math.min(NaN, n) is NaN, so a naive
+        // pool would spawn zero workers and resolve holes without ever
+        // calling fn
+        const items = [1, 2, 3];
+        const seen = [];
+        let live = 0;
+        let peak = 0;
+        const out = await runPool(items, NaN, async (n) => {
+            live++;
+            peak = Math.max(peak, live);
+            await new Promise((r) => setTimeout(r, 1));
+            seen.push(n);
+            live--;
+            return n * 2;
+        });
+        assert.strictEqual(peak, 1);            // serial, not zero workers
+        assert.deepStrictEqual(seen, [1, 2, 3]); // every item ran exactly once
+        assert.deepStrictEqual(out, [2, 4, 6]);  // and no undefined holes
+        // an empty pool stays empty rather than throwing
+        assert.deepStrictEqual(await runPool([], NaN, async () => {
+            throw new Error('must not run');
+        }), []);
+    });
+
 test('summarise aggregates the run records', () => {
     const runs = [
         { ok: true, ms: 100, bytes: 29696, chunks: 125 },
