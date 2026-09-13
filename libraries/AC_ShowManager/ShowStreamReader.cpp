@@ -529,6 +529,12 @@ void ShowStreamReader::close()
 }
 
 // test_wait_idle - block until a pending refill finishes (unit tests)
+//
+// Note: this polls on hal.scheduler->delay(), which in a gtest/SITL binary
+// only pushes the *simulated* clock forward and neither sleeps nor yields, so
+// a real IO pthread is not given the chance to run.  It must not be used to
+// synchronise with the thread there; the threaded tests wait on the real
+// clock instead (see wait_io_idle() in tests/test_show_stream_reader.cpp).
 void ShowStreamReader::test_wait_idle()
 {
     for (uint8_t i = 0; i < 200; i++) {

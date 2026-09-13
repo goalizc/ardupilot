@@ -6,6 +6,7 @@
 
 #include <vector>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 const AP_HAL::HAL& hal = AP_HAL::get_HAL();
@@ -409,6 +410,35 @@ TEST(ShowStreamReader, ExhaustsOnPrematureEof)
 }
 
 
+// Wait for the IO thread to have no refill in flight, on the real clock.
+//
+// hal.scheduler->delay() cannot be used to synchronise with the IO thread in
+// a gtest/SITL binary: there the SITL scheduler has no SITL_State, so
+// delay_microseconds() only pushes the simulated clock forward
+// (Scheduler.cpp's stop_clock()) and neither sleeps nor yields - one timeout
+// costs ~10us of wall time while advancing AP_HAL::millis() by a second.  The
+// IO thread is a real pthread that has to be scheduled, so a wait driven by
+// that clock lets can_evaluate()'s 2s grace expire before the thread has even
+// started.  Poll the readiness condition with a host sleep instead.
+static bool wait_io_idle(ShowStreamReader &r, uint32_t timeout_ms = 2000)
+{
+    struct timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    for (;;) {
+        if (!r.test_busy() && !r.test_refill_pending()) {
+            return true;
+        }
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        const int64_t elapsed_us = (int64_t)(now.tv_sec - t0.tv_sec) * 1000000 +
+                                   (now.tv_nsec - t0.tv_nsec) / 1000;
+        if (elapsed_us >= (int64_t)timeout_ms * 1000) {
+            return false;
+        }
+        usleep(100);
+    }
+}
+
 // threaded mode: refills happen on the IO thread; playback must start as
 // soon as the first block is ready and run to EOF without exhaustion
 TEST(ShowStreamReader, ThreadedPlaysToEof)
@@ -430,7 +460,7 @@ TEST(ShowStreamReader, ThreadedPlaysToEof)
     bool exhausted = false;
     while (t < dur + 50) {
         r.update(t);
-        r.test_wait_idle();
+        wait_io_idle(r);
         if (r.ready_to_play()) {
             saw_data = true;
         }
